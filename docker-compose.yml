@@ -1,0 +1,42 @@
+# TFT coach: the API (backend/) and the web app (frontend/), both on this PC only (127.0.0.1).
+#   docker compose up -d        start both;  docker compose down   stop and remove them
+# The recorders' files and data/ are mounted read-only: the API never writes and never downloads.
+# Paths below are the Windows defaults; override with TFT_ACADEMY_DIR / TFT_METATFT_BLOB in .env.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: tft-coach-api
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      TFT_DATA_DIR: /data
+      TFT_ACADEMY_DB: /academy/tft-events.db
+      TFT_METATFT_DIR: /metatft
+      TFT_RELOAD_SECONDS: "30"
+    volumes:
+      - type: bind
+        source: ${TFT_ACADEMY_DIR:-${APPDATA}/TFTAcademy}
+        target: /academy
+        read_only: true
+      - type: bind
+        source: ${TFT_METATFT_BLOB:-${LOCALAPPDATA}/Overwolf/CefBrowserCache/Default/IndexedDB/overwolf-extension_aheglebeeekjdnkljmpngplhpedgejncjhojnndh_0.indexeddb.blob}
+        target: /metatft
+        read_only: true
+      - type: bind
+        source: ./data
+        target: /data
+        read_only: true
+    restart: "no"
+
+  web:
+    build: ./frontend
+    image: tft-coach-web
+    ports:
+      - "127.0.0.1:8780:80"
+    environment:
+      BACKEND_URL: http://api:8765
+    depends_on:
+      - api
+    restart: "no"

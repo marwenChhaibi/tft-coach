@@ -1,0 +1,23 @@
+# What the backend needs from `tftcoach/`
+
+The backend imports `tftcoach` and never edits it. These are the changes there that would let it drop
+its own workarounds. Each one says what the backend does today.
+
+1. **Champion → traits table in `patchdata`.** Neither recorder writes traits and `names.json` keeps
+   names only. Today `backend/app/traits.py` learns each trait's members and breakpoints from the
+   5.7k Riot boards in `tft.db`. On Set 19 it gets every trait on 54% of boards and the comp's top-2
+   traits on 86%. KDA (Riot counts up to 13 units), Frontman and Juggernaut are the weak ones.
+   **Set 18 games get no traits at all, because `tft.db` holds no Set 18 boards.** A cached table of
+   champion traits and breakpoints from Community Dragon, written by `patchdata` during refresh, would
+   give exact traits for every set, and `traits.py` could go.
+2. **`metatft.to_timeline` should keep the end-of-game board**, meaning `end_game.localPlayer.boardPieces`
+   with star level, items and price. Today `backend/app/loader.py` copies `metatft.load` only to add
+   `final_board`. The price is also where unit costs come from.
+3. **A read-only way to open `tft.db`.** `DB.__init__` makes folders and runs the schema, which writes.
+   Today the backend copies `tft.db` to a temp folder and builds the object with `DB.__new__`.
+4. **`names.json` lacks most `DA_*19` names.** `prettify` fills them in (`DA_KSante19` → "KSante",
+   `DA_DrMundo19` → "Dr Mundo"). Apostrophes and spaces in names such as K'Sante come out wrong until
+   the patch cache has Set 19.
+5. **Set 19 has no augments.** No recorder pick and no Riot board (0 of 5,737) carries one, so
+   `/api/augments?set=19` is `[]`. If the set does have augments, the recorders or the Riot sync are
+   dropping them.

@@ -1,0 +1,6 @@
+*
+!tftcoach/
+!tests/
+!backend/
+**/__pycache__
+**/*.pyc

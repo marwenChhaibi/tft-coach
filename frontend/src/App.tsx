@@ -8,14 +8,18 @@ import { Overview } from "./pages/Overview";
 import { GamesPage } from "./pages/Games";
 import { GamePage } from "./pages/Game";
 import { UnitsPage } from "./pages/Units";
+import { ItemsPage } from "./pages/Items";
+import { ProfilePage } from "./pages/Profile";
 import { CompsPage } from "./pages/Comps";
 import { ChallengersPage } from "./pages/Challengers";
 import { PreparePage } from "./pages/Prepare";
 
 const NAV = [
-  { to: "/", label: "Overview", end: true },
+  { to: "/", label: "Profile", end: true },
+  { to: "/overview", label: "Overview" },
   { to: "/games", label: "Games" },
   { to: "/units", label: "Units" },
+  { to: "/items", label: "Items" },
   { to: "/comps", label: "Comps & traits" },
   { to: "/challengers", label: "You vs challengers" },
   { to: "/prepare", label: "Plan & practice" },
@@ -77,10 +81,12 @@ export default function App() {
           )}
           <main>
             <Routes>
-              <Route path="/" element={<Overview />} />
+              <Route path="/" element={<ProfilePage />} />
+              <Route path="/overview" element={<Overview />} />
               <Route path="/games" element={<GamesPage />} />
               <Route path="/games/:id" element={<GamePage />} />
               <Route path="/units" element={<UnitsPage />} />
+              <Route path="/items" element={<ItemsPage />} />
               <Route path="/comps" element={<CompsPage />} />
               <Route path="/challengers" element={<ChallengersPage />} />
               <Route path="/prepare" element={<PreparePage />} />

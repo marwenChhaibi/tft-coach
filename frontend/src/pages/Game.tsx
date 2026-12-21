@@ -4,8 +4,8 @@ import { NotFound, useApi } from "../api/client";
 import type { GameDetail, Round } from "../api/types";
 import { ColumnChart } from "../charts/ColumnChart";
 import { LineChart } from "../charts/LineChart";
-import { Banner, Card, DataTable, Empty, Loading, PlaceBadge, StatTile, TraitChips, UnitAvatar, ErrorBox } from "../components/ui";
-import { debriefLines, fmtCost, fmtDateTime, ordinal, prettyId } from "../format";
+import { Banner, Card, DataTable, Empty, IconName, ItemRow, Loading, PlaceBadge, StatTile, TraitChips, UnitAvatar, ErrorBox } from "../components/ui";
+import { asRef, debriefLines, fmtCost, fmtDateTime, ordinal, prettyId } from "../format";
 import { QLink } from "../state/set";
 
 export function GamePage() {
@@ -22,16 +22,18 @@ export function GamePage() {
   );
 }
 
-function GameView({ g }: { g: GameDetail }) {
+export function GameView({ g }: { g: GameDetail }) {
   const name = g.carry_name || prettyId(g.carry);
+  const augs = g.augment_list ?? g.augments.map(asRef);
   const rolls = g.rounds.reduce((a, r) => a + (r.rolls ?? 0), 0);
   const last = g.rounds[g.rounds.length - 1];
   const lines = debriefLines(g.debrief);
-  const finalBoard = last?.board ?? [];
+  const finalBoard = g.board?.length ? g.board : last?.board ?? [];
   return (
     <>
       <div className="page-head game-head">
         <PlaceBadge place={g.placement} />
+        {g.carry && <UnitAvatar name={name} icon={g.carry_icon} size={40} />}
         <div>
           <h1>{ordinal(g.placement)} with {name}</h1>
           <p className="sub">{fmtDateTime(g.ended_at)} · {g.match_id}</p>
@@ -70,10 +72,11 @@ function GameView({ g }: { g: GameDetail }) {
           <ul className="board">
             {finalBoard.map((u, i) => (
               <li key={`${u.unit}${i}`}>
-                <UnitAvatar name={u.name || prettyId(u.unit)} stars={u.stars} size={44} />
+                <UnitAvatar name={u.name || prettyId(u.unit)} icon={u.icon} cost={u.cost} stars={u.stars} size={48} />
                 <div>
-                  <div className="unit-title">{u.name || prettyId(u.unit)} <span className="muted">{u.stars ? `${u.stars}★` : ""}</span></div>
-                  <div className="items">{u.items.length ? u.items.join(" · ") : <span className="muted">no items</span>}</div>
+                  <div className="unit-title">{u.name || prettyId(u.unit)}</div>
+                  <div className="muted small">{[u.cost ? `${u.cost}-cost` : "", u.stars ? `${u.stars}★` : ""].filter(Boolean).join(" · ")}</div>
+                  <ItemRow items={u.item_list ?? u.items} size={20} />
                 </div>
               </li>
             ))}
@@ -81,7 +84,11 @@ function GameView({ g }: { g: GameDetail }) {
         ) : <Empty>No board recorded.</Empty>}
         <div className="board-meta">
           <div><h3>Traits</h3><TraitChips traits={g.traits} max={12} /></div>
-          <div><h3>Augments</h3>{g.augments.length ? <TraitChips traits={g.augments} max={6} /> : <span className="muted">None recorded for this game.</span>}</div>
+          <div><h3>Augments</h3>{augs.length ? (
+            <ul className="aug-list">
+              {augs.map((a) => <li key={a.id}><IconName kind="augment" name={a.name} icon={a.icon} /></li>)}
+            </ul>
+          ) : <span className="muted">None recorded for this game.</span>}</div>
         </div>
       </Card>
     </>

@@ -1,4 +1,4 @@
-import { challengers, comps, game, games, route, sets, summary, units } from "../mocks/build";
+import { challengers, comps, game, games, items, profile, route, sets, summary, units } from "../mocks/build";
 import { REAL_ID } from "../mocks/real-game";
 
 describe("mock backend follows the contract", () => {
@@ -46,5 +46,33 @@ describe("mock backend follows the contract", () => {
     expect(route("/api/health")).toBeTruthy();
     expect(route("/api/units?set=18")).toEqual(units("18"));
     expect(route("/api/nothing")).toBeUndefined();
+  });
+  it("items count each game once and on_carry never exceeds games", () => {
+    const n = summary("19").games;
+    const xs = items("19");
+    expect(xs.length).toBeGreaterThan(5);
+    for (const i of xs) {
+      expect(i.games).toBeLessThanOrEqual(n);
+      expect(i.on_carry).toBeLessThanOrEqual(i.games);
+      expect(i).toHaveProperty("icon");
+    }
+    expect(route("/api/items?set=19")).toEqual(xs);
+  });
+  it("board units carry cost and item refs; augments are refs", () => {
+    const g = game(REAL_ID)!;
+    const u = g.rounds[g.rounds.length - 1].board.find((x) => x.items.length)!;
+    expect(u.cost).toBeGreaterThan(0);
+    expect(u.items[0]).toMatchObject({ id: expect.any(String), name: expect.any(String), icon: null });
+    const g18 = games("18", 1)[0];
+    expect(g18.augments[0]).toMatchObject({ id: expect.any(String), name: expect.any(String) });
+  });
+  it("profile has rank, summary for the set, best before worst, and advice", () => {
+    const p = profile("19");
+    expect(p.summary.games).toBe(49);
+    expect(p.rank?.tier).toBe("GOLD");
+    expect(p.best.units.length).toBeGreaterThan(0);
+    expect(p.best.units[0].avg_place!).toBeLessThanOrEqual(p.worst.units[0].avg_place!);
+    expect(p.advice.length).toBeGreaterThan(0);
+    expect(route("/api/profile?set=all")).toEqual(profile("all"));
   });
 });

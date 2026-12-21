@@ -1,3 +1,4 @@
+import type { Ref } from "./api/types";
 // Small formatting helpers, on the units the backend settled in API-NEEDS.md.
 
 /**
@@ -63,3 +64,16 @@ export function debriefLines(raw: string | null | undefined): Rich[] {
     .filter(Boolean)
     .map((l) => l.split(/\*\*(.+?)\*\*/).map((text, i) => ({ text, bold: i % 2 === 1 })).filter((p) => p.text));
 }
+
+/** An item or augment as a ref: Round 1 sends plain names, Round 2 sends {id, name, icon}. */
+export const asRef = (x: string | Ref): Ref => (typeof x === "string" ? { id: x, name: x, icon: null } : x);
+
+/** "GOLD" + "II" → "Gold II"; Master and up have no division. */
+export function rankName(tier: string, division?: string | null): string {
+  const t = tier.charAt(0).toUpperCase() + tier.slice(1).toLowerCase();
+  return division && !/^(MASTER|GRANDMASTER|CHALLENGER)$/i.test(tier) ? `${t} ${division}` : t;
+}
+
+/** Places a habit costs: "0.45 places"; null stays unmeasured. */
+export const fmtPlaces = (x: number | null | undefined) =>
+  x == null ? null : `${Math.abs(x).toFixed(2)} place${Math.abs(x) === 1 ? "" : "s"}`;

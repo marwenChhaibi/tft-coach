@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { fmtPlace, prettyId, styleName } from "../format";
-import type { Trait } from "../api/types";
+import { asRef, fmtPlace, prettyId, styleName } from "../format";
+import type { Ref, Trait } from "../api/types";
 
 export function Card({ title, sub, actions, children, className = "" }: {
   title?: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string;
@@ -142,30 +142,100 @@ export function TraitChips({ traits, max = 6 }: { traits: (Trait | string)[]; ma
     <span className="chips">
       {traits.slice(0, max).map((t) => {
         const name = typeof t === "string" ? t : t.name;
-        const tier = typeof t === "string" ? "" : styleName(t.style);
-        return <span key={name} className={`chip ${tier}`} title={tier ? `${name} (${tier})` : name}>{name}</span>;
+        const style = typeof t === "string" ? undefined : t.style;
+        const tier = styleName(style);
+        return (
+          <span key={name} className={`chip ${tier}`} title={tier ? `${name} (${tier})` : name}>
+            <TraitIcon name={name} icon={typeof t === "string" ? null : t.icon} style={style} size={16} />
+            {name}
+          </span>
+        );
       })}
       {traits.length > max && <span className="chip more">+{traits.length - max}</span>}
     </span>
   );
 }
 
-export function UnitAvatar({ name, cost, stars, size = 36 }: { name: string; cost?: number | null; stars?: number | null; size?: number }) {
-  const initials = name.split(/[\s'.]+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+/** Two letters for a badge: "Infinity Edge" → "IE", "Jinx" → "JI". */
+export function initials(name: string): string {
+  const all = name.replace(/'s\b/g, "").split(/[\s'.\-_]+/).filter(Boolean);
+  const small = /^(of|the|and|a|an)$/i;
+  const words = all.length > 1 && all.some((w) => !small.test(w)) ? all.filter((w) => !small.test(w)) : all;
+  const s = words.length > 1 ? words.map((w) => w[0]).join("") : (words[0] ?? "?").slice(0, 2);
+  return s.slice(0, 2).toUpperCase();
+}
+
+/**
+ * A game picture with a lettered badge behind it: no icon, or one that fails to load, shows the
+ * letters, never a broken image.
+ */
+export function Pic({ icon, name, className, size, children, label }: {
+  icon?: string | null; name: string; className: string; size: number; children?: ReactNode; label?: string;
+}) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const show = icon && failed !== icon;
   return (
-    <span className={`avatar cost-${cost ?? 0}`} style={{ width: size, height: size }} title={`${name}${cost ? ` · ${cost}-cost` : ""}`}>
-      <span aria-hidden="true">{initials}</span>
-      {stars != null && stars > 1 && <span className="stars" aria-label={`${stars} stars`}>{"★".repeat(stars)}</span>}
+    <span className={`pic ${className}`} style={{ width: size, height: size, fontSize: Math.max(8, Math.round(size * 0.36)) }}
+      title={label ?? name} role="img" aria-label={label ?? name}>
+      {show ? <img src={icon} alt="" loading="lazy" decoding="async" onError={() => setFailed(icon)} />
+        : <span className="pic-letters" aria-hidden="true">{initials(name)}</span>}
+      {children}
     </span>
   );
 }
 
-export function UnitName({ id, name, cost }: { id?: string | null; name?: string | null; cost?: number | null }) {
+export function UnitAvatar({ name, icon, cost, stars, size = 36 }: {
+  name: string; icon?: string | null; cost?: number | null; stars?: number | null; size?: number;
+}) {
+  const label = [name, cost ? `${cost}-cost` : "", stars && stars > 1 ? `${stars} stars` : ""].filter(Boolean).join(" · ");
+  return (
+    <Pic icon={icon} name={name} size={size} className={`avatar cost-${cost ?? 0}`} label={label}>
+      {stars != null && stars > 1 && <span className={`stars s${stars}`} aria-hidden="true">{"★".repeat(stars)}</span>}
+    </Pic>
+  );
+}
+
+export function ItemIcon({ name, icon, size = 18 }: { name: string; icon?: string | null; size?: number }) {
+  return <Pic icon={icon} name={name} size={size} className="item-pic" />;
+}
+
+export function TraitIcon({ name, icon, style, size = 18 }: { name: string; icon?: string | null; style?: number; size?: number }) {
+  const tier = styleName(style);
+  return <Pic icon={icon} name={name} size={size} className={`trait-pic ${tier || "none"}`} label={tier ? `${name} (${tier})` : name} />;
+}
+
+export function AugmentIcon({ name, icon, size = 22 }: { name: string; icon?: string | null; size?: number }) {
+  return <Pic icon={icon} name={name} size={size} className="aug-pic" />;
+}
+
+/** A row of item icons, names on hover; "no items" when empty. */
+export function ItemRow({ items, size = 18 }: { items: (string | Ref)[]; size?: number }) {
+  if (!items.length) return <span className="muted small">no items</span>;
+  return (
+    <span className="item-row">
+      {items.map(asRef).map((it, i) => <ItemIcon key={`${it.id}${i}`} name={it.name} icon={it.icon} size={size} />)}
+    </span>
+  );
+}
+
+export function UnitName({ id, name, cost, icon }: { id?: string | null; name?: string | null; cost?: number | null; icon?: string | null }) {
   const n = name || prettyId(id);
   return (
     <span className="unit-name">
-      <UnitAvatar name={n} cost={cost} size={26} />
+      <UnitAvatar name={n} cost={cost} icon={icon} size={26} />
       <span>{n}</span>
+    </span>
+  );
+}
+
+/** Any named thing with its picture beside the name. */
+export function IconName({ kind, name, icon, style }: { kind: "item" | "trait" | "augment"; name: string; icon?: string | null; style?: number }) {
+  return (
+    <span className="unit-name">
+      {kind === "item" ? <ItemIcon name={name} icon={icon} size={24} />
+        : kind === "trait" ? <TraitIcon name={name} icon={icon} style={style} size={24} />
+        : <AugmentIcon name={name} icon={icon} size={24} />}
+      <span>{name}</span>
     </span>
   );
 }

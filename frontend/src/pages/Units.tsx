@@ -46,7 +46,7 @@ function UnitsView({ units }: { units: UnitStat[] }) {
             <PlaceDots ariaLabel="Average place by unit"
               rows={charted.map((u) => ({
                 key: u.unit, name: u.name, value: u.avg_place,
-                label: <UnitName id={u.unit} name={u.name} cost={u.cost} />,
+                label: <UnitName id={u.unit} name={u.name} cost={u.cost} icon={u.icon} />,
                 tip: [
                   { label: "Games", value: String(u.games) },
                   { label: "Avg place", value: fmtPlace(u.avg_place) },
@@ -60,7 +60,7 @@ function UnitsView({ units }: { units: UnitStat[] }) {
           <DataTable dense rowKey={(u) => u.unit} rows={rows} caption="Units"
             initialSort={{ key: "games", dir: "desc" }}
             columns={[
-              { key: "name", label: "Unit", sort: (u) => u.name, render: (u) => <UnitName id={u.unit} name={u.name} cost={u.cost} /> },
+              { key: "name", label: "Unit", sort: (u) => u.name, render: (u) => <UnitName id={u.unit} name={u.name} cost={u.cost} icon={u.icon} /> },
               { key: "cost", label: "Cost", numeric: true, sort: (u) => u.cost, render: (u) => u.cost ?? "—" },
               { key: "games", label: "Games", numeric: true, sort: (u) => u.games, render: (u) => u.games },
               { key: "avg", label: "Avg", title: "Average place", numeric: true, sort: (u) => u.avg_place, render: (u) => fmtPlace(u.avg_place) },

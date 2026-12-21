@@ -101,7 +101,7 @@ function PlanView({ p }: { p: Plan }) {
       <div className="comp-cards">
         {p.comps.map((c) => (
           <Card key={c.carry} className="comp-card"
-            title={<UnitName id={c.carry} name={c.label} />}
+            title={<UnitName id={c.carry} name={c.label} icon={c.carry_icon} />}
             sub={`${c.boards} boards · ${fmtPct(c.share, 0)} of the lobby`}>
             <dl className="kv">
               <div><dt>Avg place</dt><dd>{fmtPlace(c.place)}</dd></div>

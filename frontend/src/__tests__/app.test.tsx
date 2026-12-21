@@ -22,11 +22,18 @@ function renderAt(url: string) {
 beforeEach(() => resetMode("mock"));
 
 describe("app on sample data", () => {
-  it("renders the overview for the newest set", async () => {
+  it("lands on the profile for the newest set", async () => {
     renderAt("/");
     expect(await screen.findByText("49", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText(/Sample data/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Overview" })).toHaveClass("on");
+    expect(screen.getByRole("link", { name: "Profile" })).toHaveClass("on");
+    expect(screen.getByText("Your top advice")).toBeInTheDocument();
+    expect(screen.getByText("Gold II")).toBeInTheDocument();
+    expect(screen.getAllByText(/costs ~0.62 places/)).toHaveLength(1);
+    // a comp in "What works" is not repeated in "What costs you"
+    const works = within(screen.getByRole("table", { name: "What works" })).queryAllByRole("row").map((r) => r.textContent);
+    const costs = within(screen.getByRole("table", { name: "What costs you" })).queryAllByRole("row").slice(1).map((r) => r.textContent);
+    expect(costs.filter((t) => works.includes(t))).toEqual([]);
   });
 
   it("the set picker puts the set in the URL and refilters", async () => {
@@ -52,7 +59,9 @@ describe("app on sample data", () => {
   it("opens every screen without crashing", async () => {
     for (const [url, text] of [
       ["/games", /games? shown|of \d+ games/i],
+      ["/overview", "Where you finish"],
       ["/units", "All units"],
+      ["/items", "All items"],
       ["/comps?tab=traits", "Every trait"],
       ["/challengers", "Where you fall behind"],
       ["/prepare", "Three things for the next game"],

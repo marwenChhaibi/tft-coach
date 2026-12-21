@@ -49,7 +49,7 @@ function GamesTable({ games }: { games: GameRow[] }) {
           { key: "when", label: "When", sort: (g) => toDate(g.ended_at)?.getTime() ?? null,
             render: (g) => <QLink to={`/games/${encodeURIComponent(g.match_id)}`}>{fmtDateTime(g.ended_at)}</QLink> },
           { key: "place", label: "Place", numeric: true, sort: (g) => g.placement, render: (g) => <PlaceBadge place={g.placement} /> },
-          { key: "carry", label: "Carry", sort: (g) => g.carry_name ?? g.carry, render: (g) => <UnitName id={g.carry} name={g.carry_name} /> },
+          { key: "carry", label: "Carry", sort: (g) => g.carry_name ?? g.carry, render: (g) => <UnitName id={g.carry} name={g.carry_name} icon={g.carry_icon} /> },
           { key: "level", label: "Level", numeric: true, wide: true, sort: (g) => g.level_end, render: (g) => g.level_end ?? "—" },
           { key: "traits", label: "Traits", wide: true, render: (g) => <TraitChips traits={g.traits} max={3} /> },
           { key: "finding", label: "Biggest leak", render: (g) => <span className="clamp">{g.top_finding ?? "—"}</span> },

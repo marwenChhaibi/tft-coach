@@ -287,19 +287,47 @@ h2.section { font-size: 17px; margin-top: 8px; }
 .chip.prismatic { border-color: transparent; background: linear-gradient(var(--surface-2), var(--surface-2)) padding-box, linear-gradient(90deg, #6fd3ff, #d68cff, #ffd36f) border-box; }
 .chip.more { color: var(--ink-2); }
 
-.avatar {
-  position: relative; display: inline-grid; place-items: center; flex: none; border-radius: 8px;
-  background: var(--surface-2); border: 2px solid var(--cost-1); font-size: 11px; font-weight: 700; color: var(--ink);
+/* Pictures: an <img> over a lettered badge. The letters show when there is no icon or it fails. */
+.pic {
+  position: relative; display: inline-grid; place-items: center; flex: none; box-sizing: border-box;
+  font-weight: 700; letter-spacing: -0.02em; line-height: 1; vertical-align: middle;
 }
+.pic > img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
+.pic-letters { user-select: none; }
+
+/* units: rounded square, border in the cost colour */
+.avatar { border-radius: 8px; background: var(--surface-2); border: 2px solid var(--cost-1); color: var(--ink); }
+.avatar > img { border-radius: 5px; }
 .avatar.cost-2 { border-color: var(--cost-2); }
 .avatar.cost-3 { border-color: var(--cost-3); }
 .avatar.cost-4 { border-color: var(--cost-4); }
 .avatar.cost-5 { border-color: var(--cost-5); }
 .avatar.cost-0 { border-color: var(--border); }
 .stars {
-  position: absolute; bottom: -8px; left: 50%; transform: translateX(-50%); font-size: 9px; line-height: 1;
-  color: var(--gold); background: var(--surface); padding: 0 2px; border-radius: 4px; white-space: nowrap;
+  position: absolute; bottom: -7px; left: 50%; transform: translateX(-50%); font-size: 9px; line-height: 1;
+  color: #8f9aa6; background: var(--surface); padding: 1px 2px; border-radius: 4px; white-space: nowrap;
+  letter-spacing: -1px; font-weight: 400;
 }
+.stars.s2 { color: #a3acb5; }
+.stars.s3 { color: var(--gold); }
+.stars.s4 { color: #6fd3ff; }
+
+/* items: small square tiles */
+.item-pic { border-radius: 4px; background: var(--surface-2); border: 1px solid var(--border); color: var(--ink-2); overflow: hidden; }
+.item-row { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+
+/* traits: a hexagon in the tier colour; Riot trait glyphs are light, so the hex stays dark-ish */
+.trait-pic { clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); color: #fff; background: #4f5660; }
+.trait-pic > img { width: 70%; height: 70%; object-fit: contain; border-radius: 0; }
+.trait-pic.bronze { background: #8c5a3c; }
+.trait-pic.silver { background: #6f7a86; }
+.trait-pic.gold { background: #b08410; }
+.trait-pic.prismatic { background: linear-gradient(135deg, #3fa6d8, #a560d8 55%, #d8a63f); }
+.chip { display: inline-flex; align-items: center; gap: 4px; }
+.chip > .trait-pic { margin-left: -4px; font-size: 7px !important; }
+
+/* augments: rounded tiles */
+.aug-pic { border-radius: 6px; background: linear-gradient(135deg, #2b4a6b, #3d2b6b); color: #fff; overflow: hidden; }
 .unit-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .unit-name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -482,6 +510,50 @@ h2.section { font-size: 17px; margin-top: 8px; }
 .why.good { background: var(--good-bg); }
 .why.critical { background: var(--critical-bg); }
 .why a { font-weight: 600; }
+
+
+/* --- profile ------------------------------------------------------------------------------------- */
+
+.identity { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+.identity h1 { display: flex; align-items: baseline; gap: 2px; overflow-wrap: anywhere; }
+.identity .tag { color: var(--ink-2); font-weight: 500; font-size: 0.8em; }
+.identity .sub { color: var(--ink-2); }
+.rank { display: flex; align-items: center; gap: 12px; }
+.rank-name { font-size: 17px; font-weight: 650; }
+.rank .lp { font-variant-numeric: tabular-nums; color: var(--ink-2); font-weight: 600; margin-left: 4px; }
+.rank-emblem {
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); color: #fff; background: #59616b;
+  text-shadow: 0 1px 1px rgb(0 0 0 / 0.35);
+}
+.rank-emblem.iron { background: #5f5551; }
+.rank-emblem.bronze { background: #8c5a3c; }
+.rank-emblem.silver { background: #7d8894; }
+.rank-emblem.gold { background: #b8901c; }
+.rank-emblem.platinum { background: #2e8f89; }
+.rank-emblem.emerald { background: #1f8a5a; }
+.rank-emblem.diamond { background: #4b6fd0; }
+.rank-emblem.master { background: #8e44c4; }
+.rank-emblem.grandmaster { background: #b83a34; }
+.rank-emblem.challenger { background: linear-gradient(135deg, #3fa6d8, #d8a63f); }
+.rank-emblem.unranked { background: var(--surface-2); color: var(--ink-2); text-shadow: none; }
+
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 8px 0 12px; }
+.section-head h2 { font-size: 17px; }
+.advice-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 800px) { .advice-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.advice-card { display: flex; flex-direction: column; gap: 8px; }
+.advice-top { display: flex; align-items: center; gap: 8px; }
+.advice-top h3 { margin: 0; color: var(--ink); font-size: 15px; }
+.advice-card p { color: var(--ink-2); margin: 0; flex: 1; }
+.advice-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.cost-pill {
+  font-size: 12px; font-weight: 650; padding: 2px 9px; border-radius: 999px; font-variant-numeric: tabular-nums;
+  background: var(--critical-bg); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--critical) 40%, transparent);
+}
+.cost-pill.none { background: var(--surface-2); color: var(--ink-2); box-shadow: none; font-weight: 500; }
+.avg-good, .avg-bad { font-weight: 650; }
+
+.aug-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 
 /* --- phones -------------------------------------------------------------------------------------- */
 

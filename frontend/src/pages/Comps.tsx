@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useApi } from "../api/client";
 import type { CompStat, NamedStat } from "../api/types";
 import { Legend, PlaceDots, StackedRows } from "../charts/RowCharts";
-import { Async, Card, DataTable, Empty, Tabs, TraitChips, UnitName } from "../components/ui";
+import { Async, Card, DataTable, Empty, IconName, Tabs, TraitChips, UnitName } from "../components/ui";
 import { fmtPct, fmtPlace } from "../format";
 import { useSet } from "../state/set";
 
@@ -45,7 +45,7 @@ function CompsTab() {
   return (
     <Async state={s}>
       {(rows) => <Breakdown noun="comp" rows={rows.map((c) => ({
-        key: c.comp, name: c.comp, label: <UnitName id={c.carry} name={c.comp} />,
+        key: c.comp, name: c.comp, label: <UnitName id={c.carry} name={c.comp} icon={c.carry_icon} />,
         extra: <TraitChips traits={c.traits} max={3} />,
         games: c.games, avg_place: c.avg_place, top4_rate: c.top4_rate, wins: c.wins,
       }))} />}
@@ -60,7 +60,7 @@ function NamedTab({ kind }: { kind: "traits" | "augments" }) {
     <Async state={s}>
       {(rows) => rows.length ? (
         <Breakdown noun={kind === "traits" ? "trait" : "augment"} rows={rows.map((t) => ({
-          key: t.id, name: t.name, label: <span>{t.name}</span>,
+          key: t.id, name: t.name, label: <IconName kind={kind === "traits" ? "trait" : "augment"} name={t.name} icon={t.icon} />,
           games: t.games, avg_place: t.avg_place, top4_rate: t.top4_rate, wins: t.wins,
         }))} />
       ) : (

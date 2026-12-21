@@ -3,6 +3,16 @@
 
 export type SetKey = string | number;
 
+/** A picture served from /api/assets/{kind}/{id}.png, or null when there is none (draw a badge). */
+export type Icon = string | null;
+
+/** A unit, item, trait or augment named with its picture. */
+export interface Ref {
+  id: string;
+  name: string;
+  icon?: Icon;
+}
+
 export interface SetInfo {
   set: SetKey;
   label: string;
@@ -27,6 +37,8 @@ export interface Trait {
   /** Riot colour: 1 bronze, 2 silver, 3 gold, 4 prismatic. */
   style?: number;
   units?: number;
+  id?: string;
+  icon?: Icon;
 }
 
 export interface GameRow {
@@ -37,9 +49,13 @@ export interface GameRow {
   placement: number;
   carry: string | null;
   carry_name: string | null;
+  carry_icon?: Icon;
   level_end: number | null;
   traits: Trait[];
-  augments: string[];
+  /** Names (Round 1) or refs with icons (Round 2). */
+  augments: (string | Ref)[];
+  /** The same augments as refs with icons, when the API sends them. */
+  augment_list?: Ref[];
   top_finding: string | null;
 }
 
@@ -47,7 +63,12 @@ export interface BoardUnit {
   unit: string;
   name: string;
   stars: number | null;
-  items: string[];
+  cost?: number | null;
+  icon?: Icon;
+  /** Names (Round 1) or refs with icons (Round 2). */
+  items: (string | Ref)[];
+  /** The same items as refs with icons, when the API sends them (then `items` holds ids). */
+  item_list?: Ref[];
 }
 
 export interface Round {
@@ -67,6 +88,8 @@ export interface Finding {
 }
 
 export interface GameDetail extends GameRow {
+  /** The final board (the recording's final_board when it has one); else the last round's board is used. */
+  board?: BoardUnit[];
   rounds: Round[];
   findings: Finding[];
   debrief: string | null;
@@ -81,12 +104,28 @@ export interface UnitStat {
   top4_rate: number | null;
   wins: number;
   as_carry: number;
+  icon?: Icon;
+}
+
+export interface ItemStat {
+  id: string;
+  name: string;
+  icon: Icon;
+  games: number;
+  avg_place: number | null;
+  top4_rate: number | null;
+  wins: number;
+  /** Games where the item sat on your carry. */
+  on_carry: number;
+  /** A component (B.F. Sword, Recurve Bow…) rather than a finished item. */
+  component?: boolean;
 }
 
 export interface CompStat {
   comp: string;
   carry: string | null;
   carry_name: string | null;
+  carry_icon?: Icon;
   traits: string[];
   games: number;
   avg_place: number | null;
@@ -101,6 +140,45 @@ export interface NamedStat {
   avg_place: number | null;
   top4_rate: number | null;
   wins: number;
+  icon?: Icon;
+}
+
+// --- profile ----------------------------------------------------------------------------------------
+
+export interface Rank {
+  /** Riot tier, e.g. "GOLD", "MASTER". */
+  tier: string;
+  /** "I"–"IV"; empty or absent from Master up. */
+  division?: string | null;
+  lp: number;
+  wins: number;
+  losses: number;
+}
+
+export interface Advice {
+  title: string;
+  text: string;
+  /** Average places the habit costs you, or null when unmeasured. */
+  cost_places: number | null;
+  source?: string | null;
+  key?: string;
+  icon?: Icon;
+}
+
+export interface Profile {
+  riot_id: string | null;
+  region: string | null;
+  rank: Rank | null;
+  /** When the rank was last read from Riot (epoch s/ms or ISO). */
+  rank_at: number | string | null;
+  /** When the rank job last tried; `rank_stale` = that try failed after an older success. */
+  rank_checked_at?: number | string | null;
+  rank_error?: string | null;
+  rank_stale?: boolean;
+  summary: Summary;
+  best: { comps: CompStat[]; units: UnitStat[] };
+  worst: { comps: CompStat[]; units: UnitStat[] };
+  advice: Advice[];
 }
 
 // --- challengers.build() --------------------------------------------------------------------------
@@ -181,6 +259,7 @@ export interface PlanComp {
   items: [string, number][];
   units: string[];
   wide: number | null;
+  carry_icon?: Icon;
 }
 
 export interface YourComp {

@@ -29,13 +29,26 @@ export function Overview() {
         </Card>
         <div className="stack-cards">
           <Card title="Best comps" sub="At least 2 games, by average place" actions={<QLink className="more-link" to="/comps">All comps →</QLink>}>
-            <Async state={comps}>{(c) => <BestList rows={c.filter((x) => x.games >= 2).map((x) => ({ key: x.comp, name: <UnitName id={x.carry} name={x.comp} />, games: x.games, avg: x.avg_place }))} />}</Async>
+            <Async state={comps}>{(c) => <BestList rows={c.filter((x) => x.games >= 2).map((x) => ({ key: x.comp, name: <UnitName id={x.carry} name={x.comp} icon={x.carry_icon} />, games: x.games, avg: x.avg_place }))} />}</Async>
           </Card>
           <Card title="Best units" sub="At least 3 games, by average place" actions={<QLink className="more-link" to="/units">All units →</QLink>}>
-            <Async state={units}>{(u) => <BestList rows={u.filter((x) => x.games >= 3).map((x) => ({ key: x.unit, name: <UnitName id={x.unit} name={x.name} cost={x.cost} />, games: x.games, avg: x.avg_place }))} />}</Async>
+            <Async state={units}>{(u) => <BestList rows={u.filter((x) => x.games >= 3).map((x) => ({ key: x.unit, name: <UnitName id={x.unit} name={x.name} cost={x.cost} icon={x.icon} />, games: x.games, avg: x.avg_place }))} />}</Async>
           </Card>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The four headline numbers: average place, games, top 4, wins. */
+export function SummaryTiles({ s }: { s: Summary }) {
+  const places = [1, 2, 3, 4, 5, 6, 7, 8].map((p) => s.placements[String(p)] ?? 0);
+  return (
+    <div className="tiles">
+      <StatTile hero label="Average place" value={fmtPlace(s.avg_place)} sub={`over ${s.games} games · 4.50 is even`} />
+      <StatTile label="Games" value={s.games} />
+      <StatTile label="Top 4" value={fmtPct(s.top4_rate)} sub={`${places.slice(0, 4).reduce((a, b) => a + b, 0)} games`} />
+      <StatTile label="Wins" value={fmtPct(s.win_rate)} sub={`${places[0]} games`} />
     </div>
   );
 }
@@ -46,12 +59,7 @@ function SummaryView({ s }: { s: Summary }) {
   const days = s.by_day.filter((d) => d.avg_place != null);
   return (
     <>
-      <div className="tiles">
-        <StatTile hero label="Average place" value={fmtPlace(s.avg_place)} sub={`over ${s.games} games · 4.50 is even`} />
-        <StatTile label="Games" value={s.games} />
-        <StatTile label="Top 4" value={fmtPct(s.top4_rate)} sub={`${places.slice(0, 4).reduce((a, b) => a + b, 0)} games`} />
-        <StatTile label="Wins" value={fmtPct(s.win_rate)} sub={`${places[0]} games`} />
-      </div>
+      <SummaryTiles s={s} />
       <div className="grid-2">
         <ChartCard title="Where you finish" sub="Games per final place"
           legend={<Legend items={[{ label: "Top 4", color: "var(--c1)" }, { label: "Bottom 4", color: "var(--neutral)" }]} />}
@@ -103,7 +111,7 @@ function RecentGames({ games }: { games: GameRow[] }) {
           <QLink to={`/games/${encodeURIComponent(g.match_id)}`} className="game-item">
             <PlaceBadge place={g.placement} />
             <span className="game-main">
-              <span className="game-title"><UnitName id={g.carry} name={g.carry_name} /></span>
+              <span className="game-title"><UnitName id={g.carry} name={g.carry_name} icon={g.carry_icon} /></span>
               <span className="game-sub">{fmtDateTime(g.ended_at)} · level {g.level_end ?? "—"}</span>
               {g.top_finding && <span className="game-finding">{g.top_finding}</span>}
             </span>

@@ -146,8 +146,8 @@ function CompCard({ c, rank, focused, spot }: { c: MetaComp; rank: number; focus
           <h2 id={`mc-${c.key}`}>{c.name}</h2>
           <TraitChips traits={c.traits} max={5} />
           {spot?.status && (
-            <span className={`badge ${spot.status}`} title={`${spot.lobby_games} players on it in your lobbies · ${fmtPct(spot.lobby_play_rate, 1)} of the lobby`}>
-              {spot.status === "open" ? "Open at your rank" : "Crowded at your rank"}
+            <span className={`badge ${spot.status}`} title={`${spot.lobby_games} ${spot.lobby_games === 1 ? "player" : "players"} on it in your lobbies · ${fmtPct(spot.lobby_play_rate, 1)} of the other boards`}>
+              {spot.status === "open" ? "Open in your lobbies" : "Crowded in your lobbies"}
             </span>
           )}
         </div>

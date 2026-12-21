@@ -81,8 +81,8 @@ describe("backend lobby shape (tftcoach/lobby.py)", () => {
     beat_you: {
       games: 10,
       comps: [{ carry: "b", carry_name: "b", icon: null, times_above_you: 4, share_of_your_games: 0.4, avg_place: 2.25,
-        stages: { "4-1": { games: 3, level: 7.67, two_stars: 5, units: 7, board_value: 40 }, "3-2": { games: 3, level: 6, two_stars: 3, units: 6, board_value: 22 } } }],
-      stages: { "3-2": { you: { games: 8, level: 5.5, two_stars: 2, units: 5, board_value: 15 } }, "4-1": { you: { games: 8, level: 7, two_stars: 3, units: 7, board_value: 28 } } },
+        stages: { "4-1": { games: 3, level: 7.67, two_stars: 5, units: 7, board_value: 40 }, "3-2": { games: 3, level: 6, two_stars: 3, units: 6, board_value: 22 }, "4-5": { games: 0, level: null, two_stars: null, units: null, board_value: null } } }],
+      stages: { "3-2": { you: { games: 8, level: 5.5, two_stars: 2, units: 5, board_value: 15 }, above_you: { games: 0, level: null } }, "4-1": { you: { games: 8, level: 7, two_stars: 3, units: 7, board_value: 28 }, above_you: { games: 20, level: 7.2, two_stars: 3.5, units: 7, board_value: 30.25 } } },
     },
   };
 
@@ -120,6 +120,23 @@ describe("backend lobby shape (tftcoach/lobby.py)", () => {
       { round: "3-2", winner: { level: 6, two_stars: 3, board_cost: 22 }, you: { level: 5.5, two_stars: 2, board_cost: 15 } },
       { round: "4-1", winner: { level: 7.67, two_stars: 5, board_cost: 40 }, you: { level: 7, two_stars: 3, board_cost: 28 } },
     ]);
+  });
+
+  it("drops per-comp stages with no boards, and keeps every board above him by round", () => {
+    const l = normalizeLobby(raw);
+    expect(l.beaten_by[0].rounds.map((r) => r.round)).toEqual(["3-2", "4-1"]);
+    expect(l.beaten_all).toEqual([{ round: "4-1", winner: { level: 7.2, two_stars: 3.5, board_cost: 30.25 }, you: { level: 7, two_stars: 3, board_cost: 28 } }]);
+  });
+
+  it("with too few games there is no rule, only counts, and the card says so", () => {
+    const counts = { "3-2": { "0": 7, "1": 3, "2+": 0 }, end: { "0": 6, "1": 4, "2+": 0 } };
+    const l = normalizeLobby({ ...raw, contest: { ...raw.contest, rule: { stage: null, text: null, counts } } });
+    expect(l.rule).toBeNull();
+    expect(l.rule_counts).toEqual(counts);
+    expect(l.contest_stage).toBe("end");
+    wrap(<LobbyView lobby={l} />);
+    expect(screen.getByText(/On final boards, your games: 6 with no one else, 4 with 1 other, 0 with 2\+ others/)).toBeInTheDocument();
+    expect(screen.getByText("Every board above yours")).toBeInTheDocument();
   });
 
   it("reads a game lobby: you, contested_with_you, units by id, timeline them", () => {
@@ -181,7 +198,7 @@ describe("lobby screen", () => {
 
   it("meta comp cards carry an open or crowded chip", async () => {
     renderAt("/meta");
-    const chips = await screen.findAllByText(/(Open|Crowded) at your rank/, {}, { timeout: 5000 });
+    const chips = await screen.findAllByText(/(Open|Crowded) in your lobbies/, {}, { timeout: 5000 });
     expect(chips.length).toBeGreaterThan(0);
   });
 });

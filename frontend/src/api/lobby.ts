@@ -38,6 +38,9 @@ export function lobbyComp(c: Loose): LobbyComp {
 const snap = (x: Loose | null | undefined): BoardSnap | null =>
   x ? { level: num(x.level), two_stars: num(first(x, "two_stars", "twos", "two_star_units")), board_cost: num(first(x, "board_cost", "board_value", "cost")) } : null;
 
+/** A stage entry with at least one board behind it (the backend sends games 0 and nulls otherwise). */
+const hasBoard = (s: Loose | null | undefined) => !!s && s.games !== 0 && [s.level, s.two_stars, s.board_value, s.board_cost].some((v) => typeof v === "number");
+
 const snapRound = (r: Loose): SnapRound => ({ round: String(r.round), winner: snap(first(r, "winner", "them")), you: snap(first(r, "you", "yours")) });
 
 /** A comp given as a key ("TFT19_Jinx") is looked up in the full list; a row is merged over its full entry. */
@@ -111,9 +114,15 @@ export function normalizeLobby(raw: Loose): Lobby {
     avg_place: num(b.avg_place),
     rounds: b.rounds || b.compare ? (b.rounds ?? b.compare).map(snapRound)
       : Object.entries((b.stages ?? {}) as Loose)
+        .filter(([, s]) => hasBoard(s))
         .sort(([a], [c]) => stageOrder(a) - stageOrder(c))
         .map(([round, s]) => ({ round, winner: snap(s), you: snap(youAt(round)) })),
   }));
+  const beatenAll: SnapRound[] = Object.entries((bt?.stages ?? {}) as Loose)
+    .filter(([, s]) => hasBoard(s?.above_you))
+    .sort(([a], [c]) => stageOrder(a) - stageOrder(c))
+    .map(([round, s]) => ({ round, winner: snap(s.above_you), you: snap(s.you) }));
+  const counts = ruleObj?.counts && typeof ruleObj.counts === "object" ? ruleObj.counts as Record<string, Record<string, number>> : null;
 
   const games = num(raw.games) ?? 0;
   const players = num(raw.players);
@@ -128,6 +137,8 @@ export function normalizeLobby(raw: Loose): Lobby {
     open,
     crowded,
     beaten_by: beaten,
+    beaten_all: beatenAll,
+    rule_counts: counts,
   };
 }
 

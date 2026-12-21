@@ -470,6 +470,10 @@ export interface Lobby {
   open: LobbyComp[];
   crowded: LobbyComp[];
   beaten_by: BeatenBy[];
+  /** Every board that finished above him against his, by round (not split by comp). */
+  beaten_all: SnapRound[];
+  /** His game counts per stage and bucket ("0" / "1" / "2+") when there are too few for a rule. */
+  rule_counts: Record<string, Record<string, number>> | null;
 }
 
 export interface LobbyPlayer {

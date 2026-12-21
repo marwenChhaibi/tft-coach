@@ -31,13 +31,13 @@ export function LobbyView({ lobby }: { lobby: Lobby }) {
     <>
       <p className="muted small">From {lobby.games} of your games, {lobby.others} other players.</p>
       <div className="grid-2">
-        <CompList title="Open in your lobbies" sub="Strong at high rank, few players on it at your rank" comps={lobby.open}
-          empty="Nothing stands out as open yet." />
-        <CompList title="Crowded in your lobbies" sub="Many players on it at your rank, and they place badly" comps={lobby.crowded}
+        <CompList title="Open in your lobbies" sub="Strong at high rank, few of the other players in your lobbies on it" comps={lobby.open}
+          empty={lobby.comps.some((c) => c.challenger_avg_place != null) ? "Nothing stands out as open yet." : "No challenger or Diamond+ numbers for this set yet, so nothing can be called open."} />
+        <CompList title="Crowded in your lobbies" sub="The carries the other players in your lobbies play most" comps={lobby.crowded}
           empty="Nothing stands out as crowded yet." />
       </div>
       <Contest lobby={lobby} />
-      <BeatenByCard rows={lobby.beaten_by} />
+      <BeatenByCard rows={lobby.beaten_by} all={lobby.beaten_all} />
       <OpenMap comps={lobby.comps} />
     </>
   );
@@ -55,8 +55,8 @@ function CompList({ title, sub, comps, empty }: { title: string; sub: string; co
                 <div className="unit-title">{c.name}</div>
                 {c.traits.length > 0 && <TraitChips traits={c.traits} max={3} />}
                 <dl className="lobby-facts">
-                  <div><dt>{c.strength_from === "diamond" ? "Diamond+" : "Challengers"}</dt><dd><span>{fmtPlace(c.challenger_avg_place)} avg{c.challenger_games ? <span className="muted"> · {c.challenger_games} games</span> : null}</span></dd></div>
-                  <div><dt>At your rank</dt><dd><span>{c.lobby_games} {c.lobby_games === 1 ? "player" : "players"}{c.lobby_play_rate != null && <span className="muted"> · {fmtPct(c.lobby_play_rate)} of the lobby</span>}</span></dd></div>
+                  <div><dt>{c.strength_from === "diamond" ? "Diamond+" : c.strength_from === "challenger" ? "Challengers" : "High rank"}</dt><dd><span>{c.challenger_avg_place == null ? <span className="muted">No data</span> : <>{fmtPlace(c.challenger_avg_place)} avg{c.challenger_games ? <span className="muted"> · {c.challenger_games.toLocaleString()} games</span> : null}</>}</span></dd></div>
+                  <div><dt>In your lobbies</dt><dd><span>{c.lobby_games} {c.lobby_games === 1 ? "player" : "players"}{c.lobby_play_rate != null && <span className="muted"> · {fmtPct(c.lobby_play_rate)} of the other boards</span>}</span></dd></div>
                   <div><dt>You</dt><dd><span>{c.yours?.games ? <>{c.yours.games} {c.yours.games === 1 ? "game" : "games"}, {fmtPlace(c.yours.avg_place)} avg</> : <span className="muted">Not played yet</span>}</span></dd></div>
                 </dl>
               </div>
@@ -70,6 +70,7 @@ function CompList({ title, sub, comps, empty }: { title: string; sub: string; co
 
 const bucket = (n: number) => (n >= 2 ? "2+ others" : n === 1 ? "1 other" : "No one else");
 
+const BUCKET_KEYS: [string, number][] = [["0", 0], ["1", 1], ["2+", 2]];
 const stageLabel = (s: string) => (s === "end" ? "Final board" : `At ${s}`);
 
 function Contest({ lobby }: { lobby: Lobby }) {
@@ -107,7 +108,8 @@ function Contest({ lobby }: { lobby: Lobby }) {
             { label: "Lobby baseline", value: fmtPlace(r.baseline_avg_place) },
           ],
         }))} />
-      {lobby.rule && <p className="lobby-rule"><strong>Rule:</strong> {lobby.rule}</p>}
+      {lobby.rule ? <p className="lobby-rule"><strong>Rule:</strong> {lobby.rule}</p>
+        : lobby.rule_counts?.[stage] ? <p className="lobby-rule muted"><strong>No rule yet:</strong> it needs 5 of your games in each group. {stage === "end" ? "On final boards" : `At ${stage}`}, your games: {BUCKET_KEYS.map(([k, n]) => `${lobby.rule_counts![stage][k] ?? 0} with ${bucket(n).toLowerCase()}`).join(", ")}.</p> : null}
     </ChartCard>
   );
 }
@@ -138,23 +140,32 @@ function SnapTable({ rounds, who = "Winner" }: { rounds: SnapRound[]; who?: stri
   );
 }
 
-function BeatenByCard({ rows }: { rows: BeatenBy[] }) {
-  const [open, setOpen] = useState(0);
-  if (!rows.length) return null;
+function BeatenByCard({ rows, all }: { rows: BeatenBy[]; all: SnapRound[] }) {
+  const [open, setOpen] = useState(() => rows.findIndex((b) => b.rounds.length > 0));
+  if (!rows.length && !all.length) return null;
   return (
-    <Card title="Who beats you" sub="Comps that finished above you most often. Each round: their average board in those games, then yours (▾ where yours was lower)">
-      <ul className="beaten">
-        {rows.map((b, i) => (
-          <li key={b.comp.key}>
-            <button type="button" className="beaten-head" aria-expanded={open === i} onClick={() => setOpen(open === i ? -1 : i)}>
-              <UnitAvatar name={b.comp.carry.name} icon={b.comp.carry.icon} cost={b.comp.carry.cost} size={36} />
-              <span className="unit-title">{b.comp.name}</span>
-              <span className="small muted">above you {b.times} {b.times === 1 ? "time" : "times"} · {fmtPlace(b.avg_place)} avg</span>
-            </button>
-            {open === i && (b.rounds.length ? <SnapTable rounds={b.rounds} who="Them" /> : <p className="muted small">No board snapshots for this comp.</p>)}
-          </li>
-        ))}
-      </ul>
+    <Card title="Who beats you" sub="The boards that finished above you, then yours, by round (▾ where yours was lower)">
+      {all.length > 0 && (
+        <div className="beaten-all">
+          <h3>Every board above yours</h3>
+          <SnapTable rounds={all} who="Boards above you" />
+        </div>
+      )}
+      {rows.length > 0 && <>
+        <h3>Comps that finished above you most</h3>
+        <ul className="beaten">
+          {rows.map((b, i) => (
+            <li key={b.comp.key}>
+              <button type="button" className="beaten-head" aria-expanded={open === i} onClick={() => setOpen(open === i ? -1 : i)}>
+                <UnitAvatar name={b.comp.carry.name} icon={b.comp.carry.icon} cost={b.comp.carry.cost} size={36} />
+                <span className="unit-title">{b.comp.name}</span>
+                <span className="small muted">above you {b.times} {b.times === 1 ? "time" : "times"} · {fmtPlace(b.avg_place)} avg</span>
+              </button>
+              {open === i && (b.rounds.length ? <SnapTable rounds={b.rounds} who={b.comp.name} /> : <p className="muted small">No mid-game boards for this comp in your games yet.</p>)}
+            </li>
+          ))}
+        </ul>
+      </>}
     </Card>
   );
 }
@@ -168,29 +179,29 @@ function OpenMap({ comps }: { comps: LobbyComp[] }) {
   const color = (c: LobbyComp) => (c.status === "open" ? "var(--c1)" : c.status === "crowded" ? "var(--c2)" : "var(--ink-3)");
   const strongOpen = (c: LobbyComp) => c.status === "open" || (c.lobby_play_rate! <= mx && c.challenger_avg_place! <= my);
   return (
-    <ChartCard title="Strong and open" sub="Each comp: how often players at your rank play it, against how challengers place with it. Bottom-left is strong and open."
+    <ChartCard title="Strong and open" sub="Each comp: how often the other players in your lobbies play it, against how challengers (or Diamond+) place with it. Bottom-left is strong and open."
       legend={<Legend items={[{ label: "Open", color: "var(--c1)" }, { label: "Crowded", color: "var(--c2)" }, { label: "Other", color: "var(--ink-3)" }]} />}
       table={{
         rowKey: (c) => c.key, initialSort: { key: "ch", dir: "asc" },
         columns: [
           { key: "comp", label: "Comp", render: (c) => c.name, sort: (c) => c.name },
           { key: "rate", label: "Lobby play rate", numeric: true, sort: (c) => c.lobby_play_rate, render: (c) => fmtPct(c.lobby_play_rate, 1) },
-          { key: "ch", label: "Challenger avg", numeric: true, sort: (c) => c.challenger_avg_place, render: (c) => fmtPlace(c.challenger_avg_place) },
+          { key: "ch", label: "High-rank avg", numeric: true, sort: (c) => c.challenger_avg_place, render: (c) => fmtPlace(c.challenger_avg_place) },
           { key: "lob", label: "Lobby avg", numeric: true, wide: true, sort: (c) => c.lobby_avg_place, render: (c) => fmtPlace(c.lobby_avg_place) },
           { key: "you", label: "You", numeric: true, wide: true, sort: (c) => c.yours?.avg_place ?? null, render: (c) => (c.yours?.games ? `${fmtPlace(c.yours.avg_place)} · ${c.yours.games}` : "—") },
           { key: "st", label: "Status", render: (c) => c.status ?? "—", sort: (c) => c.status ?? "" },
         ],
         rows: pts,
       }}>
-      <Scatter ariaLabel="Lobby play rate against challenger average place for each comp"
-        xLabel="Played by lobby players at your rank" yLabel="Challenger avg place (lower is better)"
+      <Scatter ariaLabel="Lobby play rate against challenger or Diamond+ average place for each comp"
+        xLabel="Share of the other boards in your lobbies" yLabel="High-rank avg place (lower is better)"
         fmtX={(v) => fmtPct(v)} fmtY={(v) => v.toFixed(1)} corner="strong and open" guides={{ x: mx, y: my }}
         points={pts.map((c) => ({
           key: c.key, name: c.name, x: c.lobby_play_rate!, y: c.challenger_avg_place!, color: color(c),
           label: strongOpen(c) ? c.carry.name : undefined,
           tip: [
             { label: "Lobby play rate", value: fmtPct(c.lobby_play_rate, 1) },
-            { label: "Challenger avg", value: fmtPlace(c.challenger_avg_place) },
+            { label: c.strength_from === "diamond" ? "Diamond+ avg" : "Challenger avg", value: fmtPlace(c.challenger_avg_place) },
             { label: "Lobby avg", value: fmtPlace(c.lobby_avg_place) },
             { label: "You", value: c.yours?.games ? `${fmtPlace(c.yours.avg_place)} in ${c.yours.games}` : "not played" },
           ],

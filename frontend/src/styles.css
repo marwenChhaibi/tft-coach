@@ -727,3 +727,5 @@ h2.section { font-size: 17px; margin-top: 8px; }
 .lobby-units > li { display: grid; justify-items: center; gap: 2px; }
 .avatar-gap { width: 40px; flex: none; }
 .chart-controls { margin: 0 0 10px; }
+.beaten-all { margin-bottom: 14px; }
+.snap-more { margin-top: 8px; }

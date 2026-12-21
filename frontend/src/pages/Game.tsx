@@ -153,9 +153,13 @@ function Timeline({ rounds }: { rounds: Round[] }) {
 }
 
 /** The 8 players of this game by placement, with who sat on his carry, and the winner's board against his. */
+/** The rounds that decide a game; the full timeline is one click away. */
+const KEY_ROUNDS = ["2-1", "3-2", "4-1", "4-5", "5-1"];
+
 function LobbySection({ id }: { id: string }) {
   const raw = useApi<Record<string, unknown>>(`/api/games/${encodeURIComponent(id)}/lobby`);
   const lobby = useMemo(() => (raw.data ? normalizeGameLobby(raw.data) : undefined), [raw.data]);
+  const [allRounds, setAllRounds] = useState(false);
   const title = "Lobby";
   if (raw.error instanceof NotFound || (lobby && !lobby.players.length)) {
     return <Card title={title}><Empty>No lobby data for this game.</Empty></Card>;
@@ -164,6 +168,9 @@ function LobbySection({ id }: { id: string }) {
   if (!lobby) return <Card title={title}><Loading /></Card>;
   const contested = lobby.players.filter((p) => p.contested_you).length;
   const winner = lobby.players.find((p) => p.placement === 1);
+  const last = lobby.timeline[lobby.timeline.length - 1];
+  const key = lobby.timeline.filter((r) => KEY_ROUNDS.includes(r.round) || r === last);
+  const rounds = allRounds || key.length < 2 ? lobby.timeline : key;
   return (
     <Card title={title} sub={`The 8 players by place${contested ? ` · ${contested} also played your carry` : ""}`}>
       <ol className="lobby-players">
@@ -192,9 +199,12 @@ function LobbySection({ id }: { id: string }) {
       {lobby.timeline.length ? (
         <>
           <h3>{winner?.is_you ? `You won. ${ordinal(lobby.compared_place ?? 2)} place's board against yours` : "Winner's board against yours"}</h3>
-          <SnapTable rounds={lobby.timeline} who={winner?.is_you ? `${ordinal(lobby.compared_place ?? 2)} place` : "Winner"} />
+          <SnapTable rounds={rounds} who={winner?.is_you ? `${ordinal(lobby.compared_place ?? 2)} place` : "Winner"} />
         </>
       ) : winner?.is_you ? <p className="muted small">You won this lobby.</p> : null}
+      {key.length >= 2 && key.length < lobby.timeline.length && (
+        <button type="button" className="btn snap-more" onClick={() => setAllRounds(!allRounds)}>{allRounds ? "Key rounds only" : `All ${lobby.timeline.length} rounds`}</button>
+      )}
     </Card>
   );
 }

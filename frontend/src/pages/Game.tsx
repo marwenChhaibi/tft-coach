@@ -1,0 +1,143 @@
+import { useState } from "react";
+import { useParams } from "react-router-dom";
+import { NotFound, useApi } from "../api/client";
+import type { GameDetail, Round } from "../api/types";
+import { ColumnChart } from "../charts/ColumnChart";
+import { LineChart } from "../charts/LineChart";
+import { Banner, Card, DataTable, Empty, Loading, PlaceBadge, StatTile, TraitChips, UnitAvatar, ErrorBox } from "../components/ui";
+import { debriefLines, fmtCost, fmtDateTime, ordinal, prettyId } from "../format";
+import { QLink } from "../state/set";
+
+export function GamePage() {
+  const { id = "" } = useParams();
+  const g = useApi<GameDetail>(`/api/games/${encodeURIComponent(id)}`);
+  return (
+    <div className="page">
+      <QLink to="/games" className="back">← Games</QLink>
+      {g.error instanceof NotFound ? <Banner kind="warning">No game with id {id}.</Banner>
+        : g.error ? <ErrorBox error={g.error} />
+        : !g.data ? <Loading />
+        : <GameView g={g.data} />}
+    </div>
+  );
+}
+
+function GameView({ g }: { g: GameDetail }) {
+  const name = g.carry_name || prettyId(g.carry);
+  const rolls = g.rounds.reduce((a, r) => a + (r.rolls ?? 0), 0);
+  const last = g.rounds[g.rounds.length - 1];
+  const lines = debriefLines(g.debrief);
+  const finalBoard = last?.board ?? [];
+  return (
+    <>
+      <div className="page-head game-head">
+        <PlaceBadge place={g.placement} />
+        <div>
+          <h1>{ordinal(g.placement)} with {name}</h1>
+          <p className="sub">{fmtDateTime(g.ended_at)} · {g.match_id}</p>
+        </div>
+      </div>
+      <div className="tiles">
+        <StatTile hero label="Place" value={ordinal(g.placement)} sub={g.placement <= 4 ? "Top 4" : "Bottom 4"} />
+        <StatTile label="Final level" value={g.level_end ?? "—"} />
+        <StatTile label="Rerolls" value={rolls} sub="whole game" />
+        <StatTile label="Out at" value={last?.round ?? "—"} sub={g.placement === 1 ? "won the lobby" : "last round played"} />
+      </div>
+      {g.rounds.length ? <Timeline rounds={g.rounds} /> : <Card title="Round by round"><Empty>No round data for this game.</Empty></Card>}
+      <div className="grid-2">
+        <Card title="What cost you the most" sub="Findings from this game, biggest first">
+          {g.findings.length ? (
+            <ol className="findings">
+              {g.findings.map((f, i) => (
+                <li key={i}>
+                  <div className="finding-head">
+                    <strong>{f.title}</strong>
+                    {fmtCost(f.cost) && <span className="cost">{fmtCost(f.cost)}</span>}
+                  </div>
+                  <p>{f.text}</p>
+                </li>
+              ))}
+            </ol>
+          ) : <Empty>Nothing stood out in this game.</Empty>}
+        </Card>
+        <Card title="AI debrief" sub="Written after the game from the findings">
+          {lines.length ? <ul className="debrief">{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
+            : <Empty>No debrief for this game. Run the coach's debrief to add one.</Empty>}
+        </Card>
+      </div>
+      <Card title="Final board" sub={`${finalBoard.length} units at ${last?.round ?? "the end"}`}>
+        {finalBoard.length ? (
+          <ul className="board">
+            {finalBoard.map((u, i) => (
+              <li key={`${u.unit}${i}`}>
+                <UnitAvatar name={u.name || prettyId(u.unit)} stars={u.stars} size={44} />
+                <div>
+                  <div className="unit-title">{u.name || prettyId(u.unit)} <span className="muted">{u.stars ? `${u.stars}★` : ""}</span></div>
+                  <div className="items">{u.items.length ? u.items.join(" · ") : <span className="muted">no items</span>}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : <Empty>No board recorded.</Empty>}
+        <div className="board-meta">
+          <div><h3>Traits</h3><TraitChips traits={g.traits} max={12} /></div>
+          <div><h3>Augments</h3>{g.augments.length ? <TraitChips traits={g.augments} max={6} /> : <span className="muted">None recorded for this game.</span>}</div>
+        </div>
+      </Card>
+    </>
+  );
+}
+
+function Timeline({ rounds }: { rounds: Round[] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const [asTable, setAsTable] = useState(false);
+  const labels = rounds.map((r) => r.round);
+  const common = { labels, hover, onHover: setHover, height: 170 };
+  const tip = (i: number) => `Round ${rounds[i].round}`;
+  return (
+    <Card title="Round by round" sub="Hover any chart: all four follow the same round"
+      actions={
+        <div className="seg" role="group" aria-label="View">
+          <button type="button" aria-pressed={!asTable} onClick={() => setAsTable(false)}>Chart</button>
+          <button type="button" aria-pressed={asTable} onClick={() => setAsTable(true)}>Table</button>
+        </div>
+      }>
+      {asTable ? (
+        <DataTable dense rowKey={(r) => r.round} rows={rounds} caption="Rounds"
+          columns={[
+            { key: "round", label: "Round", render: (r) => r.round },
+            { key: "hp", label: "HP after", numeric: true, render: (r) => r.hp ?? "—" },
+            { key: "level", label: "Level", numeric: true, render: (r) => r.level ?? "—" },
+            { key: "gold", label: "Gold", numeric: true, render: (r) => r.gold ?? "—" },
+            { key: "rolls", label: "Rerolls", numeric: true, render: (r) => r.rolls ?? 0 },
+            { key: "board", label: "Units", numeric: true, render: (r) => r.board.length },
+          ]} />
+      ) : (
+        <div className="multiples">
+          <figure>
+            <figcaption>Health after the round</figcaption>
+            <LineChart {...common} ariaLabel="Health by round" domain={[0, 100]} tipTitle={tip}
+              series={[{ key: "hp", label: "HP", color: "var(--c1)", values: rounds.map((r) => r.hp) }]} />
+          </figure>
+          <figure>
+            <figcaption>Level</figcaption>
+            <LineChart {...common} ariaLabel="Level by round" domain={[1, 10]} tipTitle={tip}
+              series={[{ key: "level", label: "Level", color: "var(--c1)", values: rounds.map((r) => r.level) }]} />
+          </figure>
+          <figure>
+            <figcaption>Gold going into the fight</figcaption>
+            <LineChart {...common} ariaLabel="Gold by round" include={[0]} tipTitle={tip}
+              refs={[{ value: 50, label: "50 · interest cap" }]}
+              series={[{ key: "gold", label: "Gold", color: "var(--c1)", values: rounds.map((r) => r.gold) }]} />
+          </figure>
+          <figure>
+            <figcaption>Rerolls in the round</figcaption>
+            <ColumnChart {...common} pointAligned maxBar={10} ariaLabel="Rerolls by round" tipTitle={tip}
+              columns={rounds.map((r) => ({ label: r.round, value: r.rolls ?? 0, color: "var(--c1)",
+                tip: [{ color: "var(--c1)", label: "Rerolls", value: String(r.rolls ?? 0) }] }))} />
+          </figure>
+        </div>
+      )}
+    </Card>
+  );
+}

@@ -310,3 +310,92 @@ export interface Habits {
   habits: Habit[];
   weeks: HabitWeek[];
 }
+
+// ---- Round 3: /api/meta (what strong players play, with your own result next to it) ----
+// These are the shapes the screen uses; api/meta.ts maps the backend's JSON onto them.
+
+/** A unit in a meta opener, comp or item holder list. */
+export interface MetaUnit extends Ref {
+  cost?: number | null;
+  stars?: number | null;
+  items?: (Ref | string)[];
+  /** Share of the comp's final boards the unit is on. */
+  share?: number | null;
+}
+
+export interface MetaStats {
+  games: number;
+  avg_place: number | null;
+  top4_rate: number | null;
+}
+
+export interface MetaSource {
+  name: string;
+  games?: number | null;
+  patch?: string | null;
+  fetched_at?: number | string | null;
+}
+
+export interface MetaOpener extends MetaStats {
+  key?: string;
+  units: MetaUnit[];
+  /** The first finished items these games slammed, most common first, with the usual round. */
+  first_items?: { item: Ref; games: number; round?: string | null }[];
+  /** Share of games that won 3+ stage-2 fights in a row. */
+  win_streak_rate?: number | null;
+  yours?: MetaStats | null;
+}
+
+export interface MetaItemSet extends MetaStats {
+  items: (Ref | string)[];
+}
+
+export interface MetaComp {
+  key: string;
+  name: string;
+  carry: MetaUnit;
+  /** The other core units (the carry is not repeated here). */
+  core_units: MetaUnit[];
+  /** The top item sets on the carry, most played first. */
+  carry_items: MetaItemSet[];
+  other_items?: { unit: MetaUnit; items: (Ref | string)[]; games?: number }[];
+  traits: (Trait | Ref)[];
+  /** Round each level is reached ("4-2"), by level ("7", "8", "9"); null when it never is. */
+  level_timing: Record<string, string | null>;
+  /** Share of games that reach each level. */
+  level_reached?: Record<string, number>;
+  rolldown_round?: string | null;
+  rolldown_level?: number | null;
+  stats: MetaStats;
+  /** Share of all strong players' games on this comp. */
+  play_rate?: number | null;
+  /** The carry's top items in the much bigger Diamond+ sample. */
+  diamond_items?: (Ref | string)[];
+  yours?: MetaStats | null;
+  guide: string[];
+}
+
+export interface MetaItemHolder extends MetaStats {
+  unit: MetaUnit;
+}
+
+export interface MetaItem extends Ref {
+  component?: boolean;
+  /** The item's own numbers: games with it on the final board. */
+  stats?: MetaStats | null;
+  /** The same in the Diamond+ sample. */
+  diamond?: MetaStats | null;
+  /** Share of games where it is the first finished item. */
+  first_slam_rate?: number | null;
+  /** Best holders first. */
+  holders: MetaItemHolder[];
+}
+
+export interface Meta {
+  set?: SetKey;
+  label?: string;
+  sources: MetaSource[];
+  openers: MetaOpener[];
+  comps: MetaComp[];
+  items: MetaItem[];
+}

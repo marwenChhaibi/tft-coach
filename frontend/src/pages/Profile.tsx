@@ -1,26 +1,33 @@
+import { useMemo } from "react";
 import { useApi } from "../api/client";
-import type { Advice, CompStat, Profile, Rank, UnitStat } from "../api/types";
-import { Async, Card, DataTable, Empty, Pic, UnitName } from "../components/ui";
-import { fmtDateTime, fmtPlace, fmtPlaces, rankName } from "../format";
-import { QLink, useSet } from "../state/set";
+import { normalizeMeta, tryNext } from "../api/meta";
+import type { Advice, CompStat, MetaComp, Profile, Rank, UnitStat } from "../api/types";
+import { Async, Card, DataTable, Empty, ItemRow, Pic, UnitAvatar, UnitName } from "../components/ui";
+import { fmtDateTime, fmtPct, fmtPlace, fmtPlaces, rankName } from "../format";
+import { QLink, useCarry, useSet } from "../state/set";
+import { Link } from "react-router-dom";
 import { SummaryTiles } from "./Overview";
 
 /** The landing page: who you are, where you stand, and the few things worth changing. */
 export function ProfilePage() {
   const { path, label } = useSet();
   const p = useApi<Profile>(path("/api/profile"));
+  // The meta is optional here: without it (or before the API serves it) the "Try next" card is left out.
+  const m = useApi<Record<string, unknown>>(path("/api/meta"));
+  const next = useMemo(() => (m.data ? tryNext(normalizeMeta(m.data).comps) : null), [m.data]);
   return (
     <div className="page">
-      <Async state={p}>{(x) => <ProfileView p={x} label={label} />}</Async>
+      <Async state={p}>{(x) => <ProfileView p={x} label={label} next={next} />}</Async>
     </div>
   );
 }
 
-export function ProfileView({ p, label }: { p: Profile; label: string }) {
+export function ProfileView({ p, label, next }: { p: Profile; label: string; next?: MetaComp | null }) {
   return (
     <>
       <Identity p={p} />
       {p.summary.games ? <SummaryTiles s={p.summary} /> : <Empty>No games in this set yet.</Empty>}
+      {next && <TryNext c={next} />}
       <section aria-labelledby="advice-h">
         <div className="section-head">
           <h2 id="advice-h">Your top advice</h2>
@@ -120,5 +127,29 @@ function Picks({ title, sub, tone, comps, units }: {
           ]} />
       ) : <Empty>Not enough games yet: needs 3+ games of a comp or unit.</Empty>}
     </Card>
+  );
+}
+
+/** The best meta comp you have played least: a pointer to its card on the Meta screen. */
+function TryNext({ c }: { c: MetaComp }) {
+  const carry = useCarry();
+  const to = `/meta${carry ? `${carry}&` : "?"}tab=comps&comp=${encodeURIComponent(c.key)}`;
+  const n = c.yours?.games ?? 0;
+  return (
+    <div className="card try-next">
+      <UnitAvatar name={c.carry.name} icon={c.carry.icon} cost={c.carry.cost} stars={c.carry.stars} size={56} />
+      <div className="try-next-body">
+        <div className="muted small">Try next</div>
+        <h2>{c.name}</h2>
+        <p className="small">
+          Strong players average <strong>{fmtPlace(c.stats.avg_place)}</strong> with it ({fmtPct(c.stats.top4_rate)} top 4).{" "}
+          {n ? `You have played it ${n} ${n === 1 ? "time" : "times"}.` : "You have not played it yet."}
+        </p>
+        {!!c.carry_items[0]?.items.length && (
+          <div className="small try-next-build"><span className="muted">Build on {c.carry.name}:</span> <ItemRow items={c.carry_items[0].items} size={22} /></div>
+        )}
+      </div>
+      <Link className="more-link" to={to}>See the comp →</Link>
+    </div>
   );
 }

@@ -2,7 +2,8 @@
 // real (raw.ts); boards, traits, augments and most round timelines are generated from a seed per
 // game so every screen has plausible data before the backend lands.
 import type {
-  Advice, BoardUnit, Challengers, CompStat, Finding, GameDetail, GameRow, ItemStat, NamedStat, Profile, Ref, Round, RoundAvg,
+  Advice, BoardUnit, Challengers, CompStat, Finding, GameDetail, GameRow, ItemStat,
+  MetaUnit, NamedStat, Profile, Ref, Round, RoundAvg,
   SetInfo, Summary,
   Trait, UnitStat,
 } from "../api/types";
@@ -388,6 +389,90 @@ export const quiz = () => [
 ];
 export const habitsFor = (_set: string | null) => habits;
 
+
+// ---- /api/meta: what strong players play (generated), with your own result from the sample games ----
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const metaUnit = (u: PoolUnit, stars = 2, items: string[] = []): MetaUnit =>
+  ({ id: unitId(19, u.name), name: u.name, icon: null, cost: u.cost, stars, items: items.map(itemRef) });
+const META_CARRIES = ["Jinx", "Aphelios", "Xayah", "Mel", "Ahri", "Gwen", "Smeech", "Ziggs"];
+const GUIDE = [
+  "Open strongest board: play the 2-costs you hit, sell for interest at 2-1.",
+  "Slam the first carry item by 2-5 even if it is not the best one.",
+  "Level to 8 on the round in the timeline, then roll to stabilise.",
+  "Hold pairs of the carry; stop rolling at 50 gold once it is 2-star.",
+];
+
+/** /api/meta in the backend's own JSON shape (backend/app/meta.py); api/meta.ts maps it for the screen. */
+export function meta(set: string | null): Record<string, any> {
+  const r = rng(`meta-${set ?? "19"}`);
+  const pool = SET19_UNITS;
+  const mine = comps(set);
+  const yoursFor = (carry: string) => {
+    const hit = mine.filter((c) => c.carry === carry);
+    if (!hit.length) return null;
+    const games = hit.reduce((a, c) => a + c.games, 0);
+    return { games, avg_place: r2(hit.reduce((a, c) => a + (c.avg_place ?? 0) * c.games, 0) / games) };
+  };
+  const cheap = pool.filter((u) => u.cost <= 2);
+  const openers = Array.from({ length: 6 }, (_, i) => {
+    const units = [...cheap].sort(() => r() - 0.5).slice(0, 3);
+    const mineGames = i % 2 === 0 ? 1 + Math.floor(r() * 5) : 0;
+    return {
+      units: units.map((u, k) => metaUnit(u, k === 0 && r() < 0.5 ? 2 : 1, k === 0 ? [pick(r, ITEMS)] : [])),
+      games: 12 + Math.floor(r() * 40), avg_place: r2(3.6 + i * 0.12 + r() * 0.2), top4_rate: r2(0.62 - i * 0.03),
+      win_streak_rate: r2(0.2 + r() * 0.3),
+      common_carousel_or_first_items: [0, 1].map((k) => ({ item: itemRef(pick(r, ITEMS)), games: 9 - k * 4, round: k ? "2-5" : "2-1" })),
+      yours: mineGames ? { games: mineGames, avg_place: r2(3 + r() * 3) } : null,
+    };
+  });
+  const metaComps = META_CARRIES.map((name, i) => {
+    const carry = pool.find((u) => u.name === name)!;
+    const id = unitId(19, name);
+    const core = pool.filter((u) => u.name !== name)
+      .map((u) => ({ u, w: (u.traits.some((t) => carry.traits.includes(t)) ? 2 : 0) + r() }))
+      .sort((a, b) => b.w - a.w).slice(0, 7).map((x) => x.u);
+    const sets3 = Array.from({ length: 3 }, (_, k) => ({
+      items: [pick(r, ITEMS), pick(r, ITEMS), pick(r, ITEMS)].map(itemRef),
+      games: 30 - k * 8 + Math.floor(r() * 5), avg_place: r2(3.5 + k * 0.25 + r() * 0.2),
+    }));
+    const fast = carry.cost <= 3;
+    const traitsList = traitsOf([carry, ...core], pool).slice(0, 5);
+    const lvl = fast ? { lvl7: "3-5", lvl8: "4-5", lvl9: null } : { lvl7: "3-2", lvl8: "4-1", lvl9: "5-1" };
+    const c = {
+      carry: id, carry_name: name, carry_icon: null,
+      core_units: [carry, ...core].map((u) => ({ ...metaUnit(u, u.cost <= 2 || u === carry ? 2 : 1), share: r2(0.6 + r() * 0.4) })),
+      carry_items: sets3,
+      other_items: core.slice(0, 2).map((u) => ({ unit: metaUnit(u), items: [pick(r, ITEMS), pick(r, ITEMS)].map(itemRef), games: 6 })),
+      traits: traitsList,
+      level_timing: { ...lvl, reached: { lvl7: 0.98, lvl8: 0.85, lvl9: fast ? 0.1 : 0.55 } },
+      rolldown_round: fast ? "3-5" : "4-1", rolldown_level: fast ? 7 : 8,
+      carry_stars: { two_plus: 0.9, three: fast ? 0.6 : 0.1 },
+      games: 20 + Math.floor(r() * 90), avg_place: r2(3.7 + i * 0.11 + r() * 0.1), top4_rate: r2(0.6 - i * 0.02),
+      games_with_boards: 18, play_rate: r2(0.04 + r() * 0.08),
+      diamond_items: [pick(r, ITEMS), pick(r, ITEMS), pick(r, ITEMS)].map(itemRef),
+      yours: yoursFor(id),
+      guide: GUIDE.slice(0, 2 + (i % 3)),
+    };
+    return c;
+  }).sort((a, b) => a.avg_place - b.avg_place);
+  const metaItems = ITEMS.map((name) => ({
+    ...itemRef(name), games: 30 + Math.floor(r() * 200), avg_place: r2(3.9 + r() * 0.8), top4_rate: r2(0.45 + r() * 0.2),
+    best_holders: [...pool].sort(() => r() - 0.5).slice(0, 3).map((u) => ({
+      ...metaUnit(u), games: 4 + Math.floor(r() * 30), avg_place: r2(3.4 + r() * 1.4),
+    })).sort((a, b) => a.avg_place - b.avg_place),
+    first_slam_rate: r2(r() * 0.2),
+    diamond: { games: 5000 + Math.floor(r() * 90000), avg_place: r2(4.1 + r() * 0.6), top4_rate: r2(0.45 + r() * 0.15) },
+  }));
+  return {
+    set: 19, label: "Set 19",
+    sources: [
+      { source: "MetaTFT challenger recordings (sample)", games: 186, games_with_boards: 120, fetched_at: "2026-12-21T09:00:00+00:00" },
+      { source: "tactics.tools Diamond+ (sample)", games: 412000, fetched_at: "2026-12-20T18:00:00+00:00" },
+      { source: "your games", games: summary(set).games, fetched_at: null },
+    ],
+    openers: openers.sort((a, b) => a.avg_place - b.avg_place), comps: metaComps, items: metaItems,
+  };
+}
 /** Route a contract URL to its mock. Returns undefined for unknown routes. */
 export function route(url: string): unknown {
   const u = new URL(url, "http://mock");
@@ -404,6 +489,7 @@ export function route(url: string): unknown {
     case "/api/units": return units(set);
     case "/api/items": return items(set);
     case "/api/profile": return profile(set);
+    case "/api/meta": return meta(set);
     case "/api/comps": return comps(set);
     case "/api/traits": return traits(set);
     case "/api/augments": return augments(set);

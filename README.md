@@ -17,6 +17,7 @@ allowed; real-time "roll now / level now" advice is not).
 | L2 | Before-game planner | built: `data/reports/plan.html` |
 | L3 | Recurring habits ranked by places a game, week by week (index page) | built |
 | L4 | Round-by-round report from TFTAcademy's log and MetaTFT's game store, against the lobby's top 4; economy, APM, auto-refresh | built |
+| L5 | Practice quiz: your own decision points + what the ladder plays now | built: `data/reports/quiz.html` |
 
 ## Setup
 
@@ -95,6 +96,14 @@ place best with over the last 14 days of the newest set (items, units, level, 2â
 tactics.tools Diamond+ average), and your own comps in the same 14 days with keep / drop. `coach`
 and the auto-refresh rebuild it after each game. Nothing reads a game in progress. Details:
 `docs/changes/2026-12-21-l2-planner.md`.
+
+### Practice quiz (L5)
+
+`data/reports/quiz.html`, linked from the index and the plan page, is rebuilt with the plan. About 11
+questions: up to 6 real decision points from your newest recorded games where the coach found a
+costly habit (state at that round, three moves, the coach's rule as the answer, what it cost you),
+plus questions on the plan's numbers (items on winning carries, the best carry, level pace). Click
+an answer to see why; the score counts as you go. Details: `docs/changes/2026-12-21-l5-quiz.md`.
 
 ## How findings are computed
 

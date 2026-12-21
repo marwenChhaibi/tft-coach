@@ -17,7 +17,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import academy, coach, debrief, habits, metatft, patchdata, plan, refresh, report, rounds, sync, tactics
+from . import academy, coach, debrief, habits, metatft, patchdata, plan, quiz, refresh, report, rounds, sync, tactics
 from .db import DB
 from .riot import ELITE_TIERS, RiotAuthError, RiotClient
 
@@ -131,6 +131,8 @@ def cmd_academy(args, db, data_dir):
     out_dir = Path(data_dir) / "reports"
     summary = rounds.across(games, ref)
     summary["habits"] = habits.habits(games, ref, names)
+    cost = {h["key"]: h["per_game"] for h in summary["habits"].get("habits", []) if h.get("per_game")}
+    quiz.save_moments(out_dir, quiz.moments(games, ref, names, cost))
     stats = tactics.load(data_dir, args.rank)
     grades = {t["match_id"]: tactics.grade(t, stats) for t in games}
     summary["tactics"] = tactics.across([(t, grades[t["match_id"]]) for t in games])
@@ -153,6 +155,8 @@ def cmd_academy(args, db, data_dir):
 def _write_plan(db, data_dir, names, rank="diamond"):
     path, p = plan.write(Path(data_dir) / "reports", db, names, tactics.load(data_dir, rank))
     print(f"plan: {path} ({len(p['comps'])} comps, {len(p['habits'])} habits)")
+    qpath, qs = quiz.write(Path(data_dir) / "reports", p)
+    print(f"quiz: {qpath} ({len(qs)} questions)")
 
 
 def cmd_plan(args, db, data_dir):

@@ -31,3 +31,5 @@
   image that `docker compose` builds.
 - Tests: `backend/tests/test_round2.py` covers both jobs with a fake network, icon fields, items,
   profile, and the asset route, including path traversal. 24 tests pass in Docker.
+
+- Follow-up: units on round boards also get `cost`, for the frontend icon badges. `frontend/API-NEEDS.md` answers the frontend's Round 2 questions.

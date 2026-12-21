@@ -202,6 +202,8 @@ class ApiRound2Test(unittest.TestCase):
         self.assertTrue(a["item_list"][0]["name"])
         r = d["rounds"][-1]["board"][0]
         self.assertEqual((r["icon"], r["item_list"][0]["id"]), ("/api/assets/unit/DA_A19.png", fx.IE))
+        self.assertIn("cost", r)                                   # 1-5, or null for an id tft.db never saw
+        self.assertIn("cost", a)
 
     def test_icons_on_stat_lists(self):
         u = next(x for x in self.get("/api/units") if x["unit"] == "DA_A19")

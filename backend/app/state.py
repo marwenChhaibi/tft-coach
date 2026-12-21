@@ -223,6 +223,7 @@ class State:
                       "item_ids": u.get("items") or []} for u in r.get("board") or [] if u.get("name")]
             for u in board:
                 u["name"], u["items"] = self.names(u["unit"]), [self.names(i) for i in u["item_ids"]]
+                u["cost"] = self.costs.get(u["unit"])
                 u["icon"], u["item_list"] = self.icon("unit", u["unit"]), self.item_list(u["item_ids"])
             rows.append({"round": r["round"], "kind": r.get("kind"),
                          "level": r.get("fight_level") or r.get("level_start"),

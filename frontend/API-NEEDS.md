@@ -89,7 +89,7 @@ or `null` when the file is missing. Show a text fallback for `null`.
 | Where | New field |
 |---|---|
 | `/api/games` rows | `carry_icon`; `augment_list: [{id, name, icon}]` (beside the old `augments` names); each `traits[]` gets `icon` |
-| `/api/games/{id}` | `board[]` and every `rounds[].board[]` unit get `icon` and `item_list: [{id, name, icon}]` (the old `items` names stay) |
+| `/api/games/{id}` | `board[]` and every `rounds[].board[]` unit get `icon` and `item_list: [{id, name, icon}]` (the old `items` names stay); round units also get `cost` (1-5, null when the id is unknown) |
 | `/api/units` | `icon` |
 | `/api/comps` | `carry_icon`; `trait_list: [{id, name, icon}]` |
 | `/api/traits`, `/api/augments` | `icon` |
@@ -131,6 +131,17 @@ games where the carry held it. `component` is true for the 10 basic components. 
     `cost_places` is how much worse you place on it, or null if you never played it. It has
     `icon` = the carry's icon.
   - `key` is stable, so use it as the React key.
+
+Answers to the frontend (21 Dec):
+
+- Board items are `item_list`, not `items`, because `items` stays a list of names. Units on the
+  final board and on every round have `cost`, `icon` and `item_list`.
+- Augments keep `augments` as names, with `augment_list: [{id, name, icon}]` in the same order.
+  There is no `augment_icons`.
+- `rank_at` and `rank_checked_at` are ISO strings (Paris), like `ended_at`.
+- `summary` has the same shape as `/api/summary`. In best and worst, `comps` rows are CompStat
+  plus `carry_icon` and `trait_list`, and `units` rows are UnitStat plus `icon`.
+- Any icon may be null.
 
 Icon coverage of Set 19 (ids in `tft.db`): units 94/94, items 146/146, traits 49/49, augments 0/0
 (Set 19 boards carry no augments; 389 augment icons are already there for when they do).

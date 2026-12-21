@@ -6,6 +6,8 @@
   rounds (alias academy)  L4: round-by-round reports from TFTAcademy's log and MetaTFT's game store
                           (--if-changed: do nothing when no recorder file changed since the last run)
   stats                   download tactics.tools unit and item stats (at most every 12 h; needs network)
+  challengers             L6: download top-ladder players' round-by-round MetaTFT app recordings (at most
+                          every 12 h; needs network); rounds compares you with them (challengers.html)
   debrief                 AI debrief: Claude explains the computed numbers of your latest games, once per
                           game (needs network and an Anthropic API key; rounds puts it on the page)
 """
@@ -17,7 +19,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import academy, coach, debrief, habits, metatft, patchdata, plan, quiz, refresh, report, rounds, sync, tactics
+from . import academy, challengers, coach, debrief, habits, metatft, patchdata, plan, quiz, refresh, report, rounds, sync, tactics
 from .db import DB
 from .riot import ELITE_TIERS, RiotAuthError, RiotClient
 
@@ -116,7 +118,8 @@ def _round_games(args):
 
 def cmd_academy(args, db, data_dir):
     fp = (refresh.fingerprint([args.db, args.metatft, tactics.path(data_dir, args.rank),
-                               Path(data_dir) / "debriefs", Path(data_dir) / "tft.db"])
+                               Path(data_dir) / "debriefs", Path(data_dir) / "tft.db",
+                               challengers.store_path(data_dir)])
           if args.if_changed else None)
     if fp and refresh.unchanged(data_dir, fp):
         print("no new games since the last run")
@@ -147,6 +150,8 @@ def cmd_academy(args, db, data_dir):
         print(f"{t['match_id']}: {report.ordinal(t['placement'])} place -> {top}")
         print(f"   {path}")
     _write_plan(db, data_dir, names, args.rank)
+    cpath, c = challengers.write(out_dir, challengers.load(data_dir), games, names)
+    print(f"challengers: {cpath} ({c['top4']} top-4 games of {c['players']} players vs your {c['mine']})")
     print(f"index: {out_dir / 'index.html'}")
     if fp:
         refresh.mark(data_dir, fp)
@@ -166,6 +171,10 @@ def cmd_plan(args, db, data_dir):
 def cmd_stats(args, db, data_dir):
     if not tactics.refresh(data_dir, args.rank, max_age_h=args.max_age_hours):
         sys.exit(1)
+
+
+def cmd_challengers(args, db, data_dir):
+    challengers.refresh(data_dir, top=args.top, max_age_h=args.max_age_hours)
 
 
 def cmd_debrief(args, db, data_dir):
@@ -210,6 +219,9 @@ def main(argv=None):
     st = sub.add_parser("stats")
     st.add_argument("--rank", choices=sorted(tactics.RANKS), default="diamond")
     st.add_argument("--max-age-hours", type=float, default=tactics.MAX_AGE_H)
+    ch = sub.add_parser("challengers")
+    ch.add_argument("--top", type=int, default=challengers.TOP, help="leaderboard places looked at")
+    ch.add_argument("--max-age-hours", type=float, default=challengers.MAX_AGE_H)
     de = sub.add_parser("debrief")
     de.add_argument("--last", type=int, default=debrief.LAST,
                     help="only the N most recent games get a debrief (0 = all)")
@@ -219,6 +231,7 @@ def main(argv=None):
     db = DB(data_dir / "tft.db")
     try:
         {"sync": cmd_sync, "coach": cmd_coach, "status": cmd_status, "stats": cmd_stats, "debrief": cmd_debrief, "plan": cmd_plan,
+         "challengers": cmd_challengers,
          "academy": cmd_academy, "rounds": cmd_academy}[args.cmd](args, db, data_dir)
     except RiotAuthError as e:
         sys.exit(str(e))

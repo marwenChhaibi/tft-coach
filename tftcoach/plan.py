@@ -226,7 +226,7 @@ def render(p):
 
     body.append("<p class='note'>Comp numbers are what goes with winning on the challenger ladder, not proof "
                 "that the comp wins for you. Nothing on this page reads a game in progress: it is rebuilt "
-                "after each game.</p><p class='note'><a href='quiz.html'>Practice quiz</a> · <a href='index.html'>All games</a></p>")
+                "after each game.</p><p class='note'><a href='quiz.html'>Practice quiz</a> · <a href='challengers.html'>You vs challengers</a> · <a href='index.html'>All games</a></p>")
     return report._page("TFT coach – before your next game", "".join(body))
 
 

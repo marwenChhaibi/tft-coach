@@ -1,0 +1,443 @@
+"""L6: challenger timing, round by round, from top-ladder players' MetaTFT app recordings.
+
+Riot's API has only end-of-game boards. MetaTFT keeps, for every player who runs its desktop app,
+the same round-by-round recording it keeps for you (level, gold, HP, rolls, board each round), and
+serves it on public URLs its own site uses: the global leaderboard, each player's profile (with an
+`app_matches` list) and one JSON file per recorded game (about 0.5 MB). The download step walks the
+top of the leaderboard, takes each player's newest ranked games of the last WINDOW_DAYS, converts them
+with the same parser as your own MetaTFT games and keeps only a small per-round summary in
+data/challengers/games.json. It runs at most every MAX_AGE_H hours, and each game is downloaded once.
+
+The page compares your games with their top-4 finishes at the same rounds.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import html
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import defaultdict
+from pathlib import Path
+
+from . import academy, metatft
+
+LEADERBOARD = "https://api.metatft.com/tft-leaderboard/v2/global?offset={offset}&limit=100"
+PROFILE = ("https://api.metatft.com/public/profile/lookup_by_riotid/{region}/{name}/{tag}"
+           "?source=full_profile")
+# leaderboard server ids -> the ids the profile lookup takes
+REGIONS = {"kr": "KR", "euw1": "EUW1", "eun1": "EUN1", "na1": "NA1", "vn2": "VN2", "br1": "BR1", "jp1": "JP1",
+           "la1": "LA1", "la2": "LA2", "sg2": "SG2", "tw2": "TW2", "tr1": "TR1", "oc1": "OC1", "ru": "RU",
+           "me1": "ME1"}
+TOP = 300            # leaderboard places looked at
+PER_PLAYER = 15      # newest recorded games taken per player
+MAX_NEW = 200        # downloads per run at most; the rest comes next run
+WINDOW_DAYS = 14
+MAX_AGE_H = 12
+PAUSE = 2.0          # seconds between requests: MetaTFT bans for ~1 h when hurried
+RETRIES = 3          # tries after "too many requests" before the run stops
+RETRY_WAIT = 60      # seconds to wait then, when the site does not say
+MAX_WAIT = 120       # a longer "come back in" ends the run instead of waiting
+LIMITED_RETRY_H = 1  # a run stopped by the rate limit is tried again after this long
+RUNNING_H = 2        # a run that started less than this long ago and has not finished is still running
+BIG_ROLL = 5         # rolls in one round that count as a roll-down (10 gold)
+MIN_N = 15           # games needed at a round before it is compared
+MIN_COMP_MINE = 3    # your games on a carry before that carry gets its own comparison
+MIN_COMP_THEIRS = 10 # challenger top-4 games on that carry needed for it
+MINE_DAYS = 30       # your games compared: the same set, ending at most this long before their oldest
+KEY_ROUNDS = ("2-1", "2-5", "3-2", "3-5", "4-1", "4-2", "4-5", "5-1", "5-5", "6-1")
+
+
+class RateLimited(Exception):
+    """The site kept answering "too many requests"; `wait` is how long it asked us to stay away (s)."""
+
+    def __init__(self, url, wait=0):
+        super().__init__(f"too many requests: {url}")
+        self.wait = wait
+
+
+def _get(url, sleep=time.sleep):
+    for attempt in range(RETRIES + 1):
+        req = urllib.request.Request(url, headers={"User-Agent": "tft-coach"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429:
+                raise
+            told = exc.headers.get("Retry-After") if exc.headers else None
+            wait = int(told) if told and told.isdigit() else RETRY_WAIT
+            if wait > MAX_WAIT or attempt == RETRIES:     # a long ban ends the run; never sit on it
+                raise RateLimited(url, wait) from exc
+            sleep(wait)
+
+
+def store_path(data_dir):
+    return Path(data_dir) / "challengers" / "games.json"
+
+
+def load(data_dir):
+    try:
+        return json.loads(store_path(data_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(data_dir, store):
+    p = store_path(data_dir)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(store), encoding="utf-8")
+    tmp.replace(p)
+
+
+def main_carry(t):
+    """The carry: on the last recorded board, the unit holding the most items (ties: more stars)."""
+    for r in reversed(t.get("rounds") or []):
+        board = [u for u in r.get("board") or [] if u.get("name")]
+        if board:
+            u = max(board, key=lambda u: (len(u.get("items") or []), u.get("stars") or 1))
+            return u["name"] if u.get("items") else None
+    return None
+
+
+def compact(t):
+    """A timeline (yours or theirs) -> the few numbers per round the comparison uses."""
+    out = []
+    for r in t.get("rounds") or []:
+        board = r.get("board") or []
+        out.append({"round": r["round"], "kind": r.get("kind"), "level": r.get("fight_level"),
+                    "gold": r.get("fight_gold"), "hp": r.get("hp_end"), "rolls": r.get("rolls") or 0,
+                    "twos": sum(1 for u in board if (u.get("stars") or 1) >= 2)})
+    return {"player": t.get("me"), "placement": t.get("placement"), "ended_at": t.get("ended_at"),
+            "carry": main_carry(t), "rounds": out}
+
+
+def _game(g):
+    """One downloaded recording -> compact summary, or None when it is not a usable ranked game."""
+    if str(g.get("queue_id")) != metatft.RANKED:
+        return None
+    # the served file keeps some fields as JSON text
+    st = g.get("stage_data")
+    if isinstance(st, str):
+        try:
+            st = json.loads(st)
+        except ValueError:
+            return None
+    info = g.get("summoner_info")
+    if isinstance(info, str):
+        try:
+            info = json.loads(info)
+        except ValueError:
+            info = None
+    t = metatft.to_timeline(dict(g, stage_data=st or [], summoner_info=info if isinstance(info, dict) else {}))
+    if not t or not 1 <= (t.get("placement") or 0) <= 8 or len(t["rounds"]) < 10:
+        return None
+    return dict(compact(t), set=g.get("set"))
+
+
+def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLAYER,
+            max_new=MAX_NEW, max_age_h=MAX_AGE_H, pause=PAUSE):
+    """Download new recorded games of top-ladder players. Never raises: a failure keeps the cache."""
+    now = time.time() if now is None else now
+    store = load(data_dir)
+    meta = store.get("_meta") or {}
+    if now - meta.get("fetched_at", 0) < max_age_h * 3600:
+        log(f"challenger games are {(now - meta['fetched_at']) / 3600:.1f} h old, kept")
+        return store
+    if now - meta.get("running", 0) < RUNNING_H * 3600:
+        log("another challenger download is running; skipped")
+        return store
+    games = store.get("games") or {}
+    skip = set(store.get("skip") or [])
+    meta = dict(meta, running=now)           # the auto-refresh ticks every 5 min; a first run is longer
+    _save(data_dir, {"_meta": meta, "games": games, "skip": sorted(skip)})
+    since_ms = (now - WINDOW_DAYS * 86400) * 1000
+    new, players, recording = 0, 0, 0
+    try:
+        board = []
+        for offset in range(0, top, 100):
+            board += (get(LEADERBOARD.format(offset=offset)) or {}).get("data") or []
+            time.sleep(pause)
+    except Exception as exc:                 # offline, site change: never break the reports
+        log(f"MetaTFT leaderboard download failed ({exc}); keeping {len(games)} cached games")
+        _save(data_dir, store)               # as it was: not running, retried next tick
+        return store
+    limited = False
+    try:
+        for p in board[:top]:
+            if new >= max_new:
+                break
+            name, _, tag = (p.get("riot_id") or "").partition("#")
+            region = REGIONS.get(p.get("summoner_region") or "")
+            if not name or not tag or not region:
+                continue
+            players += 1
+            try:
+                prof = get(PROFILE.format(region=region, name=urllib.parse.quote(name),
+                                          tag=urllib.parse.quote(tag)))
+            except RateLimited:
+                raise
+            except Exception as exc:
+                log(f"  {p.get('riot_id')}: profile failed ({exc})")
+                continue
+            finally:
+                time.sleep(pause)
+            apps = sorted((a for a in (prof or {}).get("app_matches") or []
+                           if (a.get("created_timestamp") or 0) >= since_ms and a.get("match_data_url")),
+                          key=lambda a: -(a.get("created_timestamp") or 0))[:per_player]
+            recording += bool(apps)
+            for a in apps:
+                uid = a.get("uuid") or a["match_data_url"]
+                if uid in games or uid in skip or new >= max_new:
+                    continue
+                try:
+                    c = _game(get(a["match_data_url"]))
+                except RateLimited:
+                    raise
+                except Exception as exc:
+                    log(f"  {p.get('riot_id')}: game failed ({exc})")
+                    continue
+                finally:
+                    time.sleep(pause)
+                new += 1
+                if c is None:            # not ranked, or too little recorded: never fetched again
+                    skip.add(uid)
+                    continue
+                c["rating"] = p.get("rating")
+                games[uid] = c
+            _save(data_dir, {"_meta": meta, "games": games, "skip": sorted(skip)})
+    except RateLimited as exc:
+        limited = max(LIMITED_RETRY_H * 3600, exc.wait)
+    cut = now - WINDOW_DAYS * 86400
+    games = {k: g for k, g in games.items() if (g.get("ended_at") or 0) >= cut}
+    # stopped by the rate limit: the next try comes when the site allows (1 h at least), not MAX_AGE_H later
+    stamp = now - max_age_h * 3600 + limited if limited else now
+    store = {"_meta": {"fetched_at": stamp}, "games": games, "skip": sorted(skip)}
+    _save(data_dir, store)
+    log(f"challenger games: {new} downloaded from {recording} of {players} top players who record; "
+        f"{len(games)} kept (last {WINDOW_DAYS} days)"
+        + (f"; stopped by MetaTFT's rate limit, the rest in {limited / 3600:.1f} h" if limited else ""))
+    return store
+
+
+# --- comparison ------------------------------------------------------------------------------------
+
+def _mean(xs):
+    xs = [x for x in xs if x is not None]
+    return sum(xs) / len(xs) if xs else None
+
+
+def per_round(games):
+    """Round label -> averages over the games that reached it; rolls are counted from the start."""
+    acc = {}
+    for g in games:
+        total = 0
+        for r in g["rounds"]:
+            total += r.get("rolls") or 0
+            a = acc.setdefault(r["round"], {"level": [], "gold": [], "hp": [], "rolls": [], "twos": []})
+            a["level"].append(r.get("level"))
+            a["gold"].append(r.get("gold"))
+            a["hp"].append(r.get("hp"))
+            a["rolls"].append(total)
+            a["twos"].append(r.get("twos"))
+    return {lab: dict({k: _mean(v) for k, v in a.items()}, n=len(a["level"]))
+            for lab, a in acc.items()}
+
+
+def rolldowns(games, k=4):
+    """When the big roll happens: the round with a game's most rolls (at least BIG_ROLL), and its level."""
+    count, none = {}, 0
+    for g in games:
+        best = max(g["rounds"], key=lambda r: r.get("rolls") or 0, default=None)
+        if not best or (best.get("rolls") or 0) < BIG_ROLL:
+            none += 1
+            continue
+        key = (best["round"], best.get("level"))
+        count.setdefault(key, []).append(best["rolls"])
+    n = len(games) or 1
+    rows = sorted(count.items(), key=lambda kv: (-len(kv[1]), academy.round_key(kv[0][0])))[:k]
+    return {"rows": [{"round": r, "level": lv, "share": len(v) / n, "rolls": _mean(v)} for (r, lv), v in rows],
+            "none": none / n}
+
+
+GAPS = (  # metric, phrase, minimum difference worth a line, how it is written, words for +/-
+    ("level", "level", 0.4, "{:.1f}", ("higher", "lower")),
+    ("rolls", "rolls so far", 4, "{:.0f}", ("more", "fewer")),
+    ("gold", "gold at the fight", 8, "{:.0f}", ("more", "less")),
+    ("twos", "2-star units", 0.8, "{:.1f}", ("more", "fewer")),
+)
+
+
+def gaps(mine, theirs, k=3, min_theirs=MIN_N):
+    """The biggest differences, one per metric, as sentences, largest (relative to the threshold) first."""
+    out = []
+    for key, phrase, floor, fmt, words in GAPS:
+        best = None
+        for lab in KEY_ROUNDS:
+            m, t = mine.get(lab) or {}, theirs.get(lab) or {}
+            if m.get("n", 0) < 3 or t.get("n", 0) < min_theirs or m.get(key) is None or t.get(key) is None:
+                continue
+            d = m[key] - t[key]
+            if abs(d) >= floor and (best is None or abs(d) > abs(best[1])):
+                best = (lab, d, m[key], t[key])
+        if best:
+            lab, d, mv, tv = best
+            word = words[0] if d > 0 else words[1]
+            text = (f"At {lab}: {phrase} — you {fmt.format(mv)}, challengers {fmt.format(tv)} "
+                    f"({fmt.format(abs(d))} {word} for you).")
+            out.append((abs(d) / floor, key, lab, text))
+    return [dict(key=k_, round=lab, text=t) for _, k_, lab, t in sorted(out, reverse=True)[:k]]
+
+
+def build(store, my_games):
+    games = list((store.get("games") or {}).values())
+    newest = max(games, key=lambda g: g.get("ended_at") or 0, default={}).get("set")
+    games = [g for g in games if g.get("set") == newest]     # a new set starts a new comparison
+    top4 = [g for g in games if (g.get("placement") or 9) <= 4]
+    # your games of the same set, from at most MINE_DAYS before their oldest game
+    since = min((g.get("ended_at") or 0 for g in games), default=0) - MINE_DAYS * 86400
+    mine = [compact(t) for t in my_games
+            if t.get("set") in (None, newest) and (t.get("ended_at") or 0) >= since]
+    theirs, yours = per_round(top4), per_round(mine)
+    comps, thin = same_comp(top4, mine)
+    return {"games": len(games), "top4": len(top4), "players": len({g.get("player") for g in games}),
+            "set": newest, "fetched_at": (store.get("_meta") or {}).get("fetched_at"),
+            "theirs": theirs, "yours": yours, "mine": len(mine),
+            "gaps": gaps(yours, theirs), "roll_theirs": rolldowns(top4), "roll_yours": rolldowns(mine),
+            "avg_place": _mean([g.get("placement") for g in games]), "comps": comps, "comps_thin": thin}
+
+
+def same_comp(top4, mine):
+    """Your carries with MIN_COMP_MINE+ games, each against challenger top-4 games on the same carry.
+
+    Reroll comps stay low and fast-8 comps level early, so the all-comps average can call a good
+    reroll game "behind on levels". Carries without enough challenger games go to the thin list."""
+    theirs_by, mine_by = defaultdict(list), defaultdict(list)
+    for g in top4:
+        if g.get("carry"):
+            theirs_by[g["carry"]].append(g)
+    for g in mine:
+        if g.get("carry"):
+            mine_by[g["carry"]].append(g)
+    comps, thin = [], []
+    for carry, ms in sorted(mine_by.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        if len(ms) < MIN_COMP_MINE:
+            continue
+        ts = theirs_by.get(carry) or []
+        if len(ts) < MIN_COMP_THEIRS:
+            thin.append((carry, len(ms), len(ts)))
+            continue
+        yr, tr = per_round(ms), per_round(ts)
+        comps.append({"carry": carry, "mine": len(ms), "theirs": len(ts), "yours_rounds": yr,
+                      "theirs_rounds": tr, "gaps": gaps(yr, tr, min_theirs=MIN_COMP_THEIRS),
+                      "your_place": _mean([g.get("placement") for g in ms])})
+    return comps, thin
+
+
+def _f(v, fmt="{:.1f}"):
+    return "–" if v is None else fmt.format(v)
+
+
+_COMP_COLS = (("level", "Level", "{:.1f}"), ("gold", "Gold", "{:.0f}"), ("rolls", "Rolls so far", "{:.0f}"),
+              ("twos", "2-stars", "{:.1f}"))
+
+
+def _comp_parts(c, name):
+    """'On your own comps': per carry, the gaps against challengers who played that carry, and a key-round table."""
+    e = html.escape
+    comps, thin = c.get("comps") or [], c.get("comps_thin") or []
+    if not comps and not thin:
+        return []
+    out = ["<h2>On your own comps</h2>",
+           f"<p class='sub'>Your carries with {MIN_COMP_MINE}+ games, each against challenger top-4 games on the "
+           f"same carry (the unit holding the most items at the end).</p>"]
+    for x in comps:
+        place = f", your average place {x['your_place']:.1f}" if x.get("your_place") is not None else ""
+        out.append(f"<h3>{e(name(x['carry']))} carry: your {x['mine']} games vs {x['theirs']} challenger "
+                   f"top-4 games{place}</h3>")
+        if x["gaps"]:
+            out.append("<ul>" + "".join(f"<li>{e(g['text'])}</li>" for g in x["gaps"]) + "</ul>")
+        else:
+            out.append("<p>Close to them at every key round on this comp.</p>")
+        rows = []
+        for lab in KEY_ROUNDS:
+            t, m = x["theirs_rounds"].get(lab) or {}, x["yours_rounds"].get(lab) or {}
+            if t.get("n", 0) < MIN_COMP_THEIRS or not m.get("n"):
+                continue
+            rows.append("<tr><td>" + e(lab) + "</td>" + "".join(
+                f"<td>{_f(m.get(k), f)}</td><td class='dim'>{_f(t.get(k), f)}</td>" for k, _, f in _COMP_COLS)
+                + "</tr>")
+        if rows:
+            head = "".join(f"<th>{h} you</th><th>them</th>" for _, h, _ in _COMP_COLS)
+            out.append(f"<table><tr><th>Round</th>{head}</tr>{''.join(rows)}</table>")
+    if thin:
+        out.append("<p class='sub'>Not enough challenger games yet on: " + ", ".join(
+            f"{e(name(carry))} ({mine} of yours, {theirs} of theirs)" for carry, mine, theirs in thin)
+            + f". They need {MIN_COMP_THEIRS}.</p>")
+    return out
+
+
+def render(c, name=None):
+    from . import report
+    e = html.escape
+    if not c["top4"]:
+        body = ("<h1>You vs challengers</h1><p class='sub'>No challenger recordings downloaded yet. The "
+                "auto-refresh fetches them (at most every 12 h); by hand: <code>docker run --rm -v "
+                "&lt;repo&gt;/data:/data tft-coach challengers</code>.</p>")
+        return report._page("TFT coach – you vs challengers", body)
+    when = dt.datetime.fromtimestamp(c["fetched_at"] or 0).strftime("%d %b %H:%M")
+    parts = [
+        "<h1>You vs challengers, round by round</h1>",
+        f"<p class='sub'>{c['top4']} top-4 finishes out of {c['games']} ranked games ({e(str(c['set'] or ''))}, "
+        f"last {WINDOW_DAYS} days) by {c['players']} top-ladder players who record their games with the "
+        f"MetaTFT app, downloaded {when}. Their column uses only those top-4 finishes; yours uses your "
+        f"{c['mine']} recorded games.</p>",
+    ]
+    parts += _comp_parts(c, name or (lambda i: i))
+    parts.append("<h2>All comps together</h2>")
+    if c.get("comps") or c.get("comps_thin"):
+        parts.append("<p class='sub'>Every comp mixed: a reroll game and a fast-8 game level differently, "
+                     "so read this as the broad picture.</p>")
+    if c["gaps"]:
+        parts.append("<ul>" + "".join(f"<li>{e(g['text'])}</li>" for g in c["gaps"]) + "</ul>")
+    else:
+        parts.append("<p>Your round-by-round numbers are close to theirs at every key round.</p>")
+    rows = []
+    for lab in KEY_ROUNDS:
+        t, m = c["theirs"].get(lab) or {}, c["yours"].get(lab) or {}
+        if t.get("n", 0) < MIN_N:
+            continue
+        rows.append("<tr><td>" + e(lab) + "</td>" + "".join(
+            f"<td>{_f(m.get(k), f)}</td><td class='dim'>{_f(t.get(k), f)}</td>"
+            for k, f in (("level", "{:.1f}"), ("gold", "{:.0f}"), ("rolls", "{:.0f}"), ("twos", "{:.1f}"),
+                         ("hp", "{:.0f}"))) + "</tr>")
+    head = "".join(f"<th>{h} you</th><th>them</th>" for h in ("Level", "Gold", "Rolls so far", "2-stars", "HP"))
+    parts += ["<h2>Round by round</h2>",
+              "<p class='sub'>Gold is what you held when the fight started; rolls are counted from the start "
+              "of the game.</p>",
+              f"<table><tr><th>Round</th>{head}</tr>{''.join(rows)}</table>"]
+
+    def roll_table(r):
+        body = "".join(f"<tr><td>{e(x['round'])}</td><td>{_f(x['level'], '{:.0f}')}</td>"
+                       f"<td>{x['share']:.0%}</td><td>{_f(x['rolls'], '{:.0f}')}</td></tr>" for x in r["rows"])
+        return (f"<table><tr><th>Round</th><th>Level</th><th>Games</th><th>Rolls that round</th></tr>{body}"
+                f"</table><p class='sub'>No round with {BIG_ROLL}+ rolls: {r['none']:.0%} of games.</p>")
+    parts += ["<h2>When the big roll happens</h2>",
+              f"<p class='sub'>The round with a game's most rolls ({BIG_ROLL} or more), and the level then.</p>",
+              "<h3>Challengers (top 4)</h3>", roll_table(c["roll_theirs"]),
+              "<h3>You</h3>", roll_table(c["roll_yours"]),
+              "<p class='sub'><a href='plan.html'>Before your next game</a> · <a href='quiz.html'>Practice quiz</a>"
+              " · <a href='index.html'>All games</a></p>"]
+    return report._page("TFT coach – you vs challengers", "".join(parts))
+
+
+def write(out_dir, store, my_games, name=None):
+    c = build(store, my_games)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / "challengers.html"
+    path.write_text(render(c, name), encoding="utf-8")
+    return path, c

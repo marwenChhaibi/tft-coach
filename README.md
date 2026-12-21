@@ -18,6 +18,7 @@ allowed; real-time "roll now / level now" advice is not).
 | L3 | Recurring habits ranked by places a game, week by week (index page) | built |
 | L4 | Round-by-round report from TFTAcademy's log and MetaTFT's game store, against the lobby's top 4; economy, APM, auto-refresh | built |
 | L5 | Practice quiz: your own decision points + what the ladder plays now | built: `data/reports/quiz.html` |
+| L6 | You vs challengers round by round: top-ladder players' MetaTFT app recordings (level, gold, rolls, 2-stars, HP per round) | built: `data/reports/challengers.html` |
 
 ## Setup
 
@@ -104,6 +105,16 @@ questions: up to 6 real decision points from your newest recorded games where th
 costly habit (state at that round, three moves, the coach's rule as the answer, what it cost you),
 plus questions on the plan's numbers (items on winning carries, the best carry, level pace). Click
 an answer to see why; the score counts as you go. Details: `docs/changes/2026-12-21-l5-quiz.md`.
+
+### You vs challengers (L6)
+
+The `challengers` command (network, at most every 12 h, run by the auto-refresh) walks the top 300
+of MetaTFT's global leaderboard and, for the players who record their games with the MetaTFT app,
+downloads up to 15 of their newest ranked games of the last 14 days, each once. It keeps only a
+per-round summary in `data/challengers/games.json`. `data/reports/challengers.html` puts your games
+next to their top-4 finishes at the same rounds: level, gold, rolls so far, 2-star units, HP, the
+biggest gaps in words, and when the big roll-down happens. Details:
+`docs/changes/2026-12-21-l6-challengers.md`.
 
 ## How findings are computed
 

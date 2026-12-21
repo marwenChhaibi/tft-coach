@@ -31,6 +31,11 @@ envfile = repo & "\.env"
 cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach stats"
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\stats-last.log"" 2>&1""", 0, True
 
+' L6 (network, mounts only the data folder): top-ladder players' round-by-round MetaTFT app recordings,
+' at most every 12 h; the rounds run below compares your games with them on challengers.html.
+cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach challengers"
+sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\challengers-last.log"" 2>&1""", 0, True
+
 cmd = """" & docker & """ run --rm --network none --cpus 1" & _
       " -v """ & academy & ":/academy:ro""" & _
       " -v """ & meta & ":/metatft:ro""" & _

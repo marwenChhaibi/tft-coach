@@ -376,7 +376,7 @@ def write_index(out, entries):
                     f"<td>{e(top)}</td><td class='n'>{' + '.join(has)}</td></tr>")
     across = Path(out) / "across.json"
     head = _across_block(json.loads(across.read_text(encoding="utf-8"))) if across.exists() else ""
-    body = ("<h1>Your games</h1><p class='sub'><a href='plan.html'>Before your next game: your plan and the comps that win right now</a> · <a href='quiz.html'>Practice quiz</a></p>" + head
+    body = ("<h1>Your games</h1><p class='sub'><a href='plan.html'>Before your next game: your plan and the comps that win right now</a> · <a href='quiz.html'>Practice quiz</a> · <a href='challengers.html'>You vs challengers, round by round</a></p>" + head
             + f"<h2>Every game ({len(rows)})</h2><p class='sub'>Newest first. Open a game (its comp) for what to fix first.</p>"
             "<table><tr><th>When</th><th>Place</th><th>Comp</th><th>Costliest issue</th><th>What it covers</th></tr>"
             + "".join(rows) + "</table>")

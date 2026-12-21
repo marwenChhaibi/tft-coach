@@ -61,7 +61,7 @@ function GameView({ g }: { g: GameDetail }) {
           ) : <Empty>Nothing stood out in this game.</Empty>}
         </Card>
         <Card title="AI debrief" sub="Written after the game from the findings">
-          {lines.length ? <ul className="debrief">{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
+          {lines.length ? <ul className="debrief">{lines.map((l, i) => <li key={i}>{l.map((p, j) => p.bold ? <strong key={j}>{p.text}</strong> : <span key={j}>{p.text}</span>)}</li>)}</ul>
             : <Empty>No debrief for this game. Run the coach's debrief to add one.</Empty>}
         </Card>
       </div>

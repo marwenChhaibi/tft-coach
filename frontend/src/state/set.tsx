@@ -1,5 +1,6 @@
 // The set filter lives in the URL (?set=19), so every screen and every shared link agrees on it.
-// No ?set= means the newest set. "all" sends no set to the API; the unknown set is sent as "unknown".
+// No ?set= means the newest set. Every API call names its set, "all" included: the API reads a
+// missing set as the newest one, not as all sets.
 import { createContext, useContext, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams, type LinkProps } from "react-router-dom";
 import { apiPath, useApi } from "../api/client";
@@ -7,7 +8,7 @@ import type { SetInfo } from "../api/types";
 
 export const ALL = "all";
 
-export const setParam = (s: SetInfo) => (s.set == null ? "unknown" : String(s.set));
+export const setParam = (s: SetInfo) => String(s.set);
 
 interface SetsState {
   sets: SetInfo[] | undefined;
@@ -36,7 +37,7 @@ export function useSet() {
   };
   /** API path with the chosen set added, or null while the default is not known yet. */
   const path = (base: string, extra: Record<string, string | number | null | undefined> = {}) =>
-    value == null ? null : apiPath(base, { set: value === ALL ? null : value, ...extra });
+    value == null ? null : apiPath(base, { set: value, ...extra });
   return { sets, error, value, label, info, choose, path };
 }
 

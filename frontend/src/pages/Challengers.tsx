@@ -60,14 +60,14 @@ function View({ c }: { c: Challengers }) {
           <label className="field">
             <span>Carry</span>
             <select value={comp?.carry} onChange={(e) => setCarry(e.target.value)}>
-              {comps.map((x) => <option key={x.carry} value={x.carry}>{x.carry_name || prettyId(x.carry)} · {x.mine} games</option>)}
+              {comps.map((x) => <option key={x.carry} value={x.carry}>{x.carry_name ?? prettyId(x.carry)} · {x.mine} games</option>)}
             </select>
           </label>
         ) : undefined}>
         {comp ? (
           <>
             <p className="lead">
-              <strong>{comp.carry_name || prettyId(comp.carry)}</strong>: {comp.mine} of your games (average place {fmtPlace(comp.your_place)})
+              <strong>{comp.carry_name ?? prettyId(comp.carry)}</strong>: {comp.mine} of your games (average place {fmtPlace(comp.your_place)})
               against {comp.theirs} challenger top-4 games.
             </p>
             <Gaps gaps={comp.gaps} />
@@ -78,8 +78,8 @@ function View({ c }: { c: Challengers }) {
           <div className="thin">
             <h3>Not enough challenger games yet</h3>
             <ul>
-              {c.comps_thin.map(([id, mine, theirs]) => (
-                <li key={id}>{prettyId(id)}: {mine} of yours, {theirs} of theirs (10 needed)</li>
+              {c.comps_thin.map(([id, mine, theirs, name]) => (
+                <li key={id}>{name ?? prettyId(id)}: {mine} of yours, {theirs} of theirs (10 needed)</li>
               ))}
             </ul>
           </div>

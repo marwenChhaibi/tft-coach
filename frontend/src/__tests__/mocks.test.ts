@@ -2,25 +2,27 @@ import { challengers, comps, game, games, route, sets, summary, units } from "..
 import { REAL_ID } from "../mocks/real-game";
 
 describe("mock backend follows the contract", () => {
-  it("splits the 97 games 49 / 40 / 8 by set, newest first", () => {
+  it("splits the 97 games 49 / 48 by set, newest first (the 8 unlabelled ones are Set 18)", () => {
     const s = sets();
-    expect(s.map((x) => [x.set, x.games])).toEqual([[19, 49], [18, 40], [null, 8]]);
+    expect(s.map((x) => [x.set, x.games])).toEqual([[19, 49], [18, 48]]);
     expect(s.reduce((a, x) => a + x.games, 0)).toBe(97);
   });
   it("summary placements add up to games", () => {
-    for (const k of ["19", "18", "unknown", null]) {
+    for (const k of ["19", "18", "all", null]) {
       const m = summary(k);
       const sum = Object.values(m.placements).reduce((a, n) => a + n, 0);
       expect(sum).toBe(m.games);
       expect(Object.keys(m.placements).sort()).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
       expect(m.by_day.reduce((a, d) => a + d.games, 0)).toBe(m.games);
     }
-    expect(summary(null).games).toBe(97);
+    expect(summary("all").games).toBe(97);
+    expect(summary(null).games).toBe(49);
+    expect(summary("unknown").games).toBe(0);
   });
   it("lists games newest first, honouring limit", () => {
     const g = games("19", 5);
     expect(g).toHaveLength(5);
-    const t = g.map((x) => Number(x.ended_at));
+    const t = g.map((x) => Number(x.ended_ts));
     expect([...t].sort((a, b) => b - a)).toEqual(t);
   });
   it("serves the real analysed game with its rounds and findings", () => {

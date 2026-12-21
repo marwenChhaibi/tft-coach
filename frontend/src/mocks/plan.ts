@@ -8,13 +8,24 @@ const c = (label: string, place: number, top4: number, boards: number, share: nu
   two_star: two, items, units, wide,
 });
 
+// The rule text plan.py writes per habit (the API sends it as `rule`).
+const RULES: Record<string, string> = {
+  streak: "Decide now: after 3 lost fights in a row with your health below the lobby's, the next gold goes into rolls or a level, not the bank.",
+  levels: "Keep the lobby's level pace: 3 at 2-1, 6 at 3-2, 7 at 4-1, 7 at 4-2, 8 at 5-1.",
+  ahead: "Levelling ahead only pays when the board wins. If you are ahead and still losing, roll for upgrades instead of the next level.",
+  bank: "Interest stops at 50 gold. Going into a fight above 60 while losing is gold doing nothing.",
+  empty: "Before each fight, count your units against your level: every slot filled.",
+  held: "Slam components into items early; a component on the bench does nothing.",
+  passed: "Buy copies of units you are keeping whenever you have 5+ gold.",
+};
+
 export const PLAN: Plan = {
   set: 19,
-  end: 1797860543,
+  end: 1797860543717,
   boards: 2240,
   matches: 707,
   games: 97,
-  habits: habits.habits.filter((h) => (h.per_game ?? 0) > 0).slice(0, 3),
+  habits: habits.habits.filter((h) => (h.per_game ?? 0) > 0).slice(0, 3).map((h) => ({ ...h, rule: RULES[h.key] ?? "" })),
   levels: [["2-1", 3.45, 3.48, 331], ["3-2", 5.7, 5.63, 331], ["4-1", 6.94, 6.8, 331], ["4-2", 7.27, 7.1, 331],
     ["5-1", 8.11, 7.79, 319]],
   pace: { "2-1": 3.48, "3-2": 5.63, "4-1": 6.8, "4-2": 7.1, "5-1": 7.79 },

@@ -65,7 +65,7 @@ function NamedTab({ kind }: { kind: "traits" | "augments" }) {
         }))} />
       ) : (
         <Card><Empty>{kind === "augments"
-          ? "No augments recorded for this set. Games imported from MetaTFT carry no augments; games fetched from Riot do."
+          ? "No augments in this set's games: none of them has an augment recorded, from any source."
           : "No traits recorded for this set."}</Empty></Card>
       )}
     </Async>

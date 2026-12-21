@@ -28,7 +28,7 @@ The image build runs the tests too, so a failing test fails the build.
 
 ## Screens
 
-The set picker in the header filters every screen (`?set=19|18|unknown|all`; the newest set by default).
+The set picker in the header filters every screen (`?set=19|18|all`; the newest set by default). Plan and Quiz cover all your games and say so: `/api/plan` and `/api/quiz` take no set.
 
 1. **Overview**: average place, top 4, wins; games per place; average place by day; recent games; best comps.
 2. **Games** and **game page**: filters by result and carry; the game page has health, level, gold and rerolls round by round, what cost the most, the debrief and the final board.

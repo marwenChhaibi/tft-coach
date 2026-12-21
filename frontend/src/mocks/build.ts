@@ -33,7 +33,9 @@ const mean = (xs: (number | null | undefined)[]) => {
 };
 
 interface MockGame extends GameDetail {
-  set: number | null;
+  set: number;
+  /** End time in ms, for sorting and days. */
+  ms: number;
   comp: string;
   units: { name: string; cost: number; stars: number; items: string[] }[];
 }
@@ -44,7 +46,7 @@ const ROUND_ORDER = (() => {
   return out;
 })();
 
-const unitId = (set: number | null, name: string) => `TFT${set ?? 18}_${name.replace(/\W/g, "")}`;
+const unitId = (set: number, name: string) => `TFT${set}_${name.replace(/\W/g, "")}`;
 
 function carryFor(comp: string, pool: PoolUnit[], r: () => number): PoolUnit {
   const base = comp.replace(/ \(.*\)$/, "").replace(/ (carry|comps)$/, "").replace(/ Superstar$/, "");
@@ -62,11 +64,14 @@ function traitsOf(units: { name: string }[], pool: PoolUnit[]): Trait[] {
     count.set(t, (count.get(t) ?? 0) + 1);
   }
   return [...count.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1])
-    .map(([name, n]) => ({ name, tier: n >= 6 ? 4 : n >= 4 ? 3 : n >= 3 ? 2 : 1 }));
+    .map(([name, n]) => {
+      const style = n >= 6 ? 4 : n >= 4 ? 3 : n >= 3 ? 2 : 1;
+      return { name, units: n, style, tier: style };
+    });
 }
 
 function makeRounds(r: () => number, placement: number, level: number,
-  units: MockGame["units"], set: number | null): Round[] {
+  units: MockGame["units"], set: number): Round[] {
   const outIdx = Math.min(ROUND_ORDER.length - 1, 22 + Math.round((8 - placement) * 2.2 + r() * 3));
   const rounds: Round[] = [];
   let hp = 100, lv = 1, gold = 0;
@@ -92,8 +97,9 @@ function makeRounds(r: () => number, placement: number, level: number,
 }
 
 function gameFrom(raw: (typeof RAW_GAMES)[number], idx: number): MockGame {
-  const [match_id, ended_at, placement, comp, top] = raw;
-  const set = idx < 8 ? null : idx < 48 ? 18 : 19;
+  const [match_id, ms, placement, comp, top] = raw;
+  // The 8 oldest games had no set label; the API places them in Set 18 from their unit ids.
+  const set = idx < 48 ? 18 : 19;
   const pool = set === 19 ? SET19_UNITS : SET18_UNITS;
   const r = rng(match_id);
   const carry = carryFor(comp, pool, r);
@@ -108,7 +114,7 @@ function gameFrom(raw: (typeof RAW_GAMES)[number], idx: number): MockGame {
     items: k === 0 ? [pick(r, ITEMS), pick(r, ITEMS), pick(r, ITEMS)] : k < 3 ? [pick(r, ITEMS)] : [],
   }));
   let rounds: Round[];
-  let findings: Finding[] = [{ title: top, text: "Generated sample text for this finding: the real one comes from the backend.", cost: `−${10 + Math.floor(r() * 40)} HP` }];
+  let findings: Finding[] = [{ title: top, text: "Generated sample text for this finding: the real one comes from the backend.", cost: 10 + Math.floor(r() * 40) }];
   let debrief: string | null = null;
   if (match_id === REAL_ID) {
     units.splice(0, units.length, ...REAL_BOARD.map(([name, stars, items]) => ({
@@ -127,7 +133,7 @@ function gameFrom(raw: (typeof RAW_GAMES)[number], idx: number): MockGame {
   }
   const finalBoard = rounds[rounds.length - 1]?.board ?? [];
   return {
-    match_id, ended_at, placement, comp, set,
+    match_id, ms, ended_at: new Date(ms).toISOString(), ended_ts: ms / 1000, placement, comp, set,
     carry: unitId(set, carry.name), carry_name: carry.name,
     level_end: rounds[rounds.length - 1]?.level ?? level,
     traits: traitsOf(finalBoard, pool),
@@ -138,14 +144,14 @@ function gameFrom(raw: (typeof RAW_GAMES)[number], idx: number): MockGame {
 
 const ALL: MockGame[] = [...RAW_GAMES].sort((a, b) => a[1] - b[1]).map(gameFrom);
 
+/** Like the API: no set means the newest set, "all" means every set, "unknown" matches nothing. */
 function inSet(set: string | null): MockGame[] {
-  if (set == null || set === "" || set === "all") return ALL;
-  if (set === "unknown" || set === "null") return ALL.filter((g) => g.set == null);
-  return ALL.filter((g) => String(g.set) === set);
+  if (set === "all") return ALL;
+  return ALL.filter((g) => String(g.set) === (set || "19"));
 }
 
 const row = (g: MockGame): GameRow => ({
-  match_id: g.match_id, ended_at: g.ended_at, placement: g.placement, carry: g.carry, carry_name: g.carry_name,
+  match_id: g.match_id, ended_at: g.ended_at, ended_ts: g.ended_ts, placement: g.placement, carry: g.carry, carry_name: g.carry_name,
   level_end: g.level_end, traits: g.traits, augments: g.augments, top_finding: g.top_finding,
 });
 
@@ -163,18 +169,18 @@ function group<K>(games: MockGame[], keys: (g: MockGame) => K[]): Map<K, MockGam
 }
 
 export function sets(): SetInfo[] {
-  const info = (set: number | null, label: string): SetInfo => {
+  const info = (set: number, label: string): SetInfo => {
     const gs = ALL.filter((g) => g.set === set);
     return { set, label, games: gs.length, first: gs[0]?.ended_at ?? null, last: gs[gs.length - 1]?.ended_at ?? null };
   };
-  return [info(19, "Set 19"), info(18, "Set 18"), info(null, "Unknown set")];
+  return [info(19, "Set 19"), info(18, "Set 18")];
 }
 
 export function summary(set: string | null): Summary {
   const gs = inSet(set);
   const placements: Record<string, number> = {};
   for (let p = 1; p <= 8; p++) placements[String(p)] = gs.filter((g) => g.placement === p).length;
-  const days = group(gs, (g) => [new Date(g.ended_at as number).toISOString().slice(0, 10)]);
+  const days = group(gs, (g) => [new Date(g.ms).toISOString().slice(0, 10)]);
   const r = rates(gs.map((g) => g.placement));
   return {
     games: r.games, avg_place: r.avg_place, top4_rate: r.top4_rate,
@@ -317,7 +323,7 @@ export function challengers(set: string | null): Challengers {
     roll_theirs: { rows: [{ round: "4-1", level: 7, share: 0.34, rolls: 11 }, { round: "3-2", level: 6, share: 0.18, rolls: 9 },
       { round: "5-1", level: 8, share: 0.16, rolls: 13 }, { round: "4-2", level: 7, share: 0.09, rolls: 8 }], none: 0.07 },
     roll_yours: rolldowns(mine), avg_place: 4.5,
-    comps, comps_thin: thinTo.map((c) => [c.carry, c.mine, 6] as [string, number, number]),
+    comps, comps_thin: thinTo.map((c) => [c.carry, c.mine, 6, c.carry_name] as [string, number, number, string]),
   };
 }
 

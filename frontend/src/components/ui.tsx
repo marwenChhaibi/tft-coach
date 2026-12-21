@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { fmtPlace, prettyId, tierName } from "../format";
+import { fmtPlace, prettyId, styleName } from "../format";
 import type { Trait } from "../api/types";
 
 export function Card({ title, sub, actions, children, className = "" }: {
@@ -142,7 +142,7 @@ export function TraitChips({ traits, max = 6 }: { traits: (Trait | string)[]; ma
     <span className="chips">
       {traits.slice(0, max).map((t) => {
         const name = typeof t === "string" ? t : t.name;
-        const tier = typeof t === "string" ? "" : tierName(t.tier);
+        const tier = typeof t === "string" ? "" : styleName(t.style);
         return <span key={name} className={`chip ${tier}`} title={tier ? `${name} (${tier})` : name}>{name}</span>;
       })}
       {traits.length > max && <span className="chip more">+{traits.length - max}</span>}

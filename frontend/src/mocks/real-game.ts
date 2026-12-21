@@ -23,18 +23,18 @@ export const REAL_BOARD: [string, number, string[]][] = [
 ];
 
 export const REAL_FINDINGS = [
-  { title: "Lost 8 fights in a row (2-1 to 3-3)", cost: "−55 HP",
+  { title: "Lost 8 fights in a row (2-1 to 3-3)", cost: 55,
     text: "You went from 100 to 45 HP while holding up to 51 gold. The lobby's top 4 averaged 79 HP at that point. A lose streak pays a little gold, but once health falls well behind the lobby, spend: roll or level to win fights before the HP is gone." },
-  { title: "Lost fights while holding 60+ gold", cost: "−29 HP",
+  { title: "Lost fights while holding 60+ gold", cost: 29,
     text: "4-2 (81 gold), 5-2 (83 gold): you lost 29 HP in these fights. Interest stops at 50 gold, so the gold above it could have bought a level or rolls before the fight." },
-  { title: "Levelled ahead but kept losing (6-2)", cost: "−16 HP",
+  { title: "Levelled ahead but kept losing (6-2)", cost: 16,
     text: "You were level 10 in 1 lost fight (6-2) while the lobby's top 4 averaged 8.8, and lost 16 HP in them. By 6-2 you had 0 HP; the top 4 averaged 20. A level adds a slot, but when the board keeps losing, the same gold spent on rerolls for 2-star units usually holds health better." },
   { title: "Item components left unused on the bench", cost: null,
     text: "B.F. Sword from 1-4 to 3-2 (9 rounds); Sparring Gloves from 4-7 to 6-1 (8 rounds); Recurve Bow from 3-7 to 4-7 (7 rounds). A component on the bench does nothing: slam it into an item, or put it on a unit you are keeping." },
 ];
 
 export const REAL_DEBRIEF = [
-  "- Your biggest leak was losing 8 fights in a row from 2-1 to 3-3, which took you from 100 to 45 HP while you held up to 51 gold and the lobby's top 4 sat at 79 HP. Next game, once you fall that far behind the lobby, stop saving and roll or level to start winning fights.",
+  "- **Your biggest leak** was losing 8 fights in a row from 2-1 to 3-3, which took you from 100 to 45 HP while you held up to 51 gold and the lobby's top 4 sat at 79 HP. Next game, once you fall that far behind the lobby, stop saving and roll or level to start winning fights.",
   "- At 4-2 (81 gold) and 5-2 (83 gold) you lost fights and 29 HP while sitting above the 50-gold interest cap. Spend anything over 50 on a level or rolls before the fight.",
   "- You were level 10 at 6-2 while the top 4 averaged 8.8, but you still lost 16 HP and went out at 0 HP while they had 20. When your board keeps losing, putting that gold into rerolls for 2-star upgrades usually holds HP better than another level.",
   "- You left components on the bench for long stretches: B.F. Sword for 9 rounds (1-4 to 3-2), Sparring Gloves for 8, and Recurve Bow for 7. Slam them into items or put them on a unit you're keeping, since they do nothing on the bench.",

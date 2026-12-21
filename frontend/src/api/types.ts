@@ -1,7 +1,7 @@
-// The backend contract (read-only JSON). Optional fields are ones the contract does not promise;
-// the UI handles their absence. See API-NEEDS.md for the ones the frontend would like added.
+// The backend contract (read-only JSON), as settled in API-NEEDS.md: ended_at is an ISO string,
+// ended_ts and fetched_at are epoch seconds, plan `end` is epoch ms; optional fields may be absent.
 
-export type SetKey = string | number | null;
+export type SetKey = string | number;
 
 export interface SetInfo {
   set: SetKey;
@@ -22,12 +22,18 @@ export interface Summary {
 
 export interface Trait {
   name: string;
-  tier: number | string | null;
+  /** Breakpoints reached (1 = first). */
+  tier: number;
+  /** Riot colour: 1 bronze, 2 silver, 3 gold, 4 prismatic. */
+  style?: number;
+  units?: number;
 }
 
 export interface GameRow {
   match_id: string;
-  ended_at: number | string | null;
+  /** ISO 8601 with the Paris offset. */
+  ended_at: string | null;
+  ended_ts?: number | null;
   placement: number;
   carry: string | null;
   carry_name: string | null;
@@ -56,7 +62,8 @@ export interface Round {
 export interface Finding {
   title: string;
   text: string;
-  cost: string | number | null;
+  /** HP lost in the rounds the finding covers. */
+  cost: number | null;
 }
 
 export interface GameDetail extends GameRow {
@@ -120,7 +127,7 @@ export interface Rolldowns {
 
 export interface ChallengerComp {
   carry: string;
-  carry_name?: string | null;
+  carry_name: string | null;
   mine: number;
   theirs: number;
   yours_rounds: Record<string, RoundAvg>;
@@ -143,7 +150,8 @@ export interface Challengers {
   roll_yours: Rolldowns;
   avg_place: number | null;
   comps?: ChallengerComp[];
-  comps_thin?: [string, number, number][];
+  /** [carry, mine, theirs, carry_name] */
+  comps_thin?: [string, number, number, string | null][];
 }
 
 // --- plan.build(), quiz, habits -------------------------------------------------------------------

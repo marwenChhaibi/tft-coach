@@ -5,7 +5,7 @@ import type { Habit, Habits, Plan, QuizQuestion } from "../api/types";
 import { LineChart } from "../charts/LineChart";
 import { Legend, PlaceDots } from "../charts/RowCharts";
 import { Async, Card, ChartCard, DataTable, Empty, Tabs, UnitName } from "../components/ui";
-import { fmtDay, fmtPct, fmtPlace, habitRule } from "../format";
+import { fmtDay, fmtPct, fmtPlace } from "../format";
 import { QLink, useSet } from "../state/set";
 
 type Tab = "plan" | "quiz" | "habits";
@@ -31,6 +31,17 @@ export function PreparePage() {
 
 // --- Plan -----------------------------------------------------------------------------------------
 
+/** Plan and quiz come from the whole history (the API takes no set), so say so next to the set picker's choice. */
+function AllGamesNote({ games }: { games?: number | null }) {
+  const { label } = useSet();
+  return (
+    <p className="scope-note" role="note">
+      <span aria-hidden>ⓘ</span> All your games{games ? ` (${games})` : ""}, every set: this tab does not follow
+      the set picker{label ? ` (${label})` : ""}.
+    </p>
+  );
+}
+
 function PlanTab() {
   const s = useApi<Plan>("/api/plan");
   return <Async state={s}>{(p) => <PlanView p={p} />}</Async>;
@@ -40,14 +51,16 @@ function PlanView({ p }: { p: Plan }) {
   const levels = p.levels.filter((l) => l[1] != null || l[2] != null);
   return (
     <>
+      <AllGamesNote games={p.games} />
       <p className="lead">
-        Set {p.set ?? "?"} · from {p.boards.toLocaleString("en")} top-player boards in {p.matches.toLocaleString("en")} matches
-        {p.end ? `, up to ${fmtDay(p.end, true)}` : ""}{p.games ? ` · your ${p.games} games` : ""}.
+        Your habits and comps: all {p.games ? `${p.games} ` : ""}of your games, every set. What wins: Set {p.set ?? "?"}, from{" "}
+        {p.boards.toLocaleString("en")} top-player boards in {p.matches.toLocaleString("en")} matches
+        {p.end ? `, up to ${fmtDay(p.end, true)}` : ""}.
       </p>
       <h2 className="section">Three things for the next game</h2>
       {p.habits.length ? (
         <div className="habit-cards">
-          {p.habits.map((h, i) => <HabitCard key={h.key} h={h} n={i + 1} pace={p.pace} />)}
+          {p.habits.map((h, i) => <HabitCard key={h.key} h={h} n={i + 1} />)}
         </div>
       ) : <Card><Empty>No costly habit found in your games. Keep playing the way you do.</Empty></Card>}
       <div className="grid-2">
@@ -121,11 +134,11 @@ function Verdict({ v }: { v: string }) {
   return <span className="muted">too few games</span>;
 }
 
-function HabitCard({ h, n, pace }: { h: Habit; n: number; pace?: Record<string, number> }) {
+function HabitCard({ h, n }: { h: Habit; n: number }) {
   return (
     <Card className="habit-card" title={<><span className="num-badge">{n}</span>{h.label}</>}
       sub={`In ${h.hit} of ${h.games} games (${fmtPct(h.share)}) · costs about ${h.per_game?.toFixed(2) ?? "—"} places a game`}>
-      <p className="rule">{h.rule || habitRule(h.key, pace)}</p>
+      <p className="rule">{h.rule}</p>
       <PlaceDots ariaLabel={`Average place with and without: ${h.label}`} rows={[
         { key: "with", name: "With the habit", label: "With it", value: h.place_with, tip: [{ label: "Avg place", value: fmtPlace(h.place_with) }, { label: "Games", value: String(h.hit) }] },
         { key: "without", name: "Without the habit", label: "Without", value: h.place_without, tip: [{ label: "Avg place", value: fmtPlace(h.place_without) }, { label: "Games", value: String(h.games - h.hit) }] },
@@ -138,7 +151,12 @@ function HabitCard({ h, n, pace }: { h: Habit; n: number; pace?: Record<string, 
 
 function QuizTab() {
   const s = useApi<QuizQuestion[]>("/api/quiz");
-  return <Async state={s}>{(q) => (q.length ? <Quiz questions={q} /> : <Card><Empty>No questions yet: play a few games first.</Empty></Card>)}</Async>;
+  return (
+    <>
+      <AllGamesNote />
+      <Async state={s}>{(q) => (q.length ? <Quiz questions={q} /> : <Card><Empty>No questions yet: play a few games first.</Empty></Card>)}</Async>
+    </>
+  );
 }
 
 export function Quiz({ questions }: { questions: QuizQuestion[] }) {

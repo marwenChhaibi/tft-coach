@@ -35,9 +35,18 @@ describe("app on sample data", () => {
     await waitFor(() => expect(picker.value).toBe("19"));
     fireEvent.change(picker, { target: { value: "18" } });
     await waitFor(() => expect(screen.getByTestId("where").textContent).toContain("set=18"));
-    expect(await screen.findByText("40")).toBeInTheDocument();
+    expect(await screen.findByText("48")).toBeInTheDocument();
     // nav links keep the chosen set
     expect(screen.getByRole("link", { name: "Units" }).getAttribute("href")).toContain("set=18");
+  });
+
+  it("All sets asks the API for set=all (no set would mean the newest set only)", async () => {
+    renderAt("/");
+    const picker = (await screen.findByLabelText("Set", { selector: "select" })) as HTMLSelectElement;
+    await waitFor(() => expect(picker.value).toBe("19"));
+    fireEvent.change(picker, { target: { value: "all" } });
+    await waitFor(() => expect(screen.getByTestId("where").textContent).toContain("set=all"));
+    expect(await screen.findByText("97")).toBeInTheDocument();
   });
 
   it("opens every screen without crashing", async () => {
@@ -57,7 +66,7 @@ describe("app on sample data", () => {
 
   it("shows an empty state for augments in a set without them", async () => {
     renderAt("/comps?tab=augments&set=19");
-    expect(await screen.findByText(/No augments recorded/, {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText(/No augments in this set.s games/, {}, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it("opens a game page with its timeline", async () => {

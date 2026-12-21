@@ -66,3 +66,13 @@ Quiz / Habits. Things a screen gets wrong, all frontend side:
 - Not a bug: Set 18 games show "—" for traits. Trait counts are learned from Riot boards, and
   `tft.db` holds none from Set 18. You vs challengers is empty because the challenger store has 0
   games yet; the screen's empty state is right.
+
+## Frontend follow-up (21 Dec)
+
+- All three bugs fixed: "All sets" sends `?set=all` (97 games); the Set 19 augments empty state no
+  longer blames Riot games; Plan and Quiz carry a note that they cover all your games, every set.
+- Fallbacks dropped, now that the units are settled: no `set=unknown`, no trait tier names (colour
+  from `style`), finding `cost` read as HP lost, debrief read as Markdown only (with `**bold**`),
+  habit text from `rule`, carry names from `carry_name` and the 4th `comps_thin` item.
+- One unit not in the answers: `/api/plan` `end` is epoch **milliseconds** (`1797860543717`), the
+  only ms time in the API. The frontend tells ms from seconds by size (above 1e12), so either works.

@@ -1,12 +1,12 @@
-// Small formatting helpers. The contract leaves some units open (see API-NEEDS.md), so these accept
-// every shape the backend might send.
+// Small formatting helpers, on the units the backend settled in API-NEEDS.md.
 
-/** ended_at may be epoch ms, epoch seconds or an ISO string. */
+/**
+ * A time from the API: an ISO string (ended_at, set first/last), epoch seconds (ended_ts, fetched_at)
+ * or epoch milliseconds (plan `end`). Numbers past 1e12 can only be ms (1e12 seconds is year 33658).
+ */
 export function toDate(v: number | string | null | undefined): Date | null {
   if (v == null || v === "") return null;
-  if (typeof v === "number") return new Date(v < 1e12 ? v * 1000 : v);
-  if (/^\d+$/.test(v)) return toDate(Number(v));
-  const d = new Date(v);
+  const d = typeof v === "number" ? new Date(v > 1e12 ? v : v * 1000) : new Date(v);
   return isNaN(d.getTime()) ? null : d;
 }
 
@@ -41,49 +41,25 @@ export function prettyId(id: string | null | undefined): string {
   return bare.replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim() || id;
 }
 
-/** A trait tier may be a number (1-4) or a name ("gold", "prismatic"). */
-export function tierName(t: number | string | null | undefined): string {
-  if (t == null) return "";
-  if (typeof t === "string" && !/^\d+$/.test(t)) return t.toLowerCase();
-  return ["", "bronze", "silver", "gold", "prismatic"][Math.min(4, Math.max(0, Number(t)))] ?? "";
+/** A trait's colour from Riot's `style`: 1 bronze, 2 silver, 3 gold, 4 prismatic. */
+export function styleName(style: number | null | undefined): string {
+  return ["", "bronze", "silver", "gold", "prismatic"][style ?? 0] ?? "";
 }
 
-/** A finding's cost may be a string ("−55 HP") or a number of HP. */
-export function fmtCost(c: string | number | null | undefined): string | null {
-  if (c == null || c === "") return null;
-  if (typeof c === "number") return `${c > 0 ? "−" : ""}${Math.abs(c)} HP`;
-  return c;
+/** A finding's cost: HP lost in its rounds. */
+export function fmtCost(hp: number | null | undefined): string | null {
+  return hp ? `−${Math.abs(hp)} HP` : null;
 }
 
-/** Turn a debrief (plain "- " bullet text, or HTML) into plain bullet strings. Never renders HTML. */
-export function debriefLines(raw: string | null | undefined): string[] {
+/** A debrief line split into plain and **bold** parts. */
+export type Rich = { text: string; bold: boolean }[];
+
+/** The debrief is Markdown text: "- " bullet lines, sometimes **bold**. Never rendered as HTML. */
+export function debriefLines(raw: string | null | undefined): Rich[] {
   if (!raw) return [];
-  let text = raw;
-  if (/<[a-z][\s\S]*>/i.test(raw) && typeof DOMParser !== "undefined") {
-    const doc = new DOMParser().parseFromString(raw, "text/html");
-    const items = [...doc.querySelectorAll("li, p")].map((n) => n.textContent?.trim() ?? "").filter(Boolean);
-    if (items.length) return items;
-    text = doc.body.textContent ?? "";
-  }
-  return text
+  return raw
     .split(/\n+/)
     .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim())
-    .filter(Boolean);
-}
-
-/** The habit rules plan.py writes; used when the API's habit has no `rule`. */
-export function habitRule(key: string, pace?: Record<string, number>): string {
-  const p = pace && Object.keys(pace).length
-    ? Object.entries(pace).map(([s, lv]) => `${lv.toFixed(0)} at ${s}`).join(", ")
-    : "";
-  const rules: Record<string, string> = {
-    streak: "Decide now: after 3 lost fights in a row with your health below the lobby's, the next gold goes into rolls or a level, not the bank.",
-    levels: p ? `Keep the lobby's level pace: ${p}.` : "Keep up with the lobby's levels; do not fall a level behind.",
-    ahead: "Levelling ahead only pays when the board wins. If you are ahead and still losing, roll for upgrades instead of the next level.",
-    bank: "Interest stops at 50 gold. Going into a fight above 60 while losing is gold doing nothing.",
-    empty: "Before each fight, count your units against your level: every slot filled.",
-    held: "Slam components into items early; a component on the bench does nothing.",
-    passed: "Buy copies of units you are keeping whenever you have 5+ gold.",
-  };
-  return rules[key] ?? "";
+    .filter(Boolean)
+    .map((l) => l.split(/\*\*(.+?)\*\*/).map((text, i) => ({ text, bold: i % 2 === 1 })).filter((p) => p.text));
 }

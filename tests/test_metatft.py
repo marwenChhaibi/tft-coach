@@ -340,3 +340,46 @@ class ApmTest(unittest.TestCase):
         self.assertEqual(a["apm"]["top4"], (48.0, 1))
         self.assertEqual(a["apm"]["bottom4"], (48.0, 1))       # the game with no counters is left out
         self.assertIn("Speed: <b>48</b> actions a minute", report._apm_index(a))
+
+
+def mb_unit(name, tier, *items):
+    return {"unit": name, "tier": tier, "items": list(items), "item_ids": list(items), "loc": "D_1"}
+
+
+class Set19LobbyBoards(unittest.TestCase):
+    """Set 19 recordings carry no board_players: each PVP stage has `matchup_boards` (your board and the
+    opponent's, named in match_info.opponent) and end_game.players has everyone's final board."""
+
+    def game_(self):
+        g = game()
+        del g["board_players"]
+        g["stage_data"][0]["matchup_boards"] = {
+            "player_board": [mb_unit("DA_Sett19", 1, "DA_Component_TearOfTheGoddess")],
+            "opponent_board": [mb_unit("DA_Kaisa19", 2, "DA_GuinsoosRageblade", "DA_RunaansHurricane")],
+            "player_encoded_augments": [], "opponent_encoded_augments": []}
+        g["stage_data"][1]["matchup_boards"] = {"player_board": [], "opponent_board": [],
+                                                "player_encoded_augments": [], "opponent_encoded_augments": []}
+        g["end_game"]["players"][1]["boardPieces"] = [
+            {"championId": "DA_Kaisa19", "starLevel": 3, "itemNames": ["DA_GuinsoosRageblade"], "price": 4}]
+        return g
+
+    def test_matchup_boards_become_stage_boards(self):
+        t = metatft.to_timeline(self.game_())
+        self.assertEqual(t["boards"]["2-1"]["Foe"], [{"name": "DA_Kaisa19", "level": 2,
+                                                      "item_1": "DA_GuinsoosRageblade", "item_2": "DA_RunaansHurricane"}])
+        self.assertEqual(t["boards"]["2-1"]["Me"], [{"name": "DA_Sett19", "level": 1,
+                                                     "item_1": "DA_Component_TearOfTheGoddess"}])
+        self.assertNotIn("2-2", t["boards"])                  # empty matchup boards are not a recording
+        self.assertEqual(t["end_boards"]["Foe"], [{"name": "DA_Kaisa19", "level": 3,
+                                                   "item_1": "DA_GuinsoosRageblade"}])
+
+    def test_board_players_win_when_present(self):
+        g = self.game_()
+        g["board_players"] = game()["board_players"]
+        self.assertEqual(metatft.to_timeline(g)["boards"], {"2-1": {"Me": [{"name": "a"}, {"name": "b"}]}})
+
+    def test_set18_end_pieces_without_stars_are_no_end_board(self):
+        g = self.game_()
+        g["end_game"]["players"][1]["boardPieces"] = [{"championId": "DA_18_Aphelios", "level": 1, "price": 4,
+                                                       "items": [], "name": "", "icon": "", "traits": []}]
+        self.assertEqual(metatft.to_timeline(g)["end_boards"], {})

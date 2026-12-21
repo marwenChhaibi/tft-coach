@@ -19,6 +19,7 @@ from pathlib import Path
 
 from tftcoach import academy, challengers, debrief, habits, lobby, patchdata, plan, quiz, refresh, rounds, tactics
 from tftcoach.db import DB
+from tftcoach.riot import RANKED_TFT_QUEUE as RANKED
 
 from . import loader, meta, stats
 from .icons import Icons
@@ -70,13 +71,14 @@ def open_db(path):
 
 def _riot_lobby(db, votes, placements):
     """Lobby games (tftcoach.lobby) from tft.db for the matches you played in. Your puuid is the one
-    whose placement matches your recorded games; the elite-only matches are left out."""
+    whose placement matches your recorded games; the elite-only matches and the unranked
+    games (normal, Hyper Roll, Double Up) are left out."""
     me = lobby.find_me(votes, placements)
     if not me:
         return {}
     out = {}
     for mid in sorted({m for m, p, _ in votes if p == me}):
-        row = db.conn.execute("SELECT raw FROM matches WHERE match_id=?", (mid,)).fetchone()
+        row = db.conn.execute("SELECT raw FROM matches WHERE match_id=? AND queue_id=?", (mid, RANKED)).fetchone()
         try:
             g = lobby.from_riot(json.loads(row["raw"]), me) if row and row["raw"] else None
         except (ValueError, KeyError, TypeError):

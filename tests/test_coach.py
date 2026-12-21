@@ -214,6 +214,31 @@ class RiotTest(unittest.TestCase):
         self.assertIn("europe.api.riotgames.com/tft/match/v1/matches/by-puuid/me/ids?count=20&startTime=5", fake.urls[2])
 
 
+class MineTest(unittest.TestCase):
+    """sync.mine: every one of your games of the newest set that tft.db lacks, page by page."""
+
+    def test_backfills_the_current_set_and_stops_at_the_last_set(self):
+        def m(mid, set_n):
+            g = match(mid, [participant("me", 3)] + [participant(f"o{i}", i + 2) for i in range(7)])
+            g["info"]["tft_set_number"] = set_n
+            return g
+        sets = {"M1": 19, "M2": 19, "M3": 19, "M4": 19, "M5": 18, "M6": 18}
+        routes = [("ids?count=3&start=3", ["M4", "M5", "M6"]), ("ids?count=3&start=6", ["M7"]),
+                  ("ids?count=3", ["M1", "M2", "M3"])]
+        routes += [(f"/matches/{k}", m(k, s)) for k, s in sets.items()]
+        c = client(routes)
+        db = DB(":memory:")
+        db.store_match(m("M2", 19))
+        res = sync.mine(c, db, "me", page=3, log=lambda *a: None)
+        self.assertEqual(res, {"set": 19, "new_matches": 4, "match_ids_seen": 5})
+        self.assertTrue(all(db.has_match(k) for k in ("M1", "M3", "M4", "M5")))
+        self.assertFalse(db.has_match("M6"))                        # past the set change: never fetched
+        self.assertFalse(any("start=6" in u or "/M6" in u for u in c._opener.urls))
+        calls = c.calls
+        self.assertEqual(sync.mine(c, db, "me", page=3, log=lambda *a: None)["new_matches"], 0)
+        self.assertEqual(c.calls - calls, 2)                       # two id pages, no match refetched
+
+
 class EndToEndTest(unittest.TestCase):
     def test_sync_then_report(self):
         matches, elite = elite_lobbies(n_matches=40)

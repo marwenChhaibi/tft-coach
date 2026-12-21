@@ -121,8 +121,10 @@ class RiotClient:
                 out.append((puuid, int(e.get("leaguePoints", 0))))
         return out
 
-    def match_ids(self, puuid, count=20, start_time=None):
+    def match_ids(self, puuid, count=20, start_time=None, start=0):
         params = {"count": count}
+        if start:
+            params["start"] = int(start)
         if start_time:
             params["startTime"] = int(start_time)
         return self._get(self.region, f"/tft/match/v1/matches/by-puuid/{puuid}/ids", params) or []

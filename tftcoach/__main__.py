@@ -70,6 +70,7 @@ def cmd_coach(args, db, data_dir):
     if not acct:
         sys.exit(f"Riot ID {args.riot_id} not found")
     puuid = acct["puuid"]
+    sync.mine(client, db, puuid)          # every game of yours this set that tft.db lacks, for the lobby
     out_dir = Path(data_dir) / "reports"
     ids = client.match_ids(puuid, count=args.last)
     if not ids:

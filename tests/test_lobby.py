@@ -84,6 +84,12 @@ class Sources(unittest.TestCase):
         self.assertEqual(lobby.stage_of(foe, "3-2"), {"board": [u("DA_Y19", 2)], "level": 7})
         self.assertIsNone(lobby.from_timeline({**self.timeline(), "boards": {}}))
 
+    def test_from_timeline_end_boards_win(self):
+        t = {**self.timeline(), "end_boards": {"foe": [piece("DA_Y19", 3, "a", "b")]}}
+        foe = lobby.from_timeline(t)["players"][1]
+        self.assertEqual(foe["final"], [u("DA_Y19", 3, ["a", "b"])])   # the end-of-game board, not 4-1
+        self.assertIn("4-1", foe["stages"])
+
     def test_from_riot_and_merge(self):
         raw = {"metadata": {"match_id": "EUW1_1"}, "info": {"tft_set_number": 19, "participants": [
             {"puuid": "P1", "riotIdGameName": "me", "placement": 1, "level": 9,
@@ -120,6 +126,15 @@ class Analyse(unittest.TestCase):
         self.assertIn("you average 6.0 against 2.0", rule["text"])
         self.assertIn("pivot at 3-2 to Kai'Sa", rule["text"])
 
+    def test_small_gap_is_no_pivot(self):
+        b = lobby.contest(contested_games(), COST)
+        b["3-2"]["you"]["2+"]["avg_place"] = 2.3              # 0.3 of a place: under PIVOT_MIN
+        rule = lobby.contest_rule(b, "Kai'Sa")
+        self.assertEqual(rule["cost_places"], 0.3)
+        self.assertNotIn("pivot", rule["text"])
+        self.assertIn("barely", rule["text"])
+        self.assertIn("Stay on your comp", rule["text"])
+
     def test_rule_needs_five_games_each(self):
         rule = lobby.contest_rule(lobby.contest(contested_games(5, 4), COST))
         self.assertIsNone(rule["text"])
@@ -137,6 +152,18 @@ class Analyse(unittest.TestCase):
         meta = out["lobby_meta"][0]
         self.assertEqual((meta["carry"], meta["games"], meta["play_rate"]), ("Y", 30, 1.0))
         self.assertIn("pivot at 3-2 to X", out["contest"]["rule"]["text"])
+
+    def test_a_comp_is_open_or_crowded_never_both(self):
+        gs = contested_games()
+        for g in gs:                                   # p1 finishes on Z, p0 and p2 on Y
+            for k, p in enumerate(g["players"][1:]):
+                if k % 2:
+                    p["final"] = [u("Z", 2, ["a", "b"]), u("T")]
+        out = lobby.analyse(gs, challenger={}, cost=COST, top=1,
+                            diamond={"Y": {"games": 100, "avg_place": 3.0, "top4_rate": 1.0},
+                                     "Z": {"games": 100, "avg_place": 4.0, "top4_rate": 0.3}})
+        self.assertEqual([r["carry"] for r in out["crowded_comps"]], ["Y"])     # the most played
+        self.assertEqual([r["carry"] for r in out["open_comps"]], ["Z"])        # Y scores higher but is crowded
 
     def test_beat_you(self):
         out = lobby.beat_you(contested_games(), COST)

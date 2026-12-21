@@ -23,6 +23,36 @@ def running(db, now=time.time):
     return bool(started) and now() - float(started) < LOCK_HOURS * 3600
 
 
+def mine(client, db, puuid, page=100, log=print):
+    """Every one of your games of the newest set that tft.db lacks (not only the last N): pages through
+    your match ids, newest first, and stops at the first game of an older set. Stored games are not
+    refetched, so a run with nothing new costs one call per page of this set's games."""
+    current, new, seen, start = None, 0, 0, 0
+    while True:
+        ids = client.match_ids(puuid, count=page, start=start)
+        for mid in ids:
+            seen += 1
+            set_n = db.set_of(mid)
+            if set_n is None:
+                m = client.match(mid)
+                if not m:
+                    continue
+                db.store_match(m)
+                new += 1
+                set_n = (m.get("info") or {}).get("tft_set_number")
+            current = set_n if current is None else current
+            if set_n != current:
+                return _mine_done(log, current, new, seen)
+        if len(ids) < page:
+            return _mine_done(log, current, new, seen)
+        start += page
+
+
+def _mine_done(log, set_n, new, seen):
+    log(f"your games: {new} new of set {set_n} stored ({seen} match ids read)")
+    return {"set": set_n, "new_matches": new, "match_ids_seen": seen}
+
+
 def run(client, db, tiers=("challenger",), games=20, log=print, now=time.time):
     started = now()
     db.set_meta("sync_running", int(started))

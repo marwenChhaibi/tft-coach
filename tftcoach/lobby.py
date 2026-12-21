@@ -21,7 +21,8 @@ What `analyse` returns:
 - open_comps: score = strength x (1 - lobby play share) x your factor, where strength is the
   challenger top-4 rate of the comp (when it has CHALLENGER_MIN games) else the Diamond+ top-4 rate of
   the unit, and your factor is your top-4 rate with it when you have YOUR_MIN games, else NEUTRAL
-  (0.5: the top-4 rate of any lobby). crowded_comps: the carries most others played.
+  (0.5: the top-4 rate of any lobby). crowded_comps: the TOP carries most others played;
+  open_comps leaves those out, so a comp is in one list at most.
 - contest: your average place by how many others held your carry unit on their board (0, 1, 2+) at
   3-2 and at 4-1 (MetaTFT boards) or at the end (when a game has no stage boards), the same for every
   lobby player as a baseline, and one rule when both buckets it compares have MIN_BUCKET games.
@@ -40,6 +41,7 @@ CHALLENGER_MIN = 5   # challenger games a comp needs before its numbers are its 
 YOUR_MIN = 3         # your games with a carry before your result counts in its score
 NEUTRAL = 0.5        # your factor without enough games: the top-4 rate of any lobby
 MIN_BUCKET = 5       # games each compared bucket needs before the contest rule is said
+PIVOT_MIN = 0.5      # places being contested must cost you on average before the rule says pivot
 TOP = 5
 
 
@@ -95,6 +97,7 @@ def _stage_label(labels, want):
 def from_timeline(t, set_n=None, norm=lambda u: u):
     """A MetaTFT timeline with lobby boards -> a lobby game (None without boards or final places)."""
     boards, final = t.get("boards") or {}, t.get("final") or {}
+    ends = t.get("end_boards") or {}
     if not boards or len(final) < 2 or not t.get("me"):
         return None
     labels = sorted(boards, key=round_key)
@@ -102,7 +105,8 @@ def from_timeline(t, set_n=None, norm=lambda u: u):
     players = []
     for name, place in final.items():
         seen = [lab for lab in labels if name in boards[lab]]
-        last = _metatft_units(boards[seen[-1]][name], norm) if seen else []
+        last = _metatft_units(ends[name], norm) if ends.get(name) else (
+            _metatft_units(boards[seen[-1]][name], norm) if seen else [])
         lvl = next((v.get("level") for lab in reversed(seen) for v in [levels.get(lab, {}).get(name) or {}]
                     if v.get("level")), None)
         stages = {lab: {"board": _metatft_units(boards[lab][name], norm),
@@ -258,10 +262,15 @@ def contest_rule(buckets, pivot=None):
             base = (f" Across all lobby players: {every['2+']['avg_place']:.1f} contested against "
                     f"{every['0']['avg_place']:.1f}.")
         worse = b["avg_place"] - a["avg_place"]
-        if worse > 0:
+        if worse >= PIVOT_MIN:
             text = (f"With {others} others holding your carry {where} you average {b['avg_place']:.1f} "
                     f"against {a['avg_place']:.1f} when nobody else does ({b['games']} and {a['games']} games)."
                     + base + (f" The data says pivot {where if stage != 'end' else 'early'} to {pivot}." if pivot else ""))
+        elif worse > 0:
+            text = (f"Being contested barely costs you: with {others} others holding your carry {where} you "
+                    f"average {b['avg_place']:.1f} against {a['avg_place']:.1f} uncontested "
+                    f"({b['games']} and {a['games']} games), under {PIVOT_MIN} of a place." + base
+                    + " Stay on your comp when it is shared.")
         else:
             text = (f"Being contested has not cost you: with {others} others holding your carry {where} you "
                     f"average {b['avg_place']:.1f} against {a['avg_place']:.1f} uncontested "
@@ -388,9 +397,13 @@ def analyse(games, challenger=None, diamond=None, cost=None, unit=None, top=TOP)
                        "lobby_games": len(others.get(c) or []), "your_factor": factor,
                        "your_factor_from": "your games" if you["games"] >= YOUR_MIN else "neutral 0.5",
                        "yours": you, "challenger": ch, "diamond": di})
-    open_comps = sorted([r for r in scored if r["score"] is not None], key=lambda r: (-r["score"], r["carry"]))[:top]
+    # One list per comp: crowded = the `top` carries other players finished with most; open = the best
+    # scores among the rest, so a comp the lobby crowds is never also advised as open.
     crowded = sorted([r for r in scored if r["lobby_games"]],
                      key=lambda r: (-r["lobby_play_rate"], r["carry"]))[:top]
+    taken = {r["carry"] for r in crowded}
+    open_comps = sorted([r for r in scored if r["score"] is not None and r["carry"] not in taken],
+                        key=lambda r: (-r["score"], r["carry"]))[:top]
 
     buckets = contest(games, cost)
     pivot = (open_comps[0]["carry_name"] or open_comps[0]["carry"]) if open_comps else None

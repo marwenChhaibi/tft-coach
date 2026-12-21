@@ -57,6 +57,11 @@ class LobbyApi(unittest.TestCase):
         with con:
             con.execute("INSERT INTO matches(match_id, set_number, queue_id, raw) VALUES(?,?,?,?)",
                         ("EUW1_200", 19, 1100, json.dumps(RIOT_200)))
+            normal = {**RIOT_200, "metadata": {"match_id": "EUW1_299"}}       # a normal game: not ranked
+            con.execute("INSERT INTO matches(match_id, set_number, queue_id, raw) VALUES(?,?,?,?)",
+                        ("EUW1_299", 19, 1090, json.dumps(normal)))
+            con.execute("INSERT INTO boards(match_id, puuid, placement, set_number, queue_id) VALUES(?,?,?,?,?)",
+                        ("EUW1_299", "me", 2, 19, 1090))
         con.close()
         h = state.Holder(state.Paths(None, None, str(cls.d)), interval=0)
         h.state = state.build(h.paths, cls.timelines)
@@ -90,6 +95,8 @@ class LobbyApi(unittest.TestCase):
         self.assertEqual((d["carry"], d["score"], d["strength"]), ("DA_D19", None, None))   # 2 challenger games, no tactics file
         a = next(r for r in self.lb["open_comps"] if r["carry"] == "DA_A19")
         self.assertEqual((a["strength_from"], a["your_factor_from"]), ("challenger", "your games"))
+        # one list per comp: nothing crowded is also open
+        self.assertFalse({r["carry"] for r in self.lb["open_comps"]} & {r["carry"] for r in self.lb["crowded_comps"]})
 
     def test_contest(self):
         you = self.lb["contest"]["buckets"]["3-2"]["you"]
@@ -123,6 +130,9 @@ class LobbyApi(unittest.TestCase):
     def test_cost_from_riot_rarity(self):
         p5 = next(p for p in self.client.get("/api/games/EUW1_200/lobby").json()["players"] if p["name"] == "P5")
         self.assertEqual(p5["units"][0]["cost"], 1)        # G never priced on your boards: rarity 0 = 1 like E
+
+    def test_only_ranked_riot_games(self):
+        self.assertEqual(self.client.get("/api/games/EUW1_299/lobby").status_code, 404)
 
     def test_game_lobby_404(self):
         self.assertEqual(self.client.get("/api/games/nope/lobby").status_code, 404)

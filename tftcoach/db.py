@@ -42,6 +42,11 @@ class DB:
     def has_match(self, match_id):
         return self.conn.execute("SELECT 1 FROM matches WHERE match_id=?", (match_id,)).fetchone() is not None
 
+    def set_of(self, match_id):
+        """The set number of a stored match (None when it is not stored)."""
+        r = self.conn.execute("SELECT set_number FROM matches WHERE match_id=?", (match_id,)).fetchone()
+        return r[0] if r else None
+
     def store_match(self, match):
         boards = [board_from_participant(match, p) for p in match["info"].get("participants", [])]
         if not boards:

@@ -246,8 +246,8 @@ both); a unit with no cost counts 0 in `board_value` (Set 18 transforms/summons)
  lobby_meta: [{carry, carry_name, icon, games, play_rate, avg_place, top4_rate,
                yours: {games, avg_place, top4_rate}, challenger: {games, avg_place, top4_rate} | null,
                diamond: {games, avg_place, top4_rate} | null}],   // other players only; play_rate = share of their boards
- open_comps:    [Scored] (best first, max 5),
- crowded_comps: [Scored] (most played in your lobbies first, max 5; score may be null),
+ crowded_comps: [Scored] (the 5 carries others played most in your lobbies, most first; score may be null),
+ open_comps:    [Scored] (best score first, max 5, never a crowded_comps carry: a comp is in one list),
  contest: {buckets: {"3-2"|"4-1"|"end": {you: {"0"|"1"|"2+": {games, avg_place, top4_rate}},
                                          everyone: {same}, your_games_from_stage_boards}},
            rule: {stage, compared: "2+"|"1+", uncontested, contested, cost_places, text, counts} },
@@ -265,7 +265,8 @@ score = strength x (1 - lobby_play_rate) x your_factor
 Contest = how many *other* players hold your final carry on their board at that stage (stage boards) or
 own it at the end. `rule.text` is null unless both buckets have >= 5 games (then `counts` is what to show);
 it compares 0 vs 2+, or 0 vs 1+ when 2+ is short, trying 3-2, then 4-1, then the end boards, and names
-the top open comp as the pivot.
+the top open comp as the pivot only when being contested costs you at least 0.5 of a place; under that
+the text says it barely costs you and to stay on your comp.
 
 ### `GET /api/games/{match_id}/lobby` (404 when the game has no lobby boards)
 ```
@@ -281,7 +282,8 @@ the top open comp as the pivot.
 Up to two more entries with `source: "lobby"`: the contest rule (`key: "lobby:contest"`, only when the
 rule has text) and the top open comp (`key: "lobby:open:<carry>"`, with `icon`).
 
-### Real data (21 Dec)
-58 games with lobby data (49 MetaTFT with stage boards, 9 Riot); Set 19 has only 10 (1 with stage boards,
-the other Set 19 recordings carry no lobby boards), Set 18 has 48. 171 lobby units, 32 without a cost
-(Set 18 only + summons). See `docs/changes/2026-12-21-backend-lobby.md` for the numbers.
+### Real data (21 Dec, after the Set 19 fix)
+Set 19: 65 lobby games (51 MetaTFT, 56 Riot ranked, merged by name). Set 19 MetaTFT recordings have no
+`board_players`: stage boards come from each PVP round's `matchup_boards` (yours + that round's
+opponent), the end boards and placements from `end_game.players`. Set 18: 48 MetaTFT games. Riot lobby
+games are ranked only (queue 1100). See `docs/changes/2026-12-21-backend-lobby-set19.md`.

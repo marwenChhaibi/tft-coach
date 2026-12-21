@@ -257,6 +257,41 @@ def _augments(stages):
     return out, had
 
 
+def _piece(name, stars, items):
+    """A unit in the board_players shape (name, level, item_1..3)."""
+    return {"name": name, "level": stars, **{f"item_{i}": it for i, it in enumerate([x for x in items if x][:3], 1)}}
+
+
+def _matchup_boards(stages, me):
+    """Set 19 recordings have no board_players: per PVP round, your board and your opponent's
+    (`matchup_boards`, the opponent named in match_info) -> {round: {name: units}}."""
+    out = {}
+    for s in stages:
+        mb, mi = s.get("matchup_boards") or {}, s.get("match_info") or {}
+        lab, foe = (mi.get("round_type") or {}).get("stage"), (mi.get("opponent") or {}).get("name")
+        if not lab or not isinstance(mb, dict):
+            continue
+        for name, units in ((me, mb.get("player_board")), (foe, mb.get("opponent_board"))):
+            if name and units:
+                out.setdefault(lab, {})[name] = [_piece(x.get("unit"), _int(x.get("tier"), 1), x.get("items") or [])
+                                                 for x in units if isinstance(x, dict) and x.get("unit")]
+    return out
+
+
+def _end_boards(eg):
+    """Everyone's board when the game ended (end_game.players boardPieces), by name.
+    Set 18 pieces carry no starLevel or itemNames, so those are left out."""
+    out = {}
+    for p in eg.get("players") or []:
+        name, pieces = p.get("riotIdGameName") or p.get("summonerName"), p.get("boardPieces")
+        if name and pieces:
+            units = [_piece(x.get("championId"), _int(x.get("starLevel"), 1), x.get("itemNames") or [])
+                     for x in pieces if isinstance(x, dict) and x.get("championId") and "starLevel" in x]
+            if units:
+                out[name] = units
+    return out
+
+
 def to_timeline(g):
     """One stored MetaTFT game -> the academy-style timeline (or None if unusable)."""
     me = g.get("summoner_name")
@@ -275,6 +310,8 @@ def to_timeline(g):
         sg = snap.get("stage") or {}
         boards[f"{sg.get('stage_main')}-{sg.get('stage_sub')}"] = {
             p.get("summoner"): p.get("board") or [] for p in snap.get("board") or []}
+    if not boards:
+        boards = _matchup_boards(stages, me)
 
     augs, picked = _augments(stages)
     rounds, prev_xp, prev_gold, hp = [], None, None, 100
@@ -354,7 +391,7 @@ def to_timeline(g):
             "started_at": (g.get("datetime") or 0) / 1000 - (eg.get("gameLength") or 0),
             "ended_at": (g.get("datetime") or 0) / 1000, "placement": place,
             "queue_type": g.get("queue_id"), "set": g.get("set"), "recording": None,
-            "final": final, "source": "metatft"}
+            "final": final, "end_boards": _end_boards(eg), "source": "metatft"}
 
 
 def load(path, queues=(RANKED,)):

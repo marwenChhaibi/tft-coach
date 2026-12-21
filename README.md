@@ -1,5 +1,8 @@
 # tft-coach
 
+**New player? Start with [GETTING-STARTED.md](GETTING-STARTED.md)**: what to install, a one-command setup
+(`scripts\setup.ps1`), and how to use the app at http://127.0.0.1:8780.
+
 After-game TFT coach. It compares each of your games with ranked boards from
 players on the challenger ladder, on the same patch, and lists 3–5 things that
 went wrong, ranked by how many places they are linked to.

@@ -189,13 +189,12 @@ function LobbySection({ id }: { id: string }) {
           </li>
         ))}
       </ol>
-      {winner?.is_you ? <p className="muted small">You won this lobby.</p>
-        : lobby.timeline.length ? (
-          <>
-            <h3>Winner's board against yours</h3>
-            <SnapTable rounds={lobby.timeline} />
-          </>
-        ) : null}
+      {lobby.timeline.length ? (
+        <>
+          <h3>{winner?.is_you ? `You won. ${ordinal(lobby.compared_place ?? 2)} place's board against yours` : "Winner's board against yours"}</h3>
+          <SnapTable rounds={lobby.timeline} who={winner?.is_you ? `${ordinal(lobby.compared_place ?? 2)} place` : "Winner"} />
+        </>
+      ) : winner?.is_you ? <p className="muted small">You won this lobby.</p> : null}
     </Card>
   );
 }

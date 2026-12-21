@@ -485,54 +485,70 @@ export function meta(set: string | null): Record<string, any> {
     openers: openers.sort((a, b) => a.avg_place - b.avg_place), starters, comps: metaComps, items: metaItems,
   };
 }
-// ---- Round 4: /api/lobby and /api/games/{id}/lobby (generated; draft shape sent to the backend) ----
+// ---- Round 4: /api/lobby and /api/games/{id}/lobby (generated, in tftcoach/lobby.py's shape) ----
 const LOBBY_CARRIES = [...META_CARRIES, "Kaisa", "Vayne", "Senna", "Jax", "Lucian", "Malzahar"];
+const LOBBY_STAGES = ["3-2", "4-1", "4-5"];
 const unitValue = (u: { cost?: number | null; stars?: number | null }) => (u.cost ?? 1) * 3 ** ((u.stars ?? 1) - 1);
 const snapOf = (board: BoardUnit[], level: number | null) => ({
-  level, two_stars: board.filter((u) => (u.stars ?? 1) >= 2).length, board_cost: board.reduce((a, u) => a + unitValue(u), 0),
+  level, two_stars: board.filter((u) => (u.stars ?? 1) >= 2).length, units: board.length,
+  board_value: board.reduce((a, u) => a + unitValue(u), 0),
 });
+const st = (games: number, avg_place: number | null) => ({ games, avg_place, top4_rate: avg_place == null ? null : r2(Math.max(0, Math.min(1, (6 - avg_place) / 4))) });
 
 export function lobby(set: string | null): Record<string, any> {
   const r = rng(`lobby-${set ?? "19"}`);
   const gs = inSet(set);
   const mine = comps(set);
-  const seats = gs.length * 7;
-  const rows = LOBBY_CARRIES.map((name, i) => {
-    const u = SET19_UNITS.find((x) => x.name === name)!;
+  const n = gs.length;
+  const others = n * 7;
+  const carryRow = (name: string) => ({ carry: unitId(19, name), carry_name: name, icon: null });
+  const lobby_meta = LOBBY_CARRIES.map((name, i) => {
     const id = unitId(19, name);
-    const lobby_games = Math.max(2, Math.round((i < 4 ? 30 : 6) + r() * 30));
+    const games = Math.max(2, Math.round((i < 4 ? 30 : 6) + r() * 30));
     const hit = mine.find((c) => c.carry === id);
     return {
-      comp: id, carry: id, carry_name: name, carry_icon: null, traits: u.traits,
-      lobby_games, lobby_play_rate: r2(lobby_games / Math.max(1, seats)), lobby_avg_place: r2(3.8 + r() * 1.4),
-      challenger_avg_place: r2(3.7 + r() * 1.2), challenger_games: 10 + Math.floor(r() * 60),
-      yours: hit ? { games: hit.games, avg_place: hit.avg_place, top4_rate: hit.top4_rate } : null,
+      ...carryRow(name), play_rate: r2(games / Math.max(1, others)), ...st(games, r2(3.8 + r() * 1.4)),
+      challenger: st(10 + Math.floor(r() * 60), r2(3.7 + r() * 1.2)), diamond: null,
+      yours: hit ? st(hit.games, hit.avg_place) : null,
     };
   });
-  const rates = rows.map((c) => c.lobby_play_rate).sort((a, b) => a - b);
-  const mid = rates[Math.floor(rates.length / 2)];
-  const open = rows.filter((c) => c.lobby_play_rate < mid && c.challenger_avg_place < 4.4).map((c) => c.comp);
-  const crowded = rows.filter((c) => c.lobby_play_rate >= mid && c.lobby_avg_place > 4.4).map((c) => c.comp);
-  const above = [...rows].sort((a, b) => a.lobby_avg_place - b.lobby_avg_place).slice(0, 4);
-  const at = (lv: number, twos: number, cost: number) => ({ level: lv, two_stars: twos, board_cost: cost });
-  const n = gs.length;
+  // Open: strong and rare (score = strength x (1 - share) x your factor); one is never seen in his lobbies.
+  const scored = [...lobby_meta.map((c) => ({
+    ...carryRow(c.carry_name), strength: c.challenger.top4_rate, strength_from: "challenger", lobby_play_rate: c.play_rate,
+    lobby_games: c.games, yours: c.yours ?? st(0, null), challenger: c.challenger, diamond: null,
+  })), { ...carryRow("Zyra"), strength: 0.58, strength_from: "diamond", lobby_play_rate: 0, lobby_games: 0, yours: st(0, null),
+    challenger: null, diamond: st(52000, 4.21) }]
+    .map((c) => ({ ...c, score: r2((c.strength ?? 0) * (1 - c.lobby_play_rate) * 0.5) }));
+  const open_comps = [...scored].sort((a, b) => b.score - a.score).slice(0, 5);
+  const crowded_comps = scored.filter((c) => c.lobby_games).sort((a, b) => b.lobby_play_rate - a.lobby_play_rate).slice(0, 5);
+  const bucket = (y: [number, number][], e: [number, number][]) => ({
+    you: Object.fromEntries(["0", "1", "2+"].map((b, i) => [b, st(Math.round(n * y[i][0]), y[i][1])])),
+    everyone: Object.fromEntries(["0", "1", "2+"].map((b, i) => [b, st(Math.round(others * e[i][0]), e[i][1])])),
+    your_games_from_stage_boards: Math.round(n * 0.6),
+  });
+  const buckets = {
+    "3-2": bucket([[0.55, 4.1], [0.3, 4.6], [0.15, 5.4]], [[0.6, 4.4], [0.3, 4.6], [0.1, 4.9]]),
+    "4-1": bucket([[0.5, 4.05], [0.34, 4.8], [0.16, 5.7]], [[0.55, 4.3], [0.32, 4.6], [0.13, 5.0]]),
+    end: bucket([[0.6, 4.2], [0.3, 4.7], [0.1, 5.5]], [[0.62, 4.4], [0.28, 4.6], [0.1, 4.8]]),
+  };
+  const above = [...lobby_meta].sort((a, b) => (a.avg_place ?? 9) - (b.avg_place ?? 9)).slice(0, 4);
+  const avgStage = (level: number, two_stars: number, board_value: number) => ({ games: Math.round(n * 0.6), level, two_stars, units: Math.round(level), board_value });
+  const you = { "3-2": avgStage(5.8, 2.1, 17.5), "4-1": avgStage(7.2, 3.4, 30.8), "4-5": avgStage(7.9, 4.3, 44.6) };
   return {
-    games: n,
-    contest: [
-      { contested: 0, games: Math.round(n * 0.5), avg_place: 4.05, baseline_avg_place: 4.3 },
-      { contested: 1, games: Math.round(n * 0.34), avg_place: 4.8, baseline_avg_place: 4.6 },
-      { contested: 2, games: Math.round(n * 0.16), avg_place: 5.7, baseline_avg_place: 5.0 },
-    ],
-    rule: "With two or more players on your carry you place 1.6 worse. Scout at 3-2 and pivot if two others hold it.",
-    comps: rows, open, crowded,
-    beaten_by: above.map((c, k) => ({
-      comp: c.comp, times: 9 - k * 2, avg_place: r2(2.4 + k * 0.4),
-      rounds: [
-        { round: "3-2", winner: at(6, 4, 24), you: at(6, 2, 18) },
-        { round: "4-1", winner: at(8, 5, 44), you: at(7, 3, 31) },
-        { round: "4-5", winner: at(8, 6, 58), you: at(8, 4, 45) },
-      ],
-    })),
+    set: 19, label: "Set 19", sources: { games: n, metatft_games: n, riot_games: 0 },
+    games: n, players: others + n, stage_games: Math.round(n * 0.6),
+    lobby_meta, open_comps, crowded_comps,
+    contest: { buckets, rule: { stage: "4-1", compared: ["0", "2+"], cost_places: 1.65, counts: null,
+      text: "With 2 or more others holding your carry at 4-1 you average 5.7 against 4.0 when nobody else does (8 and 24 games). The data says pivot at 4-1 to Zyra." } },
+    beat_you: {
+      games: n,
+      comps: above.map((c, k) => ({
+        carry: c.carry, carry_name: c.carry_name, icon: null, times_above_you: 9 - k * 2, share_of_your_games: r2((9 - k * 2) / Math.max(1, n)),
+        avg_place: r2(2.4 + k * 0.4),
+        stages: { "3-2": avgStage(6, 3.8 - k * 0.2, 24 - k), "4-1": avgStage(7.8, 5, 43 - k), "4-5": avgStage(8.1, 6.2, 57 - k) },
+      })),
+      stages: Object.fromEntries(LOBBY_STAGES.map((s) => [s, { you: you[s as keyof typeof you], above_you: null, winners: null, difference: null }])),
+    },
   };
 }
 
@@ -544,29 +560,31 @@ export function gameLobby(id: string): Record<string, any> | null {
   const contested = r() < 0.5 ? 0 : r() < 0.6 ? 1 : 2;
   const others = [1, 2, 3, 4, 5, 6, 7, 8].filter((p) => p !== g.placement);
   const myBoard = g.rounds[g.rounds.length - 1]?.board ?? [];
+  const asUnit = (u: BoardUnit) => ({ id: u.unit, name: u.name, icon: u.icon ?? null, cost: u.cost ?? null, stars: u.stars ?? 1,
+    items: (u.item_list ?? u.items.map((i) => (typeof i === "string" ? { id: i, name: i, icon: null } : i))) });
   const players = [
-    { placement: g.placement, is_you: true, name: "You", carry: g.carry, carry_name: g.carry_name, carry_icon: null,
-      level: g.level_end, traits: g.traits, units: myBoard, contested_you: false },
+    { placement: g.placement, you: true, name: "You", carry: g.carry, carry_name: g.carry_name, icon: null,
+      level: g.level_end, traits: g.traits, units: myBoard.map(asUnit), board_value: snapOf(myBoard, null).board_value, contested_with_you: false },
     ...others.map((placement, k) => {
       const carry = k < contested ? pool.find((u) => unitId(g.set, u.name) === g.carry) ?? pick(r, pool) : pick(r, pool);
       const level = Math.max(6, Math.min(10, Math.round(9.4 - placement * 0.35 + (r() - 0.5))));
       const rest = pool.filter((u) => u !== carry).sort(() => r() - 0.5).slice(0, level - 1);
       const units = [carry, ...rest].map((u, j) =>
         boardUnit(g.set, u, j === 0 ? (placement <= 2 ? 3 : 2) : r() < 0.4 ? 2 : 1, j === 0 ? [pick(r, ITEMS), pick(r, ITEMS), pick(r, ITEMS)] : j < 3 ? [pick(r, ITEMS)] : []));
-      return { placement, is_you: false, name: `Player ${k + 1}`, carry: unitId(g.set, carry.name), carry_name: carry.name, carry_icon: null,
-        level, traits: traitsOf(units, pool), units, contested_you: k < contested };
+      return { placement, you: false, name: `Player ${k + 1}`, carry: unitId(g.set, carry.name), carry_name: carry.name, icon: null,
+        level, traits: traitsOf(units, pool), units: units.map(asUnit), board_value: snapOf(units, null).board_value, contested_with_you: k < contested };
     }),
-  ];
-  const rounds = g.rounds.filter((x) => ["3-2", "4-1", "4-5", "5-1"].includes(x.round));
+  ].sort((a, b) => a.placement - b.placement);
+  const rounds = g.rounds.filter((x) => LOBBY_STAGES.includes(x.round));
+  const top = players.find((p) => (g.placement === 1 ? p.placement === 2 : p.placement === 1))!;
   return {
-    match_id: id, players,
-    timeline: {
-      you: rounds.map((x) => ({ round: x.round, ...snapOf(x.board, x.level) })),
-      winner: g.placement === 1 ? [] : rounds.map((x) => {
-        const s = snapOf(x.board, x.level);
-        return { round: x.round, level: (s.level ?? 6) + (r() < 0.5 ? 1 : 0), two_stars: s.two_stars + 1 + Math.floor(r() * 2), board_cost: s.board_cost + 6 + Math.floor(r() * 10) };
-      }),
-    },
+    match_id: id, set: g.set, source: "metatft", your_carry: g.carry, players,
+    compared_with: top.name, compared_with_placement: top.placement,
+    timeline: rounds.map((x) => {
+      const s = snapOf(x.board, x.level);
+      return { round: x.round, you: s,
+        them: { level: (s.level ?? 6) + (r() < 0.5 ? 1 : 0), two_stars: s.two_stars + 1 + Math.floor(r() * 2), units: s.units + 1, board_value: s.board_value + 6 + Math.floor(r() * 10) } };
+    }),
   };
 }
 

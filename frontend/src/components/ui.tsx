@@ -22,8 +22,8 @@ export function Card({ title, sub, actions, children, className = "" }: {
 }
 
 /** A chart card with a Chart / Table switch: every chart has a table view. */
-export function ChartCard<R>({ title, sub, legend, table, children, className }: {
-  title: ReactNode; sub?: ReactNode; legend?: ReactNode; table: TableProps<R>; children: ReactNode; className?: string;
+export function ChartCard<R>({ title, sub, legend, controls, table, children, className }: {
+  title: ReactNode; sub?: ReactNode; legend?: ReactNode; /** Shown in both chart and table view (e.g. a stage switch). */ controls?: ReactNode; table: TableProps<R>; children: ReactNode; className?: string;
 }) {
   const [asTable, setAsTable] = useState(false);
   return (
@@ -34,6 +34,7 @@ export function ChartCard<R>({ title, sub, legend, table, children, className }:
           <button type="button" aria-pressed={asTable} onClick={() => setAsTable(true)}>Table</button>
         </div>
       }>
+      {controls}
       {asTable ? <DataTable {...table} /> : <>{legend}{children}</>}
     </Card>
   );

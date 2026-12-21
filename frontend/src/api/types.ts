@@ -416,6 +416,8 @@ export interface LobbyComp {
   lobby_avg_place: number | null;
   challenger_avg_place: number | null;
   challenger_games: number | null;
+  /** Where challenger_avg_place comes from: challenger boards, or Diamond+ when there are too few. */
+  strength_from: "challenger" | "diamond" | null;
   yours: MetaStats | null;
   status: "open" | "crowded" | null;
 }
@@ -449,9 +451,20 @@ export interface BeatenBy {
   rounds: SnapRound[];
 }
 
+export interface ContestStage {
+  /** "3-2", "4-1", or "end" (final boards). */
+  stage: string;
+  rows: ContestRow[];
+}
+
 export interface Lobby {
   games: number;
+  /** Other players seen in his lobbies. */
+  others: number;
+  /** The contest numbers at the stage the rule speaks of (or the final boards). */
   contest: ContestRow[];
+  contest_stage: string | null;
+  contest_stages: ContestStage[];
   rule: string | null;
   comps: LobbyComp[];
   open: LobbyComp[];
@@ -472,6 +485,7 @@ export interface LobbyPlayer {
 
 export interface GameLobby {
   players: LobbyPlayer[];
-  /** Winner's and his level, 2-stars and board cost by round. */
+  /** His board against the winner (or 2nd place when he won) by round. */
   timeline: SnapRound[];
+  compared_place: number | null;
 }

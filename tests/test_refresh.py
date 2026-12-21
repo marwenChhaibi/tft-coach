@@ -7,6 +7,7 @@ from pathlib import Path
 
 from tftcoach import refresh
 from tftcoach.__main__ import main
+from tftcoach.db import DB
 
 
 class RefreshTest(unittest.TestCase):
@@ -52,11 +53,26 @@ class RefreshTest(unittest.TestCase):
         self.assertTrue(refresh.unchanged(self.data, fp))
         self.assertFalse(refresh.unchanged(self.data, "other"))
 
-    def test_cli_skips_when_nothing_changed(self):
-        refresh.mark(self.data, self.fp())
+    def _rounds(self):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            main(["--data-dir", str(self.data), "rounds", "--if-changed",
-                  "--db", str(self.db), "--metatft", str(self.meta)])
-        self.assertIn("no new games since the last run", out.getvalue())
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                main(["--data-dir", str(self.data), "rounds", "--if-changed",
+                      "--db", str(self.db), "--metatft", str(self.meta)])
+            except (SystemExit, Exception):
+                pass  # the fake recorder files hold no games: getting past the check is the point
+        return out.getvalue()
+
+    def test_cli_skips_when_nothing_changed(self):
+        DB(self.data / "tft.db")  # every command opens it, so it is part of the print
+        refresh.mark(self.data, refresh.fingerprint([str(self.db), str(self.meta), str(self.data / "tft.db")]))
+        self.assertIn("no new games since the last run", self._rounds())
         self.assertFalse((self.data / "reports").exists())
+
+    def test_new_riot_game_rebuilds_pages(self):
+        # an L1 sync or report stores games in tft.db; the round pages must then gain their link
+        db = DB(self.data / "tft.db")
+        refresh.mark(self.data, refresh.fingerprint([str(self.db), str(self.meta), str(self.data / "tft.db")]))
+        db.set_meta("last_sync", 1)
+        db.conn.close()
+        self.assertNotIn("no new games since the last run", self._rounds())

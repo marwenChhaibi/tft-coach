@@ -55,6 +55,10 @@ def _page(title, body):
             f"<body><main>{body}</main></body></html>")
 
 
+def _period(s):
+    return s.get("period") or f"patch {s['patch']}"
+
+
 def render_game(game, analysis, name):
     e = html.escape
     s = analysis["summary"]
@@ -71,7 +75,7 @@ def render_game(game, analysis, name):
         (f"{s['gold_left']} gold", "left at the end"),
     ]
     body = [f"<h1>{ordinal(s['placement'])} with {e(s['comp'])}</h1>",
-            f"<p class='sub'>Patch {e(s['patch'])} · {e(when)} · augments: {e(augs)}</p>",
+            f"<p class='sub'>{e(_period(s).capitalize())} · {e(when)} · augments: {e(augs)}</p>",
             "<div class='grid'>" + "".join(
                 f"<div class='stat'><b>{e(a)}</b><span>{e(b)}</span></div>" for a, b in stats) + "</div>",
             "<h2>What went wrong</h2>"]
@@ -82,7 +86,7 @@ def render_game(game, analysis, name):
                 f"<div class='f'><h3>{e(f['title'])}<span class='cost'>{cost}</span></h3>"
                 f"<p>{e(f['detail'])}</p><div class='n'>based on {f['n']} top-player boards</div></div>")
     elif not analysis.get("note"):
-        body.append("<p class='ok'>Nothing stood out against top players on this patch.</p>")
+        body.append(f"<p class='ok'>Nothing stood out against top players ({e(_period(s))}).</p>")
     if analysis.get("note"):
         body.append(f"<p class='note'>{e(analysis['note'])}</p>")
     if s["comp_avg"] is not None:
@@ -90,7 +94,7 @@ def render_game(game, analysis, name):
                     f"({s['comp_n']} boards).")
     body.append(
         f"<p class='note'>Compared with {s['bench_n']} ranked boards from challenger-ladder players "
-        f"on patch {e(s['patch'])}. “Places” is the gap in average placement between top-player "
+        f"({e(_period(s))}). “Places” is the gap in average placement between top-player "
         f"boards like yours and boards that made the better choice: it shows what goes with winning, "
         f"not proof of cause. Timing mistakes (when you rolled or levelled) need the game timeline "
         f"(layer 4).</p><p class='note'><a href='index.html'>All games</a></p>")

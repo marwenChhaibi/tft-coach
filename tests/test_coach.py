@@ -1,6 +1,7 @@
 import io
 import json
 import tempfile
+import time
 import unittest
 import urllib.error
 from pathlib import Path
@@ -108,6 +109,22 @@ class DbTest(unittest.TestCase):
         got = {(b["match_id"], b["puuid"]) for b in db.benchmark("16.24", exclude_puuid="me")}
         self.assertEqual(got, {("M1", "p0"), ("M1", "p1")})
         self.assertEqual(db.board("M1", "p3")["carry_items"], BIS)
+
+    def test_no_patch_from_riot_uses_set_and_recent_days(self):
+        # Riot's new client reports "TFT Unreal Version ?.?.?.?": no patch number at all
+        unreal, day, t = "TFT Unreal Version ?.?.?.?", 86_400_000, 1_797_000_000_000
+        db = DB(":memory:")
+        db.store_match(match("NEW", [participant("p0", 2)], version=unreal, when=t - 3 * day))
+        db.store_match(match("OLD", [participant("p0", 3)], version=unreal, when=t - 20 * day))
+        db.store_match(match("MINE", [participant("me", 5)], version=unreal, when=t))
+        db.set_elite("challenger", [("p0", 900)])
+        game = db.board("MINE", "me")
+        self.assertEqual(game["patch"], "unknown")
+        got = db.benchmark(game["patch"], exclude_puuid="me", set_number=game["set_number"],
+                           before_ms=game["game_datetime"], window_days=14)
+        self.assertEqual([b["match_id"] for b in got], ["NEW"])
+        self.assertEqual(coach.period(game), "Set 16, 14 days before this game")
+        self.assertEqual(coach.period(dict(game, patch="16.24")), "patch 16.24")
 
     def test_set_elite_replaces_that_tier_only(self):
         db = DB(":memory:")
@@ -229,6 +246,44 @@ class EndToEndTest(unittest.TestCase):
             self.assertIn("7th with Jinx carry", page)
             self.assertIn("Died with 25 gold", page)
             self.assertIn("Jinx carry", (Path(d) / "index.html").read_text(encoding="utf-8"))
+
+    def test_sync_skipped_while_fresh(self):
+        db = DB(":memory:")
+        self.assertFalse(sync.fresh(db, 12, now=lambda: 100000))  # never synced
+        db.set_meta("last_sync", 100000)
+        self.assertTrue(sync.fresh(db, 12, now=lambda: 100000 + 11 * 3600))
+        self.assertFalse(sync.fresh(db, 12, now=lambda: 100000 + 13 * 3600))
+
+
+    def test_sync_log_file_only_written_when_a_download_runs(self):
+        import contextlib
+        from tftcoach.__main__ import main
+        with tempfile.TemporaryDirectory() as d:
+            db = DB(Path(d) / "tft.db")
+            db.set_meta("last_sync", int(time.time()))
+            log = Path(d) / "l1-sync-last.log"
+            log.write_text("progress of the running sync\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                main(["--data-dir", d, "sync", "--max-age-hours", "12", "--log", str(log)])
+            self.assertIn("kept", out.getvalue())
+            self.assertEqual(log.read_text(), "progress of the running sync\n")
+    def test_sync_lock_blocks_a_second_run_and_clears_after(self):
+        db = DB(":memory:")
+        self.assertFalse(sync.running(db, now=lambda: 100000))
+        db.set_meta("sync_running", 100000)
+        self.assertTrue(sync.running(db, now=lambda: 100000 + 5 * 3600))
+        self.assertFalse(sync.running(db, now=lambda: 100000 + 7 * 3600))  # crashed run expires
+
+        class Boom:
+            calls = 0
+
+            def league(self, tier):
+                raise RuntimeError("network down")
+
+        with self.assertRaises(RuntimeError):
+            sync.run(Boom(), db, now=lambda: 200000)
+        self.assertFalse(sync.running(db, now=lambda: 200001))  # lock cleared even on failure
 
 
 class PatchDataTest(unittest.TestCase):

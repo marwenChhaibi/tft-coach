@@ -28,6 +28,7 @@ allowed; real-time "roll now / level now" advice is not).
    ```
    RIOT_API_KEY=RGAPI-...
    TFT_PLATFORM=euw1
+   TFT_RIOT_ID=Name#TAG
    ```
 
    `.env` is git-ignored. Never paste the key into chat.
@@ -37,13 +38,15 @@ allowed; real-time "roll now / level now" advice is not).
 ```powershell
 docker build -t tft-coach .
 docker run --rm --env-file .env -v "${PWD}/data:/data" tft-coach sync
-docker run --rm --env-file .env -v "${PWD}/data:/data" tft-coach coach --riot-id "Name#TAG" --last 5
+docker run --rm --env-file .env -v "${PWD}/data:/data" tft-coach coach --last 5          # uses TFT_RIOT_ID from .env
 docker run --rm -v "${PWD}/data:/data" tft-coach status
 docker run --rm --network none -v "$env:APPDATA\TFTAcademy:/academy:ro" -v "$env:LOCALAPPDATA\Overwolf\CefBrowserCache\Default\IndexedDB\overwolf-extension_aheglebeeekjdnkljmpngplhpedgejncjhojnndh_0.indexeddb.blob:/metatft:ro" -v "${PWD}/data:/data" tft-coach rounds
 ```
 
 Reports land in `data/reports/` (`index.html` lists your games).
 
+- Riot's current client reports no patch number ("TFT Unreal Version ?.?.?.?"). Those games are
+  compared with top players' games of the same set from the 14 days before the game.
 - `sync --tiers challenger,grandmaster --games 20`: more tiers = bigger sample, longer
   first pull. With a development key (100 calls / 2 min) the first challenger pull
   takes about 1–2 h; later syncs only fetch new games.
@@ -54,7 +57,11 @@ Reports land in `data/reports/` (`index.html` lists your games).
 The scheduled task "tft-coach refresh" runs `scripts/refresh.vbs` every 5 minutes, hidden
 (no window, skips while `League of Legends.exe` runs). It starts the `rounds --if-changed`
 container, which exits in about 2 s unless a recorder saved a new game. Last output:
-`data/refresh-last.log`. Rebuild the image after a code change. Details and removal:
+`data/refresh-last.log`.
+When `.env` exists it also runs L1: `sync --tiers challenger,grandmaster --max-age-hours 12`
+(downloads top players' games at most every 12 h) and `coach --last 5`; logs in
+`data/l1-sync-last.log` and `data/l1-coach-last.log`. An expired key only fails that step.
+Rebuild the image after a code change. Details and removal:
 `docs/changes/2026-12-21-auto-refresh.md`.
 
 ### tactics.tools stats

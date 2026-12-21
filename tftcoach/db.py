@@ -69,13 +69,23 @@ class DB:
                               (match_id, puuid)).fetchone()
         return self._board(r) if r else None
 
-    def benchmark(self, patch, exclude_puuid=None, queue_id=RANKED_TFT_QUEUE):
-        """Ranked boards on this patch played by players currently on the elite ladder."""
-        rows = self.conn.execute(
-            "SELECT b.* FROM boards b JOIN elite e ON e.puuid=b.puuid "
-            "WHERE b.patch=? AND b.queue_id=? AND b.puuid IS NOT ?",
-            (patch, queue_id, exclude_puuid)).fetchall()
-        return [self._board(r) for r in rows]
+    def benchmark(self, patch, exclude_puuid=None, queue_id=RANKED_TFT_QUEUE,
+                  set_number=None, before_ms=None, window_days=14):
+        """Ranked boards on this patch played by players currently on the elite ladder.
+
+        When Riot gives no patch ("unknown"), the boards of the same set from the `window_days`
+        before `before_ms` (plus one day after, for games played the same evening) stand in."""
+        sql = ("SELECT b.* FROM boards b JOIN elite e ON e.puuid=b.puuid "
+               "WHERE b.queue_id=? AND b.puuid IS NOT ? ")
+        args = [queue_id, exclude_puuid]
+        if patch == "unknown" and set_number is not None and before_ms:
+            day = 86_400_000
+            sql += "AND b.set_number=? AND b.game_datetime BETWEEN ? AND ?"
+            args += [set_number, before_ms - window_days * day, before_ms + day]
+        else:
+            sql += "AND b.patch=?"
+            args.append(patch)
+        return [self._board(r) for r in self.conn.execute(sql, args).fetchall()]
 
     # --- elite ladder ----------------------------------------------------
     def set_elite(self, tier, entries):

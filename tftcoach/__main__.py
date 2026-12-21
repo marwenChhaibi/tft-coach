@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import os
 import sys
 from pathlib import Path
@@ -31,11 +32,33 @@ def cmd_sync(args, db, data_dir):
     for t in tiers:
         if t not in ELITE_TIERS:
             sys.exit(f"unknown tier {t!r}; use {','.join(ELITE_TIERS)}")
-    res = sync.run(_client(args), db, tiers=tiers, games=args.games)
-    print(f"sync done: {res['new_matches']} new games from {res['players']} players")
+    if args.max_age_hours and sync.fresh(db, args.max_age_hours):
+        print(f"top players' games were downloaded less than {args.max_age_hours:g} h ago, kept")
+        return
+    if sync.running(db):
+        print("another download of top players' games is still running, skipped")
+        return
+    f = open(args.log, "w", encoding="utf-8") if args.log else None
+
+    def log(line):
+        print(line)
+        if f:
+            f.write(f"{dt.datetime.now():%d %b %H:%M} {line}\n")
+            f.flush()
+    try:
+        res = sync.run(_client(args), db, tiers=tiers, games=args.games, log=log)
+        log(f"sync done: {res['new_matches']} new games from {res['players']} players")
+    except RiotAuthError as err:
+        log(f"stopped: Riot API key rejected or expired ({err})")
+        raise
+    finally:
+        if f:
+            f.close()
 
 
 def cmd_coach(args, db, data_dir):
+    if not args.riot_id:
+        sys.exit("no Riot ID: pass --riot-id Name#TAG or put TFT_RIOT_ID=Name#TAG in .env")
     if "#" not in args.riot_id:
         sys.exit("--riot-id must look like Name#TAG")
     game_name, tag = args.riot_id.rsplit("#", 1)
@@ -59,7 +82,8 @@ def cmd_coach(args, db, data_dir):
         game = db.board(mid, puuid)
         if not game:
             continue
-        bench = db.benchmark(game["patch"], exclude_puuid=puuid)
+        bench = db.benchmark(game["patch"], exclude_puuid=puuid, set_number=game["set_number"],
+                             before_ms=game["game_datetime"], window_days=coach.WINDOW_DAYS)
         analysis = coach.analyze(game, bench, names)
         path = report.write_game(out_dir, game, analysis, names)
         top = analysis["findings"][0]["title"] if analysis["findings"] else (analysis.get("note") or "nothing stood out")
@@ -91,7 +115,7 @@ def _round_games(args):
 
 def cmd_academy(args, db, data_dir):
     fp = (refresh.fingerprint([args.db, args.metatft, tactics.path(data_dir, args.rank),
-                               Path(data_dir) / "debriefs"])
+                               Path(data_dir) / "debriefs", Path(data_dir) / "tft.db"])
           if args.if_changed else None)
     if fp and refresh.unchanged(data_dir, fp):
         print("no new games since the last run")
@@ -148,8 +172,12 @@ def main(argv=None):
     s = sub.add_parser("sync")
     s.add_argument("--tiers", default="challenger")
     s.add_argument("--games", type=int, default=20)
+    s.add_argument("--max-age-hours", type=float, default=0,
+                   help="do nothing when the last sync is younger than this (0 = always sync)")
+    s.add_argument("--log", default="",
+                   help="also write progress to this file, only when a download really runs")
     c = sub.add_parser("coach")
-    c.add_argument("--riot-id", required=True)
+    c.add_argument("--riot-id", default=os.environ.get("TFT_RIOT_ID", "").strip())
     c.add_argument("--last", type=int, default=5)
     sub.add_parser("status")
     a = sub.add_parser("rounds", aliases=["academy"])

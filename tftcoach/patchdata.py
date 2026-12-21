@@ -49,7 +49,8 @@ def prettify(api_id):
         return "?"
     s = _PREFIX.sub("", api_id)
     if api_id[:3].upper() == "DA_":           # overlay ids carry the set number at the end: DA_Sett19
-        s = re.sub(r"(?<=[a-z])\d+$", "", s)
+        s = re.sub(r"(?<=[A-Za-z])\d+(?=_|$)", "", s)
+        s = re.sub(r"(?<=[a-z])Trait$", "", s)
         s = re.sub(r"(?<=[a-z])Augment$", "", s)
         s = re.sub(r"(Plus)+$", lambda m: "+" * (len(m.group(0)) // 4), s)
     s = s.replace("_", " ")

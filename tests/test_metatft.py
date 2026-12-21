@@ -239,6 +239,11 @@ class Names(unittest.TestCase):
         self.assertEqual(prettify("DA_Sett19"), "Sett")
         self.assertEqual(prettify("DA_InfinityEdge"), "Infinity Edge")
         self.assertEqual(prettify("TFT13_Sett"), "Sett")
+        # real Set 19 ids from Riot (21 Dec 2026): the set number also sits before "_" and after capitals
+        self.assertEqual(prettify("DA_KDA19"), "KDA")
+        self.assertEqual(prettify("DA_Seraphine19_Indie"), "Seraphine Indie")
+        self.assertEqual(prettify("DA_Seraphine19_SuperstarTrait"), "Seraphine Superstar")
+        self.assertEqual(prettify("DA_19_Ahri"), "Ahri")
 
     def test_augment_ids(self):
         self.assertEqual(prettify("DA_BandOfThievesIIPlus"), "Band Of Thieves II+")

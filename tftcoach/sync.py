@@ -7,8 +7,32 @@ import time
 OVERLAP_S = 3600
 
 
+def fresh(db, max_age_hours, now=time.time):
+    """True when the last finished sync is younger than max_age_hours."""
+    last = db.get_meta("last_sync")
+    return bool(last) and now() - float(last) < max_age_hours * 3600
+
+
+# A sync that started less than this long ago and has not finished is taken as still running.
+LOCK_HOURS = 6
+
+
+def running(db, now=time.time):
+    """True while another sync started under LOCK_HOURS ago and has not finished."""
+    started = db.get_meta("sync_running")
+    return bool(started) and now() - float(started) < LOCK_HOURS * 3600
+
+
 def run(client, db, tiers=("challenger",), games=20, log=print, now=time.time):
     started = now()
+    db.set_meta("sync_running", int(started))
+    try:
+        return _run(client, db, tiers, games, log, started)
+    finally:
+        db.set_meta("sync_running", "")
+
+
+def _run(client, db, tiers, games, log, started):
     for tier in tiers:
         entries = client.league(tier)
         db.set_elite(tier, entries)

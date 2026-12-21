@@ -19,6 +19,16 @@ MIN_AUGMENT = 15
 WEAK_AUGMENT = 0.25
 GOLD_WASTE = 10
 MAX_FINDINGS = 5
+# Riot's new game client reports "TFT Unreal Version ?.?.?.?", with no patch number. For those
+# games the comparison uses top players' games of the same set from the days before the game.
+WINDOW_DAYS = 14
+
+
+def period(game):
+    """What the top-player boards cover, in words: the patch when Riot names it."""
+    if game.get("patch") and game["patch"] != "unknown":
+        return f"patch {game['patch']}"
+    return f"Set {game.get('set_number')}, {WINDOW_DAYS} days before this game"
 
 
 def mean(xs):
@@ -81,10 +91,10 @@ def f_comp(game, kind, group, bench, name):
     alts = best_comps(bench, exclude=game.get("carry"))
     alt_txt = ", ".join(f"{name(c)} carry ({a:.1f})" for a, c, _ in alts)
     detail = (f"Top players' boards built around {comp_label(game, kind, name)} average "
-              f"{comp:.1f} place this patch, against {base:.1f} for all their boards.")
+              f"{comp:.1f} place ({period(game)}), against {base:.1f} for all their boards.")
     if alt_txt:
         detail += f" Strongest comps right now: {alt_txt}."
-    return _finding("comp", "Weak comp this patch", detail, gap, len(group))
+    return _finding("comp", "Weak comp right now", detail, gap, len(group))
 
 
 def f_stars(game, kind, group, name):
@@ -187,6 +197,7 @@ def analyze(game, bench, name=lambda x: x):
     kind, group = comp_group(game, bench)
     summary = {
         "placement": game["placement"], "level": game["level"], "patch": game["patch"],
+        "period": period(game),
         "carry": game.get("carry"), "carry_tier": game.get("carry_tier"),
         "carry_items": game.get("carry_items") or [], "top_trait": game.get("top_trait"),
         "augments": game.get("augments") or [], "gold_left": game.get("gold_left"),
@@ -197,7 +208,7 @@ def analyze(game, bench, name=lambda x: x):
     }
     if len(bench) < MIN_BENCH:
         return {"summary": summary, "findings": [],
-                "note": (f"Only {len(bench)} top-player boards on patch {game['patch']} so far "
+                "note": (f"Only {len(bench)} top-player boards for {period(game)} so far "
                          f"(need {MIN_BENCH}). Run sync again later.")}
     candidates = [
         f_comp(game, kind, group, bench, name),

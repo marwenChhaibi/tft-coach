@@ -102,6 +102,7 @@ export function normalizeMeta(raw: Loose): Meta {
     sources: (raw.sources ?? []).map((s: Loose | string): MetaSource =>
       typeof s === "string" ? { name: s } : { ...s, name: s.name ?? s.source } as MetaSource),
     openers: (raw.openers ?? []).map(opener),
+    starters: (raw.starters ?? []).map(opener),
     comps: (raw.comps ?? []).map(comp),
     items: (raw.items ?? []).map(item),
   };

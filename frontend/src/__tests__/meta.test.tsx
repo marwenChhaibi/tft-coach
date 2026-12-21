@@ -5,7 +5,7 @@ import { resetMode } from "../api/client";
 import { normalizeMeta, stageX, tryNext } from "../api/meta";
 import type { MetaComp } from "../api/types";
 import { meta, route } from "../mocks/build";
-import { ItemLookup, LevelTimeline, MetaView } from "../pages/Meta";
+import { ItemLookup, LevelTimeline, MetaView, Openers } from "../pages/Meta";
 
 function Where() {
   const l = useLocation();
@@ -32,6 +32,8 @@ describe("meta data", () => {
     expect(m.sources[0].name).toContain("MetaTFT");
     expect(m.openers.length).toBeGreaterThan(3);
     for (const o of m.openers) expect(o.units).toHaveLength(3);
+    expect(m.starters.length).toBeGreaterThan(3);
+    for (const s of m.starters) expect(s.units[0].share).toBe(1);
     expect(m.comps.length).toBeGreaterThan(4);
     for (const c of m.comps) {
       expect(c.carry.cost).toBeGreaterThan(0);
@@ -166,5 +168,22 @@ describe("meta screen", () => {
     await waitFor(() => expect(screen.getByTestId("where").textContent).toContain(`comp=${encodeURIComponent(want.key)}`));
     const card = await screen.findByRole("listitem", { name: want.name }, { timeout: 5000 });
     expect(card).toHaveClass("focused");
+  });
+});
+
+describe("best starters", () => {
+  it("shows starters around one unit, with partner shares, before exact openers", () => {
+    const m = normalizeMeta({
+      starters: [{ key: "z", units: [{ id: "z", name: "Ziggs", cost: 1, stars: 2, share: 1 }, { id: "e", name: "Elise", cost: 1, share: 0.444 }],
+        games: 9, avg_place: 2.89, top4_rate: 0.778 }],
+      openers: [{ key: "z+e", units: [{ id: "z", name: "Ziggs", cost: 1 }, { id: "e", name: "Elise", cost: 1 }, { id: "i", name: "Illaoi", cost: 2 }],
+        games: 5, avg_place: 4, top4_rate: 0.6 }],
+    });
+    render(<MemoryRouter><Openers starters={m.starters} openers={m.openers} /></MemoryRouter>);
+    const [first, second] = screen.getAllByRole("heading", { level: 2 });
+    expect(first).toHaveTextContent("Start around one unit");
+    expect(second).toHaveTextContent("Exact openers");
+    expect(screen.getByText("#1 · Ziggs")).toBeInTheDocument();
+    expect(screen.getByText("44%")).toBeInTheDocument();
   });
 });

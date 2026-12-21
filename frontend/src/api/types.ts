@@ -396,6 +396,8 @@ export interface Meta {
   label?: string;
   sources: MetaSource[];
   openers: MetaOpener[];
+  /** Boards grouped by the single strongest unit at 2-1 (same shape as openers; the lead unit has share 1). */
+  starters: MetaOpener[];
   comps: MetaComp[];
   items: MetaItem[];
 }

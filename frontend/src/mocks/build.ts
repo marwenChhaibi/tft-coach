@@ -425,6 +425,18 @@ export function meta(set: string | null): Record<string, any> {
       yours: mineGames ? { games: mineGames, avg_place: r2(3 + r() * 3) } : null,
     };
   });
+  // Starters: boards grouped by the strongest unit at 2-1; partners carry how often they sat next to it.
+  const starters = [...cheap].sort(() => r() - 0.5).slice(0, 6).map((lead, i) => {
+    const partners = cheap.filter((u) => u !== lead).sort(() => r() - 0.5).slice(0, 2);
+    return {
+      key: unitId(19, lead.name),
+      units: [{ ...metaUnit(lead, 2), share: 1 }, ...partners.map((u, k) => ({ ...metaUnit(u, 1), share: r2(0.6 - k * 0.25) }))],
+      games: 6 + Math.floor(r() * 20), avg_place: r2(3.3 + i * 0.2 + r() * 0.2), top4_rate: r2(0.7 - i * 0.04),
+      win_streak_rate: r2(0.25 + r() * 0.25),
+      common_carousel_or_first_items: [{ item: itemRef(pick(r, ITEMS)), games: 3, round: "2-1" }],
+      yours: i === 1 ? { games: 2, avg_place: 4.5 } : null,
+    };
+  }).sort((a, b) => a.avg_place - b.avg_place);
   const metaComps = META_CARRIES.map((name, i) => {
     const carry = pool.find((u) => u.name === name)!;
     const id = unitId(19, name);
@@ -470,7 +482,7 @@ export function meta(set: string | null): Record<string, any> {
       { source: "tactics.tools Diamond+ (sample)", games: 412000, fetched_at: "2026-12-20T18:00:00+00:00" },
       { source: "your games", games: summary(set).games, fetched_at: null },
     ],
-    openers: openers.sort((a, b) => a.avg_place - b.avg_place), comps: metaComps, items: metaItems,
+    openers: openers.sort((a, b) => a.avg_place - b.avg_place), starters, comps: metaComps, items: metaItems,
   };
 }
 /** Route a contract URL to its mock. Returns undefined for unknown routes. */

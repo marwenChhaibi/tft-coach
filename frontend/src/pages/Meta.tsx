@@ -34,7 +34,7 @@ export function MetaPage() {
           <>
             <Sources sources={m.sources} />
             {tab === "comps" && <MetaView meta={m} focus={params.get("comp")} />}
-            {tab === "openers" && <Openers openers={m.openers} />}
+            {tab === "openers" && <Openers starters={m.starters} openers={m.openers} />}
             {tab === "items" && <ItemLookup items={m.items} />}
           </>
         )}
@@ -92,12 +92,12 @@ function VsYou({ them, yours, themLabel = "Strong players" }: { them: MetaStats;
 }
 
 /** A unit with its stars, and its items underneath, like on a board. */
-function BoardSlot({ u, size = 40 }: { u: MetaUnit; size?: number }) {
+function BoardSlot({ u, size = 40, share = false }: { u: MetaUnit; size?: number; share?: boolean }) {
   return (
     <figure className="slot" title={u.name}>
       <UnitAvatar name={u.name} icon={u.icon} cost={u.cost} stars={u.stars} size={size} />
       {!!u.items?.length && <ItemRow items={u.items} size={Math.round(size * 0.4)} />}
-      <figcaption>{u.name}</figcaption>
+      <figcaption>{u.name}{share && u.share != null && <small className="slot-share">{fmtPct(u.share)}</small>}</figcaption>
     </figure>
   );
 }
@@ -258,36 +258,54 @@ export function LevelTimeline({ timing, rolldown, rolldownLevel, reached = {} }:
 
 // ---- Openers ----
 
-export function Openers({ openers }: { openers: MetaOpener[] }) {
-  if (!openers.length) return <Empty>No openers for this set yet.</Empty>;
+export function Openers({ starters, openers }: { starters: MetaOpener[]; openers: MetaOpener[] }) {
+  if (!starters.length && !openers.length) return <Empty>No openers for this set yet.</Empty>;
   return (
     <>
-      <p className="muted small meta-note">The three strongest units on the board at 2-1, best average place first.</p>
-      <ol className="opener-cards">
-        {[...openers].sort(byAvg).map((o, i) => (
-          <li key={o.key ?? o.units.map((u) => u.id).join("+")} className={`card opener${o.yours?.games ? " played" : ""}`}>
-            <div className="opener-head">
-              <span className="muted small">#{i + 1}</span>
-              {o.yours?.games ? <span className="you-pill">you: {o.yours.games} {o.yours.games === 1 ? "game" : "games"}, {fmtPlace(o.yours.avg_place)}</span> : null}
-            </div>
-            <div className="slots">{o.units.map((u, k) => <BoardSlot key={`${u.id}${k}`} u={u} size={48} />)}</div>
-            <p className="small opener-stats">
-              <strong>{fmtPlace(o.avg_place)}</strong> avg{o.top4_rate != null && <> · {fmtPct(o.top4_rate)} top 4</>} · <span className="muted">{o.games.toLocaleString("en-GB")} games</span>
-            </p>
-            {(!!o.first_items?.length || o.win_streak_rate != null) && (
-              <dl className="opener-more small">
-                {!!o.first_items?.length && (
-                  <div><dt>First item</dt><dd>{o.first_items.slice(0, 2).map((f) => (
-                    <span key={f.item.id} className="unit-name"><ItemIcon name={f.item.name} icon={f.item.icon} size={18} /> {f.item.name}{f.round ? ` by ${f.round}` : ""}</span>
-                  ))}</dd></div>
-                )}
-                {o.win_streak_rate != null && <div><dt>Win streak</dt><dd>{fmtPct(o.win_streak_rate)} of games</dd></div>}
-              </dl>
-            )}
-          </li>
-        ))}
-      </ol>
+      {!!starters.length && (
+        <section aria-labelledby="starters-h">
+          <h2 className="section" id="starters-h">Start around one unit</h2>
+          <p className="muted small meta-note">Boards at 2-1 grouped by their strongest unit, best average place first. The % under a partner is how often it stood next to it.</p>
+          <OpenerCards list={starters} lead />
+        </section>
+      )}
+      {!!openers.length && (
+        <section aria-labelledby="openers-h">
+          <h2 className="section" id="openers-h">Exact openers</h2>
+          <p className="muted small meta-note">The three strongest units on the board at 2-1, best average place first.</p>
+          <OpenerCards list={openers} />
+        </section>
+      )}
     </>
+  );
+}
+
+function OpenerCards({ list, lead = false }: { list: MetaOpener[]; lead?: boolean }) {
+  return (
+    <ol className="opener-cards">
+      {[...list].sort(byAvg).map((o, i) => (
+        <li key={o.key ?? o.units.map((u) => u.id).join("+")} className={`card opener${o.yours?.games ? " played" : ""}`}>
+          <div className="opener-head">
+            <span className="muted small">#{i + 1}{lead && o.units[0] ? ` · ${o.units[0].name}` : ""}</span>
+            {o.yours?.games ? <span className="you-pill">you: {o.yours.games} {o.yours.games === 1 ? "game" : "games"}, {fmtPlace(o.yours.avg_place)}</span> : null}
+          </div>
+          <div className="slots">{o.units.map((u, k) => <BoardSlot key={`${u.id}${k}`} u={u} size={48} share={lead && k > 0} />)}</div>
+          <p className="small opener-stats">
+            <strong>{fmtPlace(o.avg_place)}</strong> avg{o.top4_rate != null && <> · {fmtPct(o.top4_rate)} top 4</>} · <span className="muted">{o.games.toLocaleString("en-GB")} games</span>
+          </p>
+          {(!!o.first_items?.length || o.win_streak_rate != null) && (
+            <dl className="opener-more small">
+              {!!o.first_items?.length && (
+                <div><dt>First item</dt><dd>{o.first_items.slice(0, 2).map((f) => (
+                  <span key={f.item.id} className="unit-name"><ItemIcon name={f.item.name} icon={f.item.icon} size={18} /> {f.item.name}{f.round ? ` by ${f.round}` : ""}</span>
+                ))}</dd></div>
+              )}
+              {o.win_streak_rate != null && <div><dt>Win streak</dt><dd>{fmtPct(o.win_streak_rate)} of games</dd></div>}
+            </dl>
+          )}
+        </li>
+      ))}
+    </ol>
   );
 }
 

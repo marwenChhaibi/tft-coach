@@ -123,6 +123,11 @@ def create_app(holder: Holder | None = None, watch=True):
         s = st(request)
         return s.profile(pick_set(s, set), plan_rule)
 
+    @app.get("/api/meta")
+    def meta_(request: Request, set: str | None = Query(None)):
+        s = st(request)
+        return s.meta_of(pick_set(s, set))
+
     @app.get("/api/assets/{kind}/{name}")
     def asset(request: Request, kind: str, name: str):
         """An icon from data/assets (jobs/assets.py downloads them; the API only reads)."""

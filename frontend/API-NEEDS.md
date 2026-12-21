@@ -147,3 +147,82 @@ Icon coverage of Set 19 (ids in `tft.db`): units 94/94, items 146/146, traits 49
 (Set 19 boards carry no augments; 389 augment icons are already there for when they do).
 3 unit ids that appear only in the recorders have no icon: two Ocean Song props and
 `DA_SeraphineSuperstar19`.
+
+## Round 3 (21 Dec): meta (openers, comps to play, what to build)
+
+`GET /api/meta?set=` (set as everywhere: empty = newest, `19`, `all`). Every number is counted from
+games; nothing is a hand-made tier. Unit objects are `{id, name, icon, cost}` (cost null if unknown) and item objects
+`{id, name, icon}`; any icon may be null.
+
+```
+{
+  set, label,
+  sources: [
+    {source, name, games, games_with_boards, fetched_at},   // name = source; "MetaTFT challenger recordings"; ISO or null
+    {source, name, games, fetched_at},                      // "tactics.tools Diamond+"
+    {source, name, games, fetched_at: null}                 // "your games"
+  ],
+  openers: [{                         // the 2 strongest units at 2-1; >= 5 challenger games, best avg_place first
+    key,                              // "DA_A19+DA_C19"
+    units: [{id, name, icon, cost, stars, items: [item], share}],  // the 2, then the most common 3rd unit;
+                                      // stars and items = the most common; share = how often it is there (1.0 for the 2)
+    games, avg_place, top4_rate,
+    win_streak_rate,                  // share of games that won 3+ stage-2 fights in a row (HP did not drop)
+    common_carousel_or_first_items: [{item, games, round}],  // first finished item seen on the board, top 3;
+                                                             // round = median round it appears
+    yours: {games, avg_place, top4_rate} | null
+  }],
+  starters: [same as openers],        // grouped by the single strongest unit at 2-1, plus its 2 most common mates
+  comps: [{                           // carry as in L6; >= 5 challenger games, best avg_place first
+    key, name,                        // key = carry id, name = carry name
+    carry, carry_name, carry_icon,
+    core_units: [{id, name, icon, cost, stars, share}],      // on >= 60% of the comp's final boards
+    carry_items: [{items: [item], games, avg_place}],        // top 3 three-item sets on the carry
+    carry_item_counts: [{item, games, avg_place}],           // top 5 single items on the carry (sets rarely repeat)
+    other_items: [{unit, items: [item], games}],             // most common 2+ item set of each other core unit
+    traits: [{id, name, icon, tier, units, share}],          // active on >= 50% of final boards
+    level_timing: {lvl7, lvl8, lvl9,                         // median first round at that level ("4-1"), or null
+                   reached: {lvl7, lvl8, lvl9}},             // share of games that got there
+    rolldown_round, rolldown_level,   // median round (and level) of each game's biggest roll (5+ rolls)
+    carry_stars: {two_plus, three},   // share of final boards with the carry at 2+ / 3 stars
+    games, games_with_boards, avg_place, top4_rate, play_rate,   // play_rate = share of challenger games
+    diamond_items: [item],            // tactics.tools Diamond+: the 5 items most built on the carry
+    yours: {games, avg_place, top4_rate} | null,
+    guide: [string]                   // lines filled from the numbers above, e.g.
+                                      // "Level 7 at 3-2, level 8 at 4-1", "Biggest roll at 4-1 at level 8 for
+                                      // the 2-star Jinx", "Jinx items: A, B, C (9 games, avg place 3.10)" (or
+                                      // "Jinx items most built: A (6 of 9), ..." when no set repeats),
+                                      // "Core: ...", "Traits: ...", "You: 4 games at avg place 4.50; top players 3.80"
+  }],
+  items: [{                           // finished items on >= 3 challenger final boards, most played first
+    id, name, icon, games, avg_place, top4_rate,
+    best_holders: [{id, name, icon, cost, games, avg_place, top4_rate}],  // holders (>= 3 games), best avg first, top 3
+    first_slam_rate,                  // share of challenger games where it was the first finished item
+    diamond: {games, avg_place, top4_rate} | null            // tactics.tools Diamond+ numbers for the item
+  }]
+}
+```
+
+Notes:
+- Strength at 2-1 = most items, then stars, then cost. The brief asked for the 3 strongest units, but on real
+  data 3-unit sets almost never repeat (104 different sets in 113 challenger games), so an opener is the 2
+  strongest (any order, any stars) and `units` adds the most common 3rd. `starters` groups by the strongest unit.
+- Real data on 21 Dec (boards for 116 of 197 games; the rest come with the next refresh): 1 opener,
+  8 starters, 15 comps, 56 items.
+- tactics.tools has no public comps or openers file (checked 21 Dec), so openers and comps come from the
+  challenger recordings only; tactics.tools adds `diamond_items` and `items[].diamond`.
+- Challenger boards come from a new job (`jobs.challenger_boards`, in the refresh chain after L6).
+  Until it has run, `games_with_boards` is 0 and openers, items and the board parts of comps are empty.
+
+Differences from the frontend's Round 3 draft (frontend message of 21 Dec):
+
+| Draft | Backend |
+|---|---|
+| `sources[].name`, `patch` | `name` (same as `source`), no `patch` |
+| `openers[].units` MetaUnit | yes, plus `share`; `key` is there |
+| comps `carry: MetaUnit` | `carry` is the id, with `carry_name`, `carry_icon` (the accepted fallback) |
+| comps `stats` | flat `games, avg_place, top4_rate` (the accepted fallback) |
+| comps `traits[].style` | `tier`, `units`, `share`; no `style` |
+| `level_timing {"7": "3-5"}` | `{lvl7, lvl8, lvl9, reached}`: read `lvl7` etc. |
+| items `holders: [{unit, ...Stats}]` | `best_holders: [{id, name, icon, cost, games, avg_place, top4_rate}]` (flat) |
+| items `component` | not sent: only finished items are listed |

@@ -20,7 +20,7 @@ from pathlib import Path
 from tftcoach import academy, challengers, debrief, habits, patchdata, plan, quiz, refresh, rounds, tactics
 from tftcoach.db import DB
 
-from . import loader, stats
+from . import loader, meta, stats
 from .icons import Icons
 from .traits import TraitModel, from_riot
 
@@ -38,7 +38,7 @@ class Paths:
         return [self.academy, self.metatft, d / "tft.db", challengers.store_path(d), d / "debriefs",
                 d / "reports" / "across.json", d / "reports" / "games.json", d / "reports" / "moments.json",
                 d / "names.json", tactics.path(d, "diamond"), d / "assets" / "index.json",
-                d / "profile" / "rank.json"]
+                d / "profile" / "rank.json", d / "challengers" / "boards.json"]
 
 
 def set_label(n):
@@ -86,6 +86,8 @@ class State:
         self.by_id = {t["match_id"]: t for t in timelines}
         self.ref = academy.benchmark(timelines) if timelines else {}
         self.store = store if store is not None else challengers.load(self.data_dir)
+        self.boards = (_read_json(Path(self.data_dir) / "challengers" / "boards.json", {}) or {}).get("games") or {}
+        self._meta = {}
 
         riot_rows, boards_by_set = {}, defaultdict(list)
         self.plan, self.plan_error = None, None
@@ -268,6 +270,52 @@ class State:
     def quiz(self):
         qs = _read_json(Path(self.data_dir) / "reports" / "moments.json", []) or []
         return qs + (quiz.knowledge(self.plan) if self.plan else [])
+
+    # --- meta ---------------------------------------------------------------
+    def meta_of(self, set_n):
+        """Openers, comps and items from challenger games (see app/meta.py), with your games marked."""
+        if set_n in self._meta:
+            return self._meta[set_n]
+        theirs = []
+        for uid, g in (self.store.get("games") or {}).items():
+            n = loader.set_of_label(g.get("set"))
+            if set_n != "all" and n != set_n:
+                continue
+            known = self.known_units(n)
+            norm = lambda u, n=n, known=known: loader.normalize_unit(u, n, known)  # noqa: E731
+            b = (self.boards.get(uid) or {}).get("rounds") or {}
+            rows = [{"round": r["round"], "level": r.get("level"), "rolls": r.get("rolls"), "hp": r.get("hp"),
+                     "kind": r.get("kind"),
+                     "board": [{"id": norm(u["name"]), "stars": u.get("stars") or 1, "items": u.get("items") or []}
+                               for u in b.get(r["round"]) or []]}
+                    for r in sorted(g.get("rounds") or [], key=lambda r: academy.round_key(r["round"]))]
+            theirs.append({"placement": g.get("placement"), "carry": norm(g["carry"]) if g.get("carry") else None,
+                           "rounds": rows, "has_boards": bool(b)})
+        mine = []
+        for g in self.games_of(set_n):
+            t = self.by_id[g["match_id"]]
+            known = self.known_units(g["set"])
+            rows = [{"round": r["round"], "level": r.get("fight_level") or r.get("level_start"),
+                     "rolls": r.get("rolls"), "hp": r.get("hp_end"), "kind": r.get("kind"),
+                     "board": [{"id": loader.normalize_unit(u["name"], g["set"], known), "stars": u.get("stars") or 1,
+                                "items": u.get("items") or []} for u in r.get("board") or [] if u.get("name")]}
+                    for r in t.get("rounds") or []]
+            mine.append({"placement": g["placement"], "carry": g["carry"], "rounds": rows})
+        diamond = tactics.load(self.data_dir, "diamond")
+        n_set = set_n if set_n != "all" else self.newest_set()
+        ctx = meta.Ctx(self.names, self.icon, self.costs.get, self.models.get(n_set), diamond)
+        fetched = (self.store.get("_meta") or {}).get("fetched_at")
+        with_b = sum(g["has_boards"] for g in theirs)
+        sources = [{"source": "MetaTFT challenger recordings", "name": "MetaTFT challenger recordings", "games": len(theirs), "games_with_boards": with_b,
+                    "fetched_at": _iso(fetched)},
+                   {"source": f"tactics.tools {(diamond or {}).get('label') or 'Diamond+'}",
+                    "name": f"tactics.tools {(diamond or {}).get('label') or 'Diamond+'}",
+                    "games": (diamond or {}).get("games"), "fetched_at": _iso((diamond or {}).get("fetched_at"))},
+                   {"source": "your games", "name": "your games", "games": len(mine), "fetched_at": None}]
+        out = {"set": set_n, "label": "All sets" if set_n == "all" else set_label(set_n),
+               **meta.build(theirs, mine, ctx, sources)}
+        self._meta[set_n] = out
+        return out
 
     # --- profile ------------------------------------------------------------
     def profile(self, set_n, rule):

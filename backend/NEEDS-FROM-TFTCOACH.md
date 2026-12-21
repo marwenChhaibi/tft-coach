@@ -21,3 +21,7 @@ its own workarounds. Each one says what the backend does today.
 5. **Set 19 has no augments.** No recorder pick and no Riot board (0 of 5,737) carries one, so
    `/api/augments?set=19` is `[]`. If the set does have augments, the recorders or the Riot sync are
    dropping them.
+6. **`challengers.compact` should keep each round's board** (units, stars, items) and the game file's
+   URL. Today `backend/jobs/challenger_boards.py` fetches every challenger game file a second time to get
+   the boards the meta page needs (openers at 2-1, final boards, first finished item). With boards in
+   `games.json`, that job and its extra MetaTFT requests can go.

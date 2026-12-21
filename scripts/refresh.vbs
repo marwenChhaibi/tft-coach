@@ -36,6 +36,12 @@ sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\stats-last.log"" 2>&1"
 cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach challengers"
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\challengers-last.log"" 2>&1""", 0, True
 
+' The units on every round of those challenger games (L6 keeps only numbers), for the web app's meta
+' page: each game file once, one request every 2 s, waits out the rate limit. Right after L6, never
+' at the same time.
+cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.challenger_boards"
+sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\boards-last.log"" 2>&1""", 0, True
+
 cmd = """" & docker & """ run --rm --network none --cpus 1" & _
       " -v """ & academy & ":/academy:ro""" & _
       " -v """ & meta & ":/metatft:ro""" & _

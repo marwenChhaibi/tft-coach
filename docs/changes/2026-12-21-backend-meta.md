@@ -35,3 +35,6 @@ What:
 Why: Marwen asked to see "the best starters, what to build and so on". tactics.tools has no public
 comps or openers file (four candidate URLs return 404), so the challenger round boards are the only
 source of openers.
+
+Follow-up (same day): `items[].diamond.top4_rate` was tactics.tools' percent (50.86); it is now a 0-1
+share like every other `top4_rate` (`meta.pct_share`). Reported by the frontend.

@@ -56,6 +56,11 @@ def _median(xs):
     return xs[(len(xs) - 1) // 2] if xs else None
 
 
+def pct_share(x):
+    """tactics.tools gives top-4 as a percent (50.86); every top4_rate here is a 0-1 share."""
+    return round(x / 100, 4) if x is not None else None
+
+
 def _place_stats(places):
     n = len(places)
     return {"games": n, "avg_place": _mean(places),
@@ -356,7 +361,7 @@ def items(theirs, ctx):
         out.append({**ctx.item(i), **_place_stats(places),
                     "best_holders": holders[:3],
                     "first_slam_rate": round(firsts[i] / with_boards, 3) if with_boards else None,
-                    "diamond": {"games": d.get("count"), "avg_place": d.get("place"), "top4_rate": d.get("top4")}
+                    "diamond": {"games": d.get("count"), "avg_place": d.get("place"), "top4_rate": pct_share(d.get("top4"))}
                                if d else None})
     out.sort(key=lambda x: (-x["games"], x["avg_place"]))
     return out

@@ -231,6 +231,9 @@ class MetaApi(unittest.TestCase):
 
 
 class Pieces(unittest.TestCase):
+    def test_tactics_percent_becomes_share(self):
+        self.assertEqual((meta.pct_share(50.86), meta.pct_share(None)), (0.5086, None))
+
     def test_median_round_and_streak(self):
         self.assertEqual(meta._median_round(["4-1", "3-2", "5-1"]), "4-1")
         self.assertEqual(meta._median_round(["4-1", "3-2"]), "3-2")

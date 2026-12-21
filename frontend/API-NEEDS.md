@@ -270,13 +270,16 @@ the text says it barely costs you and to stay on your comp.
 
 ### `GET /api/games/{match_id}/lobby` (404 when the game has no lobby boards)
 ```
-{match_id, set, source, your_carry, compared_with, compared_with_placement,   // the winner, or 2nd when you won
+{match_id, set, source, your_carry, your_units, compared_with, compared_with_placement,   // the winner, or 2nd when you won
  players: [{name, placement, you, carry, carry_name, icon, level, board_value, contested_with_you,
+            contested_by: ["carry" | "units"], shared_units: [{id, name, icon, cost}],
             traits: [{id, name, icon, units, tier, style}] | null,
             units: [{id, name, icon, cost, stars, items: [{id, name, icon}]}]}],   // sorted by placement
  timeline: [{round, you: {level, two_stars, units, board_value}, them: {same}}]}
 ```
-`contested_with_you` = their carry is yours, or they held your carry at 3-2 or 4-1.
+`contested_with_you` = `contested_by` is not empty: `carry` when their carry is yours or they held your carry
+at 3-2 or 4-1; `units` when their end board shares at least 4 units with yours and at least half of your
+`your_units` distinct units (copies count once). `shared_units` lists them whether or not it is contested.
 
 ### `/api/profile` advice
 Up to two more entries with `source: "lobby"`: the contest rule (`key: "lobby:contest"`, only when the

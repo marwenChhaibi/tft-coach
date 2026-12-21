@@ -141,17 +141,19 @@ describe("backend lobby shape (tftcoach/lobby.py)", () => {
 
   it("reads a game lobby: you, contested_with_you, units by id, timeline them", () => {
     const g = normalizeGameLobby({
-      compared_with: "P2", compared_with_placement: 2,
+      compared_with: "P2", compared_with_placement: 2, your_units: 8,
       players: [
         { placement: 1, you: true, name: "Me", carry: "a", carry_name: "a", icon: null, level: 9, traits: [],
           units: [{ id: "TFT19_A", name: "A", icon: null, cost: 4, stars: 2, items: [{ id: "i", name: "I", icon: null }] }], contested_with_you: false },
-        { placement: 2, you: false, name: "P2", carry: "a", carry_name: "a", icon: null, level: 8, traits: [], units: [], contested_with_you: true },
+        { placement: 2, you: false, name: "P2", carry: "a", carry_name: "a", icon: null, level: 8, traits: [], units: [], contested_with_you: true,
+          contested_by: ["units"], shared_units: [{ id: "TFT19_A", name: "A" }, { id: "TFT19_B" }] },
       ],
       timeline: [{ round: "4-1", you: { level: 7, two_stars: 3, units: 7, board_value: 30 }, them: { level: 8, two_stars: 4, units: 8, board_value: 41 } }],
     });
     expect(g.players[0]).toMatchObject({ is_you: true, contested_you: false });
     expect(g.players[0].units[0]).toMatchObject({ unit: "TFT19_A", stars: 2 });
     expect(g.players[1].contested_you).toBe(true);
+    expect([g.players[0].shared_units, g.players[1].shared_units, g.your_units]).toEqual([[], ["A", "TFT19_B"], 8]);
     expect(g.compared_place).toBe(2);
     expect(g.timeline[0]).toEqual({ round: "4-1", winner: { level: 8, two_stars: 4, board_cost: 41 }, you: { level: 7, two_stars: 3, board_cost: 30 } });
   });

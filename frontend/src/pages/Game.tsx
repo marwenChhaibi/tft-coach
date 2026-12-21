@@ -172,7 +172,7 @@ function LobbySection({ id }: { id: string }) {
   const key = lobby.timeline.filter((r) => KEY_ROUNDS.includes(r.round) || r === last);
   const rounds = allRounds || key.length < 2 ? lobby.timeline : key;
   return (
-    <Card title={title} sub={`The 8 players by place${contested ? ` · ${contested} also played your carry` : ""}`}>
+    <Card title={title} sub={`The 8 players by place${contested ? ` · ${contested} contested you` : ""}`}>
       <ol className="lobby-players">
         {lobby.players.map((p) => (
           <li key={p.placement} className={p.is_you ? "you" : undefined}>
@@ -183,6 +183,11 @@ function LobbySection({ id }: { id: string }) {
                 <strong>{p.is_you ? "You" : p.name ?? `Player in ${ordinal(p.placement)}`}</strong>
                 {p.carry && <span className="muted small">{p.carry.name}{p.level != null && <> · level {p.level}</>}</span>}
                 {p.contested_you && <span className="badge contested">contested you</span>}
+                {p.contested_you && p.shared_units.length > 0 && (
+                  <span className="muted small" title={p.shared_units.join(", ")}>
+                    shares {p.shared_units.length}{lobby.your_units ? ` of your ${lobby.your_units}` : ""} units
+                  </span>
+                )}
               </div>
               <ul className="lobby-units">
                 {p.units.map((u, i) => (

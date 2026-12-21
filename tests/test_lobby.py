@@ -182,9 +182,25 @@ class Analyse(unittest.TestCase):
         me = next(p for p in v["players"] if p["you"])
         self.assertEqual((v["your_carry"], me["carry_name"], me["board_value"]), ("X", "x", 12 + 1))
         self.assertEqual([p["contested_with_you"] for p in v["players"]], [True, True, False, False])
+        self.assertEqual([p["contested_by"] for p in v["players"]], [["carry"], ["carry"], [], []])
         self.assertEqual(v["compared_with"], "p0")
         self.assertEqual(v["timeline"][0]["round"], "3-2")
         self.assertEqual(v["timeline"][0]["them"]["level"], 7)
+
+    def _shared(self, mine, theirs):
+        """How a rival with another carry, holding `theirs`, is marked against your end board `mine`."""
+        me = player("me", 2, [u(x, 2, ["a", "b"] if x == mine[0] else ()) for x in mine])
+        rival = player("r", 1, [u("OTHER", 2, ["a", "b", "c"]), *(u(x) for x in theirs)])
+        v = lobby.game_view(game([me, rival]), COST)
+        p = v["players"][0]
+        return p["contested_with_you"], p["contested_by"], [x["id"] for x in p["shared_units"]], v["your_units"]
+
+    def test_contested_by_shared_units(self):
+        self.assertEqual(self._shared("ABCDEFGH", "HBCDEF"), (True, ["units"], list("BCDEFH"), 8))
+        self.assertEqual(self._shared("ABCDEFGH", "BCDE")[0], True)          # exactly half
+        self.assertEqual(self._shared("ABCDEFGHI", "BCDE")[:2], (False, []))  # 4 of 9 is under half
+        self.assertEqual(self._shared("ABCDE", "BCD")[:2], (False, []))       # over half, but only 3 units
+        self.assertEqual(self._shared("ABBBCDEFG", "BBBCD")[:3], (False, [], list("BCD")))  # copies count once
 
 
 if __name__ == "__main__":

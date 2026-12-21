@@ -41,6 +41,7 @@ CHALLENGER_MIN = 5   # challenger games a comp needs before its numbers are its 
 YOUR_MIN = 3         # your games with a carry before your result counts in its score
 NEUTRAL = 0.5        # your factor without enough games: the top-4 rate of any lobby
 MIN_BUCKET = 5       # games each compared bucket needs before the contest rule is said
+SHARED_MIN = 4       # units a rival must share with your end board (and at least half of it) to contest you
 PIVOT_MIN = 0.5      # places being contested must cost you on average before the rule says pivot
 TOP = 5
 
@@ -67,6 +68,12 @@ def board_value(board, cost):
 
 def holds(board, uid):
     return any(u.get("id") == uid for u in board or [])
+
+
+def shared_units(mine, theirs):
+    """The distinct units on both boards, in your board's order."""
+    other = {u.get("id") for u in theirs or []}
+    return [uid for uid in dict.fromkeys(u["id"] for u in mine or [] if u.get("id")) if uid in other]
 
 
 def _metatft_units(pieces, norm):
@@ -423,10 +430,14 @@ def game_view(g, cost=None, unit=None, item=None, traits_of=None):
     item = item or (lambda i: {"id": i})
     me = _me(g)
     mine = carry(me["final"], cost) if me else None
+    size = len(shared_units(me["final"], me["final"])) if me else 0
     players = []
     for p in sorted(g["players"], key=lambda p: p["placement"]):
         c = carry(p["final"], cost)
-        shared = bool(me and p is not me and mine and (
+        rival = me is not None and p is not me
+        common = shared_units(me["final"], p["final"]) if rival else []
+        by_units = len(common) >= SHARED_MIN and 2 * len(common) >= size
+        by_carry = bool(rival and mine and (
             c == mine or any(holds((stage_of(p, st) or {}).get("board"), mine)
                              for st in CONTEST_STAGES)))
         traits = p.get("traits")
@@ -439,13 +450,15 @@ def game_view(g, cost=None, unit=None, item=None, traits_of=None):
                         "units": [{**unit(u["id"]), "stars": u.get("stars") or 1,
                                    "items": [item(i) for i in u.get("items") or []]} for u in p["final"]],
                         "board_value": board_value(p["final"], cost),
-                        "contested_with_you": shared})
+                        "contested_with_you": by_carry or by_units,
+                        "contested_by": [k for k, on in (("carry", by_carry), ("units", by_units)) if on],
+                        "shared_units": [unit(x) for x in common]})
     top = next((p for p in g["players"] if p is not me), None) if me and me["placement"] == 1 else \
         next((p for p in g["players"] if p["placement"] == 1), None)
     labels = sorted({st for p in (me, top) if p for st in (p.get("stages") or {})}, key=round_key)
     timeline = [{"round": st, "you": _stage_numbers(me, st, cost) if me else None,
                  "them": _stage_numbers(top, st, cost) if top else None} for st in labels]
     return {"match_id": g["match_id"], "set": g["set"], "source": g["source"],
-            "your_carry": mine, "players": players,
+            "your_carry": mine, "your_units": size, "players": players,
             "compared_with": top["name"] if top else None,
             "compared_with_placement": top["placement"] if top else None, "timeline": timeline}

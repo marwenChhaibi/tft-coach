@@ -485,10 +485,14 @@ export interface LobbyPlayer {
   traits: (Trait | Ref | string)[];
   units: BoardUnit[];
   contested_you: boolean;
+  /** Units on both his end board and theirs. */
+  shared_units: string[];
 }
 
 export interface GameLobby {
   players: LobbyPlayer[];
+  /** Distinct units on his end board. */
+  your_units: number | null;
   /** His board against the winner (or 2nd place when he won) by round. */
   timeline: SnapRound[];
   compared_place: number | null;

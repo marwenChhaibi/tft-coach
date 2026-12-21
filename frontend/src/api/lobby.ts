@@ -154,6 +154,7 @@ export function normalizeGameLobby(raw: Loose): GameLobby {
     traits: p.traits ?? p.trait_list ?? [],
     units: (p.units ?? p.board ?? []).map(boardUnit),
     contested_you: !!(p.contested_you ?? p.contested_with_you ?? p.contested),
+    shared_units: (p.shared_units ?? []).map((u: Loose) => u.name ?? u.id),
   }));
   const t = raw.timeline;
   // [{round, them|winner, you}], or {winner: [...], you: [...]} by round.
@@ -169,6 +170,7 @@ export function normalizeGameLobby(raw: Loose): GameLobby {
   return {
     players: players.sort((a, b) => a.placement - b.placement),
     timeline: timeline.filter((r) => r.winner || r.you).sort((a, b) => stageOrder(a.round) - stageOrder(b.round)),
+    your_units: num(raw.your_units),
     compared_place: num(raw.compared_with_placement) ?? (you?.placement === 1 ? 2 : 1),
   };
 }

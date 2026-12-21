@@ -17,7 +17,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import academy, coach, debrief, habits, metatft, patchdata, refresh, report, rounds, sync, tactics
+from . import academy, coach, debrief, habits, metatft, patchdata, plan, refresh, report, rounds, sync, tactics
 from .db import DB
 from .riot import ELITE_TIERS, RiotAuthError, RiotClient
 
@@ -89,6 +89,7 @@ def cmd_coach(args, db, data_dir):
         top = analysis["findings"][0]["title"] if analysis["findings"] else (analysis.get("note") or "nothing stood out")
         print(f"{mid}: {report.ordinal(game['placement'])} place -> {top}")
         print(f"   {path}")
+    _write_plan(db, data_dir, names)
     print(f"index: {out_dir / 'index.html'}")
 
 
@@ -143,9 +144,19 @@ def cmd_academy(args, db, data_dir):
         top = analysis["findings"][0]["title"] if analysis["findings"] else "nothing stood out"
         print(f"{t['match_id']}: {report.ordinal(t['placement'])} place -> {top}")
         print(f"   {path}")
+    _write_plan(db, data_dir, names, args.rank)
     print(f"index: {out_dir / 'index.html'}")
     if fp:
         refresh.mark(data_dir, fp)
+
+
+def _write_plan(db, data_dir, names, rank="diamond"):
+    path, p = plan.write(Path(data_dir) / "reports", db, names, tactics.load(data_dir, rank))
+    print(f"plan: {path} ({len(p['comps'])} comps, {len(p['habits'])} habits)")
+
+
+def cmd_plan(args, db, data_dir):
+    _write_plan(db, data_dir, patchdata.load(data_dir, refresh=False), args.rank)
 
 
 def cmd_stats(args, db, data_dir):
@@ -190,6 +201,8 @@ def main(argv=None):
                    help="do nothing when no recorder file changed since the last run (for the auto-refresh)")
     a.add_argument("--rank", choices=sorted(tactics.RANKS), default="diamond",
                    help="which tactics.tools stats grade your board (from the stats command's cache)")
+    pl = sub.add_parser("plan", help="rebuild the before-game page (reports/plan.html)")
+    pl.add_argument("--rank", choices=sorted(tactics.RANKS), default="diamond")
     st = sub.add_parser("stats")
     st.add_argument("--rank", choices=sorted(tactics.RANKS), default="diamond")
     st.add_argument("--max-age-hours", type=float, default=tactics.MAX_AGE_H)
@@ -201,7 +214,7 @@ def main(argv=None):
     data_dir = Path(args.data_dir)
     db = DB(data_dir / "tft.db")
     try:
-        {"sync": cmd_sync, "coach": cmd_coach, "status": cmd_status, "stats": cmd_stats, "debrief": cmd_debrief,
+        {"sync": cmd_sync, "coach": cmd_coach, "status": cmd_status, "stats": cmd_stats, "debrief": cmd_debrief, "plan": cmd_plan,
          "academy": cmd_academy, "rounds": cmd_academy}[args.cmd](args, db, data_dir)
     except RiotAuthError as e:
         sys.exit(str(e))

@@ -14,7 +14,7 @@ allowed; real-time "roll now / level now" advice is not).
 |---|---|---|
 | L0 | Patch names (CommunityDragon, auto-refresh each patch) + challenger ladder + their recent ranked games in SQLite | built |
 | L1 | After-game report: comp strength, carry stars, carry items, level, unspent gold, augments | built |
-| L2 | Before-game planner | next |
+| L2 | Before-game planner | built: `data/reports/plan.html` |
 | L3 | Recurring habits ranked by places a game, week by week (index page) | built |
 | L4 | Round-by-round report from TFTAcademy's log and MetaTFT's game store, against the lobby's top 4; economy, APM, auto-refresh | built |
 
@@ -85,6 +85,16 @@ Claude only explains the numbers the program computed (`data/facts/`); it never 
 Each game is paid once, about 2 cents, and kept in `data/debriefs/`. `rounds` shows it as "Coach's
 notes". The auto-refresh runs it when `Desktop\claude api key.txt` exists. Details:
 `docs/changes/2026-12-21-ai-debrief.md`.
+
+### Before your next game (L2)
+
+`docker run --rm --network none -v "$PWD/data:/data" tft-coach plan` writes `data/reports/plan.html`,
+linked at the top of the index. It is read before you queue and holds: your 3 costliest habits
+with one rule each, the level pace of the top 4 in your lobbies, the 8 carries challenger players
+place best with over the last 14 days of the newest set (items, units, level, 2★ rate,
+tactics.tools Diamond+ average), and your own comps in the same 14 days with keep / drop. `coach`
+and the auto-refresh rebuild it after each game. Nothing reads a game in progress. Details:
+`docs/changes/2026-12-21-l2-planner.md`.
 
 ## How findings are computed
 

@@ -128,6 +128,18 @@ def create_app(holder: Holder | None = None, watch=True):
         s = st(request)
         return s.meta_of(pick_set(s, set))
 
+    @app.get("/api/lobby")
+    def lobby_(request: Request, set: str | None = Query(None)):
+        s = st(request)
+        return s.lobby_of(pick_set(s, set))
+
+    @app.get("/api/games/{match_id}/lobby")
+    def game_lobby(request: Request, match_id: str):
+        d = st(request).game_lobby(match_id)
+        if d is None:
+            raise HTTPException(404, f"no lobby boards for game {match_id}")
+        return d
+
     @app.get("/api/assets/{kind}/{name}")
     def asset(request: Request, kind: str, name: str):
         """An icon from data/assets (jobs/assets.py downloads them; the API only reads)."""

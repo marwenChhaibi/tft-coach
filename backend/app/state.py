@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from tftcoach import academy, challengers, debrief, habits, patchdata, plan, quiz, refresh, rounds, tactics
+from tftcoach import academy, challengers, debrief, habits, lobby, patchdata, plan, quiz, refresh, rounds, tactics
 from tftcoach.db import DB
 
 from . import loader, meta, stats
@@ -68,6 +68,38 @@ def open_db(path):
     return db, tmp
 
 
+def _riot_lobby(db, votes, placements):
+    """Lobby games (tftcoach.lobby) from tft.db for the matches you played in. Your puuid is the one
+    whose placement matches your recorded games; the elite-only matches are left out."""
+    me = lobby.find_me(votes, placements)
+    if not me:
+        return {}
+    out = {}
+    for mid in sorted({m for m, p, _ in votes if p == me}):
+        row = db.conn.execute("SELECT raw FROM matches WHERE match_id=?", (mid,)).fetchone()
+        try:
+            g = lobby.from_riot(json.loads(row["raw"]), me) if row and row["raw"] else None
+        except (ValueError, KeyError, TypeError):
+            g = None
+        if g:
+            out[mid] = g
+    return out
+
+
+def _riot_rarity(db):
+    """{unit: Riot rarity} over every match in tft.db (SQLite's JSON functions, no Python parse)."""
+    if not _has_table(db, "matches"):
+        return {}
+    try:
+        return dict(db.conn.execute(
+            "SELECT json_extract(u.value, '$.character_id'), MAX(json_extract(u.value, '$.rarity'))"
+            " FROM matches, json_each(matches.raw, '$.info.participants') p, json_each(p.value, '$.units') u"
+            " WHERE json_valid(matches.raw) GROUP BY 1").fetchall())
+    except Exception:  # noqa: BLE001 - only a cost fallback
+        log.exception("rarity read failed")
+        return {}
+
+
 def _has_table(db, name):
     return db.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
 
@@ -87,18 +119,25 @@ class State:
         self.ref = academy.benchmark(timelines) if timelines else {}
         self.store = store if store is not None else challengers.load(self.data_dir)
         self.boards = (_read_json(Path(self.data_dir) / "challengers" / "boards.json", {}) or {}).get("games") or {}
-        self._meta = {}
+        self._meta, self._lobby = {}, {}
+        self.riot_lobby = {}     # match_id -> lobby game from tft.db, for your matches only
+        rarity = {}              # unit -> Riot rarity, prices the lobby units your boards never had
 
         riot_rows, boards_by_set = {}, defaultdict(list)
+        votes = []
         self.plan, self.plan_error = None, None
         if db is not None and _has_table(db, "boards"):
             ids = set(self.by_id)
-            for r in db.conn.execute("SELECT match_id, placement, set_number, units, traits, augments FROM boards"):
+            for r in db.conn.execute(
+                    "SELECT match_id, puuid, placement, set_number, units, traits, augments FROM boards"):
+                votes.append((r["match_id"], r["puuid"], r["placement"]))
                 units, traits = json.loads(r["units"] or "[]"), json.loads(r["traits"] or "[]")
                 boards_by_set[r["set_number"]].append({"units": units, "traits": traits})
                 if r["match_id"] in ids:
                     riot_rows[(r["match_id"], r["placement"])] = {
                         "traits": traits, "augments": json.loads(r["augments"] or "[]")}
+            self.riot_lobby = _riot_lobby(db, votes, {m: t.get("placement") for m, t in self.by_id.items()})
+            rarity = _riot_rarity(db)
             try:
                 self.plan = plan.build(db, _read_json(Path(data_dir) / "reports" / "across.json"),
                                        _read_json(Path(data_dir) / "reports" / "games.json", {}),
@@ -116,6 +155,7 @@ class State:
                 if u.get("cost"):
                     costs[u["id"]][u["cost"]] += 1
         self.costs = {u: c.most_common(1)[0][0] for u, c in costs.items()}
+        self.costs.update(lobby.costs_from_rarity(rarity, self.costs))
 
         self.games = [self._game(t, riot_rows) for t in timelines]
         self.games_by_id = {g["match_id"]: g for g in self.games}
@@ -317,6 +357,65 @@ class State:
         self._meta[set_n] = out
         return out
 
+    # --- lobby --------------------------------------------------------------
+    def lobby_games(self, set_n):
+        """Your games as tftcoach.lobby games: MetaTFT stage boards, Riot end boards when tft.db has the match."""
+        out, seen = [], set()
+        for g in self.games_of(set_n):
+            t = self.by_id[g["match_id"]]
+            known = self.known_units(g["set"])
+            norm = lambda u, n=g["set"], known=known: loader.normalize_unit(u, n, known)  # noqa: E731
+            lg = lobby.merge(lobby.from_timeline(t, g["set"], norm), self.riot_lobby.get(g["match_id"]))
+            if lg:
+                out.append(lg)
+                seen.add(g["match_id"])
+        out += [r for m, r in self.riot_lobby.items() if m not in seen and (set_n == "all" or r["set"] == set_n)]
+        return out
+
+    def _unit(self, uid):
+        return {"id": uid, "name": self.names(uid), "icon": self.icon("unit", uid), "cost": self.costs.get(uid)}
+
+    def lobby_of(self, set_n):
+        """GET /api/lobby (tftcoach.lobby.analyse) with the challenger and Diamond+ numbers of /api/meta."""
+        if set_n in self._lobby:
+            return self._lobby[set_n]
+        games = self.lobby_games(set_n)
+        challenger = {c["carry"]: {k: c.get(k) for k in ("games", "avg_place", "top4_rate")}
+                      for c in self.meta_of(set_n).get("comps") or [] if c.get("carry")}
+        diamond = {u: {"games": d.get("count"), "avg_place": d.get("place"), "top4_rate": meta.pct_share(d.get("top4"))}
+                   for u, d in ((tactics.load(self.data_dir, "diamond") or {}).get("units") or {}).items()}
+        out = {"set": set_n, "label": "All sets" if set_n == "all" else set_label(set_n),
+               "sources": {"games": len(games),
+                           "metatft_games": sum(1 for g in games if g["source"].startswith("metatft")),
+                           "riot_games": sum(1 for g in games if "riot" in g["source"])},
+               **lobby.analyse(games, challenger, diamond, self.costs.get, self._unit)}
+        self._lobby[set_n] = out
+        return out
+
+    def game_lobby(self, match_id):
+        """GET /api/games/{id}/lobby: the eight players and the winner's stages against yours (None if unknown)."""
+        g = self.games_by_id.get(match_id)
+        set_n = g["set"] if g else (self.riot_lobby.get(match_id) or {}).get("set")
+        lg = next((x for x in self.lobby_games(set_n if set_n is not None else "all") if x["match_id"] == match_id), None)
+        if lg is None:
+            return None
+        model = self.models.get(set_n)
+
+        def traits(board):
+            rows = model.active([{"id": u["id"], "items": u.get("items") or []} for u in board]) if model else []
+            return rows
+
+        out = lobby.game_view(lg, self.costs.get, self._unit, lambda i: self.named("item", i), traits)
+        bp = model.breakpoints if model else None
+        for p, src in zip(out["players"], sorted(lg["players"], key=lambda p: p["placement"])):
+            if src.get("traits") is not None:     # Riot's own traits: the tft.db shape for traits.from_riot
+                p["traits"] = from_riot([{"name": t["id"], "num_units": t["units"], "style": t["style"]}
+                                         for t in src["traits"]], bp)
+            for tr in p["traits"]:
+                tr["name"] = self.names(tr["id"])
+                tr["icon"] = self.icon("trait", tr["id"])
+        return out
+
     # --- profile ------------------------------------------------------------
     def profile(self, set_n, rule):
         """Rank (from the rank job's file), summary, best and worst comps and units, top advice.
@@ -362,6 +461,33 @@ class State:
             cost = round(mine["place"] - top["place"], 2) if mine and mine.get("place") else None
             out.append({"title": f"Play {top['label']}", "text": text, "cost_places": cost, "source": "plan",
                         "key": "plan:" + top["carry"], "icon": self.icon("unit", top["carry"])})
+        return out + self.lobby_advice(set_n)
+
+    def lobby_advice(self, set_n):
+        """From GET /api/lobby: the contest rule (when its buckets have enough games) and the top open comp."""
+        try:
+            lb = self.lobby_of(set_n)
+        except Exception:  # noqa: BLE001 - advice is one card; the profile still serves
+            log.exception("lobby advice failed")
+            return []
+        out = []
+        rule = lb["contest"]["rule"]
+        if rule.get("text"):
+            out.append({"title": "When others play your carry", "text": rule["text"],
+                        "cost_places": rule["cost_places"] if (rule["cost_places"] or 0) > 0 else None,
+                        "source": "lobby", "key": "lobby:contest"})
+        top = (lb.get("open_comps") or [None])[0]
+        if top:
+            who = "challenger players" if top["strength_from"] == "challenger" else "Diamond+ boards"
+            name = top["carry_name"] or top["carry"]
+            text = (f"{name} is open in your lobbies: {top['lobby_play_rate']:.0%} of the other players finished "
+                    f"with it ({top['lobby_games']} boards), and it reaches top 4 {top['strength']:.0%} of the time "
+                    f"for {who}.")
+            if top["yours"]["games"]:
+                text += (f" You played it {top['yours']['games']} times for {top['yours']['avg_place']:.1f} on "
+                         f"average.")
+            out.append({"title": f"Open comp: {name}", "text": text, "cost_places": None, "source": "lobby",
+                        "key": "lobby:open:" + top["carry"], "icon": top["icon"]})
         return out
 
 

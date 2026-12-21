@@ -226,3 +226,62 @@ Differences from the frontend's Round 3 draft (frontend message of 21 Dec):
 | `level_timing {"7": "3-5"}` | `{lvl7, lvl8, lvl9, reached}`: read `lvl7` etc. |
 | items `holders: [{unit, ...Stats}]` | `best_holders: [{id, name, icon, cost, games, avg_place, top4_rate}]` (flat) |
 | items `component` | not sent: only finished items are listed |
+
+## Round 4 (21 Dec): lobby (the other players in your games)
+
+Logic in `tftcoach/lobby.py`; the API only reads. Before-game / after-game only, nothing live.
+
+**Sources.** Your games = the recorded games (MetaTFT keeps every lobby player's board at every stage:
+`boards`, `final`, `rounds[].lobby`) plus the tft.db matches with your puuid (found by placement vote;
+elite-only matches left out). When both exist the game is merged by player name: MetaTFT stage boards,
+Riot end board / level / traits (`source: "metatft+riot"`). Comp = carry (the unit holding most items,
+then stars, cost, id). Unit cost: your own boards' price, else Riot `rarity` (map learnt from the units in
+both); a unit with no cost counts 0 in `board_value` (Set 18 transforms/summons).
+
+### `GET /api/lobby?set=19|18|all`
+```
+{set, label,
+ sources: {games, metatft_games, riot_games},
+ games, players, stage_games,          // stage_games = games with stage boards (3-2/4-1/4-5)
+ lobby_meta: [{carry, carry_name, icon, games, play_rate, avg_place, top4_rate,
+               yours: {games, avg_place, top4_rate}, challenger: {games, avg_place, top4_rate} | null,
+               diamond: {games, avg_place, top4_rate} | null}],   // other players only; play_rate = share of their boards
+ open_comps:    [Scored] (best first, max 5),
+ crowded_comps: [Scored] (most played in your lobbies first, max 5; score may be null),
+ contest: {buckets: {"3-2"|"4-1"|"end": {you: {"0"|"1"|"2+": {games, avg_place, top4_rate}},
+                                         everyone: {same}, your_games_from_stage_boards}},
+           rule: {stage, compared: "2+"|"1+", uncontested, contested, cost_places, text, counts} },
+ beat_you: {games,
+            comps: [{carry, carry_name, icon, times_above_you, share_of_your_games, avg_place, stages}],
+            stages: {"3-2"|"4-1"|"4-5": {you, above_you, winners, difference}}}}
+         // you/above_you/winners/difference = {games, level, two_stars, units, board_value} (difference = above_you - you)
+Scored = {carry, carry_name, icon, score, strength, strength_from: "challenger"|"diamond"|null,
+          lobby_play_rate, lobby_games, your_factor, your_factor_from: "your games"|"neutral 0.5",
+          yours, challenger, diamond}
+score = strength x (1 - lobby_play_rate) x your_factor
+        strength = challenger top-4 rate (>= 5 games) else Diamond+ top-4 rate;
+        your_factor = your top-4 rate with the comp (>= 3 games) else 0.5.
+```
+Contest = how many *other* players hold your final carry on their board at that stage (stage boards) or
+own it at the end. `rule.text` is null unless both buckets have >= 5 games (then `counts` is what to show);
+it compares 0 vs 2+, or 0 vs 1+ when 2+ is short, trying 3-2, then 4-1, then the end boards, and names
+the top open comp as the pivot.
+
+### `GET /api/games/{match_id}/lobby` (404 when the game has no lobby boards)
+```
+{match_id, set, source, your_carry, compared_with, compared_with_placement,   // the winner, or 2nd when you won
+ players: [{name, placement, you, carry, carry_name, icon, level, board_value, contested_with_you,
+            traits: [{id, name, icon, units, tier, style}] | null,
+            units: [{id, name, icon, cost, stars, items: [{id, name, icon}]}]}],   // sorted by placement
+ timeline: [{round, you: {level, two_stars, units, board_value}, them: {same}}]}
+```
+`contested_with_you` = their carry is yours, or they held your carry at 3-2 or 4-1.
+
+### `/api/profile` advice
+Up to two more entries with `source: "lobby"`: the contest rule (`key: "lobby:contest"`, only when the
+rule has text) and the top open comp (`key: "lobby:open:<carry>"`, with `icon`).
+
+### Real data (21 Dec)
+58 games with lobby data (49 MetaTFT with stage boards, 9 Riot); Set 19 has only 10 (1 with stage boards,
+the other Set 19 recordings carry no lobby boards), Set 18 has 48. 171 lobby units, 32 without a cost
+(Set 18 only + summons). See `docs/changes/2026-12-21-backend-lobby.md` for the numbers.

@@ -65,6 +65,15 @@ and item stats (last two days of ranked games) into `data/tactics/`, at most eve
 the unit's most-built list. The auto-refresh runs it first. Details:
 `docs/changes/2026-12-21-tactics-tools.md`.
 
+### AI debrief
+
+`docker run --rm -v "$PWD/data:/data" -v "<key file>:/run/secrets/anthropic:ro" tft-coach debrief`
+asks Claude (Opus 5.5) for 3–5 bullets on each of your 10 most recent games that have none yet.
+Claude only explains the numbers the program computed (`data/facts/`); it never sees anything else.
+Each game is paid once, about 2 cents, and kept in `data/debriefs/`. `rounds` shows it as "Coach's
+notes". The auto-refresh runs it when `Desktop\claude api key.txt` exists. Details:
+`docs/changes/2026-12-21-ai-debrief.md`.
+
 ## How findings are computed
 
 For your game the coach finds top-player boards on the same patch with the same

@@ -6,6 +6,8 @@
   rounds (alias academy)  L4: round-by-round reports from TFTAcademy's log and MetaTFT's game store
                           (--if-changed: do nothing when no recorder file changed since the last run)
   stats                   download tactics.tools unit and item stats (at most every 12 h; needs network)
+  debrief                 AI debrief: Claude explains the computed numbers of your latest games, once per
+                          game (needs network and an Anthropic API key; rounds puts it on the page)
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import academy, coach, habits, metatft, patchdata, refresh, report, rounds, sync, tactics
+from . import academy, coach, debrief, habits, metatft, patchdata, refresh, report, rounds, sync, tactics
 from .db import DB
 from .riot import ELITE_TIERS, RiotAuthError, RiotClient
 
@@ -88,7 +90,8 @@ def _round_games(args):
 
 
 def cmd_academy(args, db, data_dir):
-    fp = (refresh.fingerprint([args.db, args.metatft, tactics.path(data_dir, args.rank)])
+    fp = (refresh.fingerprint([args.db, args.metatft, tactics.path(data_dir, args.rank),
+                               Path(data_dir) / "debriefs"])
           if args.if_changed else None)
     if fp and refresh.unchanged(data_dir, fp):
         print("no new games since the last run")
@@ -110,6 +113,8 @@ def cmd_academy(args, db, data_dir):
     for t in games[-args.last:] if args.last else games:
         analysis = rounds.analyze(t, ref, names)
         analysis["tactics"] = grades[t["match_id"]]
+        debrief.write_facts(data_dir, t, analysis, names)
+        analysis["debrief"] = debrief.load(data_dir, t["match_id"])
         path = report.write_rounds(out_dir, t, analysis, ref, names)
         top = analysis["findings"][0]["title"] if analysis["findings"] else "nothing stood out"
         print(f"{t['match_id']}: {report.ordinal(t['placement'])} place -> {top}")
@@ -122,6 +127,10 @@ def cmd_academy(args, db, data_dir):
 def cmd_stats(args, db, data_dir):
     if not tactics.refresh(data_dir, args.rank, max_age_h=args.max_age_hours):
         sys.exit(1)
+
+
+def cmd_debrief(args, db, data_dir):
+    debrief.run(data_dir, last=args.last)
 
 
 def cmd_status(args, db, data_dir):
@@ -156,12 +165,15 @@ def main(argv=None):
     st = sub.add_parser("stats")
     st.add_argument("--rank", choices=sorted(tactics.RANKS), default="diamond")
     st.add_argument("--max-age-hours", type=float, default=tactics.MAX_AGE_H)
+    de = sub.add_parser("debrief")
+    de.add_argument("--last", type=int, default=debrief.LAST,
+                    help="only the N most recent games get a debrief (0 = all)")
     args = ap.parse_args(argv)
 
     data_dir = Path(args.data_dir)
     db = DB(data_dir / "tft.db")
     try:
-        {"sync": cmd_sync, "coach": cmd_coach, "status": cmd_status, "stats": cmd_stats,
+        {"sync": cmd_sync, "coach": cmd_coach, "status": cmd_status, "stats": cmd_stats, "debrief": cmd_debrief,
          "academy": cmd_academy, "rounds": cmd_academy}[args.cmd](args, db, data_dir)
     except RiotAuthError as e:
         sys.exit(str(e))

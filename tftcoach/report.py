@@ -181,6 +181,18 @@ def _habits_block(h):
     return out
 
 
+def _debrief_block(d):
+    """Claude's few bullets on this game, written after it from the numbers on this page."""
+    if not d or not d.get("text"):
+        return ""
+    e = html.escape
+    lines = [ln.strip() for ln in d["text"].splitlines() if ln.strip()]
+    items = "".join(f"<li>{e(ln.lstrip('-*• ').strip())}</li>" for ln in lines)
+    return (f"<h2>Coach's notes</h2><ul>{items}</ul>"
+            f"<p class='note'>Written by Claude ({e(d.get('model') or '')}) after the game, from the numbers on "
+            f"this page only. If a note and a number disagree, trust the number.</p>")
+
+
 def _tactics_block(g, name):
     """Your final board graded with tactics.tools' stats for the last two days of games at a rank."""
     if not g:
@@ -405,6 +417,7 @@ def render_rounds(t, analysis, ref, name, has_l1=False):
                         f"<p>{e(f['detail'])}</p></div>")
     else:
         body.append("<p class='ok'>No round-level mistakes stood out in this game.</p>")
+    body.append(_debrief_block(analysis.get("debrief")))
     body.append("<h2>Health and level</h2>")
     body.append(_chart("hp", "Health", labels, hp, rhp, 0, 100, " HP", digits=0))
     hi = max([v for v in lv + rlv if v] + [9])

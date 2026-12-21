@@ -1,4 +1,4 @@
-"""Numbers over a list of games (one set): units, comps, traits, augments, summary.
+"""Numbers over a list of games (one set): units, comps, traits, augments, items, summary.
 
 Every game here is a `Game` record built by state.py: final board, carry, active traits, augments.
 """
@@ -83,6 +83,33 @@ def augments(games, name):
         for a in dict.fromkeys(g["augment_ids"]):
             seen[a].append(g["placement"])
     return _rank([{"id": a, "name": name(a), **agg(p)} for a, p in seen.items()])
+
+
+def is_component(item_id):
+    return "Component" in (item_id or "") or (item_id or "").startswith("TFT_Item_") and item_id[9:] in COMPONENTS
+
+
+COMPONENTS = {"BFSword", "RecurveBow", "NeedlesslyLargeRod", "TearOfTheGoddess", "ChainVest", "NegatronCloak",
+              "GiantsBelt", "SparringGloves", "Spatula", "FryingPan"}
+
+
+def items(games, name):
+    """Items on the end board: a game counts once per item however many copies; on_carry = games where the
+    carry held it."""
+    seen, carry = defaultdict(list), defaultdict(int)
+    for g in games:
+        held, on_carry = set(), set()
+        for u in g["board"]:
+            for i in u.get("items") or []:
+                held.add(i)
+                if g["carry"] and u["unit"] == g["carry"]:
+                    on_carry.add(i)
+        for i in held:
+            seen[i].append(g["placement"])
+        for i in on_carry:
+            carry[i] += 1
+    return _rank([{"id": i, "name": name(i), **agg(p), "on_carry": carry[i], "component": is_component(i)}
+                  for i, p in seen.items()])
 
 
 def day_of(ts):

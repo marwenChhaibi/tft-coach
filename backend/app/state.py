@@ -21,6 +21,7 @@ from tftcoach import academy, challengers, debrief, habits, patchdata, plan, qui
 from tftcoach.db import DB
 
 from . import loader, stats
+from .icons import Icons
 from .traits import TraitModel, from_riot
 
 log = logging.getLogger("tftcoach.api")
@@ -36,7 +37,8 @@ class Paths:
         d = Path(self.data)
         return [self.academy, self.metatft, d / "tft.db", challengers.store_path(d), d / "debriefs",
                 d / "reports" / "across.json", d / "reports" / "games.json", d / "reports" / "moments.json",
-                d / "names.json", tactics.path(d, "diamond")]
+                d / "names.json", tactics.path(d, "diamond"), d / "assets" / "index.json",
+                d / "profile" / "rank.json"]
 
 
 def set_label(n):
@@ -79,6 +81,7 @@ class State:
         t0 = time.time()
         self.data_dir = str(data_dir)
         self.names = patchdata.load(self.data_dir, refresh=False, log=lambda *a: None)
+        self.icon = Icons(self.data_dir)
         self.timelines = timelines
         self.by_id = {t["match_id"]: t for t in timelines}
         self.ref = academy.benchmark(timelines) if timelines else {}
@@ -119,6 +122,19 @@ class State:
         self.loaded_at = datetime.now(stats.TZ).isoformat(timespec="seconds")
         self.build_seconds = round(time.time() - t0, 2)
 
+    # --- icons -------------------------------------------------------------
+    def named(self, kind, api_id):
+        return {"id": api_id, "name": self.names(api_id), "icon": self.icon(kind, api_id)}
+
+    def item_list(self, ids):
+        return [self.named("item", i) for i in ids or []]
+
+    def with_icons(self, rows, kind, key="id", field="icon"):
+        """Adds `field` = icon URL of row[key] to every row (a list of dicts from stats.py)."""
+        for r in rows:
+            r[field] = self.icon(kind, r.get(key))
+        return rows
+
     # --- one game ----------------------------------------------------------
     def known_units(self, set_n):
         m = self.models.get(set_n)
@@ -137,6 +153,7 @@ class State:
         for u in board:
             u["name"], u["cost"] = self.names(u["unit"]), self.costs.get(u["unit"])
             u["item_names"] = [self.names(i) for i in u["items"]]
+            u["icon"], u["item_list"] = self.icon("unit", u["unit"]), self.item_list(u["items"])
 
         riot = riot_rows.get((t["match_id"], t.get("placement")))
         model = self.models.get(n)
@@ -148,6 +165,7 @@ class State:
             traits, traits_from = [], None
         for tr in traits:
             tr["name"] = self.names(tr["id"])
+            tr["icon"] = self.icon("trait", tr["id"])
         augs = [a for a in (t.get("augments") or []) if a] or (riot or {}).get("augments") or []
 
         carry = challengers.main_carry(t)
@@ -163,9 +181,10 @@ class State:
         g = {"match_id": t["match_id"], "ended_at": _iso(t.get("ended_at")), "ended_ts": t.get("ended_at"),
              "placement": t.get("placement"), "set": n, "set_label": set_label(n), "set_from": t.get("set_from"),
              "source": t.get("source") or "academy", "carry": carry,
-             "carry_name": self.names(carry) if carry else None, "level_end": max(levels, default=None),
+             "carry_name": self.names(carry) if carry else None, "carry_icon": self.icon("unit", carry),
+             "level_end": max(levels, default=None),
              "traits": traits, "traits_from": traits_from, "augments": [self.names(a) for a in augs],
-             "augment_ids": augs, "board": board,
+             "augment_ids": augs, "augment_list": [self.named("augment", a) for a in augs], "board": board,
              "top_finding": findings[0]["title"] if findings else None, "findings": findings}
         g["comp_key"], g["comp"], _, _ = stats.comp_of(g, self.names)
         return g
@@ -204,6 +223,7 @@ class State:
                       "item_ids": u.get("items") or []} for u in r.get("board") or [] if u.get("name")]
             for u in board:
                 u["name"], u["items"] = self.names(u["unit"]), [self.names(i) for i in u["item_ids"]]
+                u["icon"], u["item_list"] = self.icon("unit", u["unit"]), self.item_list(u["item_ids"])
             rows.append({"round": r["round"], "kind": r.get("kind"),
                          "level": r.get("fight_level") or r.get("level_start"),
                          "gold": r.get("fight_gold") if r.get("fight_gold") is not None else r.get("gold_start"),
@@ -239,13 +259,75 @@ class State:
         c = challengers.build(sub, mine)
         for x in c.get("comps") or []:
             x["carry_name"] = self.names(x["carry"])
-        c["comps_thin"] = [[carry, mine_n, theirs_n, self.names(carry)]       # 4th item: the carry's name
+            x["carry_icon"] = self.icon("unit", x["carry"])
+        c["comps_thin"] = [[carry, mine_n, theirs_n, self.names(carry), self.icon("unit", carry)]   # + name, icon
                            for carry, mine_n, theirs_n in c.get("comps_thin") or []]
         return c
 
     def quiz(self):
         qs = _read_json(Path(self.data_dir) / "reports" / "moments.json", []) or []
         return qs + (quiz.knowledge(self.plan) if self.plan else [])
+
+    # --- profile ------------------------------------------------------------
+    def profile(self, set_n, rule):
+        """Rank (from the rank job's file), summary, best and worst comps and units, top advice.
+        `rule(key, pace)` is tftcoach.plan._rule."""
+        gs = self.games_of(set_n)
+        rk = _read_json(Path(self.data_dir) / "profile" / "rank.json", {}) or {}
+        comps = [c for c in self.with_icons(stats.comps(gs, self.names), "unit", "carry", "carry_icon")
+                 if c["games"] >= PROFILE_MIN_GAMES]
+        units = [u for u in self.with_icons(stats.units(gs, self.names, self.costs), "unit", "unit")
+                 if u["games"] >= PROFILE_MIN_GAMES]
+        return {"set": set_n, "label": "All sets" if set_n == "all" else set_label(set_n),
+                "riot_id": rk.get("riot_id"), "region": rk.get("region"),
+                "rank": rk.get("rank"), "rank_at": _iso(rk.get("rank_at")),
+                "rank_checked_at": _iso(rk.get("checked_at")), "rank_error": rk.get("error"),
+                "rank_stale": bool(rk.get("rank_at")) and (rk.get("checked_at") or 0) > (rk.get("rank_at") or 0),
+                "summary": stats.summary(gs),
+                "best": {"comps": _best(comps)[:PROFILE_TOP], "units": _best(units)[:PROFILE_TOP]},
+                "worst": {"comps": _worst(comps, _best(comps)[:PROFILE_TOP]),
+                          "units": _worst(units, _best(units)[:PROFILE_TOP])},
+                "advice": self.advice(set_n, rule)}
+
+    def advice(self, set_n, rule):
+        """Habits that cost places (most first, with the rule to fix each), then the plan's best comp."""
+        pace = (self.plan or {}).get("pace") or {}
+        out = []
+        for h in (self.habits_of(set_n) or {}).get("habits") or []:
+            if (h.get("per_game") or 0) <= 0:
+                continue
+            text = (f"{rule(h['key'], pace)} You did this in {h['hit']} of {h['games']} games and placed "
+                    f"{h['place_with']:.1f} in them against {h['place_without']:.1f} without.")
+            out.append({"title": h["label"], "text": text, "cost_places": round(h["per_game"], 2),
+                        "source": "habits", "key": h["key"]})
+        out = out[:ADVICE_MAX - 1]
+        p = self.plan or {}
+        top = (p.get("comps") or [None])[0]
+        if top and (set_n == "all" or p.get("set") == set_n):
+            items = ", ".join(n for n, _ in top.get("items") or [])
+            text = (f"Top players place {top['place']:.1f} on average with {top['label']} "
+                    f"({top['boards']} boards" + (f", level {top['level']:.0f}" if top.get("level") else "") + ")."
+                    + (f" Its usual items: {items}." if items else "")
+                    + (f" Core units: {', '.join(top['units'][:5])}." if top.get("units") else ""))
+            mine = next((y for y in p.get("yours") or [] if y.get("comp") == top["label"]), None)
+            cost = round(mine["place"] - top["place"], 2) if mine and mine.get("place") else None
+            out.append({"title": f"Play {top['label']}", "text": text, "cost_places": cost, "source": "plan",
+                        "key": "plan:" + top["carry"], "icon": self.icon("unit", top["carry"])})
+        return out
+
+
+PROFILE_MIN_GAMES = 3   # a comp or unit needs this many games to be called best or worst
+PROFILE_TOP = 3
+ADVICE_MAX = 5
+
+
+def _best(rows):
+    return sorted(rows, key=lambda r: (r["avg_place"], -r["games"]))
+
+
+def _worst(rows, best):
+    keep = {id(r) for r in best}
+    return [r for r in sorted(rows, key=lambda r: (-r["avg_place"], -r["games"])) if id(r) not in keep][:PROFILE_TOP]
 
 
 _MODELS = {}     # trait models by tft.db fingerprint: learning them takes a few seconds

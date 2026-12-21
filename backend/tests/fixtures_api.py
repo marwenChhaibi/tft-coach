@@ -141,4 +141,18 @@ def data_dir(root, timelines):
     (d / "debriefs" / "EUW1_100.json").write_text(json.dumps({"text": "Good game.", "model": "m"}), encoding="utf-8")
     (d / "reports" / "moments.json").write_text(json.dumps([{"kind": "moment", "title": "Roll now?"}]),
                                                 encoding="utf-8")
+    for kind, ids in ICONS.items():
+        (d / "assets" / kind).mkdir(parents=True)
+        for i in ids:
+            (d / "assets" / kind / f"{i}.png").write_bytes(PNG)
+    (d / "profile").mkdir()
+    (d / "profile" / "rank.json").write_text(json.dumps(
+        {"riot_id": "Me#EUW", "region": "EUW1", "rank": {"tier": "GOLD", "division": "II", "lp": 40, "wins": 9,
+                                                         "losses": 30},
+         "rank_at": T0 + 5 * DAY, "checked_at": T0 + 6 * DAY, "error": "Riot key missing, rejected or expired"}),
+        encoding="utf-8")
     return d
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+ICONS = {"unit": ["DA_A19", "DA_D19"], "item": [IE], "trait": ["TFT19_Alpha"], "augment": ["TFT19_Augment_Speed"]}

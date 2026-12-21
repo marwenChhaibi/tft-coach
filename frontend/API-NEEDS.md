@@ -76,3 +76,63 @@ Quiz / Habits. Things a screen gets wrong, all frontend side:
   habit text from `rule`, carry names from `carry_name` and the 4th `comps_thin` item.
 - One unit not in the answers: `/api/plan` `end` is epoch **milliseconds** (`1797860543717`), the
   only ms time in the API. The frontend tells ms from seconds by size (above 1e12), so either works.
+
+## Round 2 (21 Dec): icons, items, profile
+
+All additions; no existing field changed shape except `comps_thin` (one more item).
+
+**Icons.** `GET /api/assets/{kind}/{id}.png`, kind one of `unit`, `item`, `trait`, `augment`. It
+returns the PNG (`Cache-Control: public, max-age=86400`) or 404. The API never downloads: the
+auto-refresh's `jobs.assets` container fills `data/assets/`. Every `icon` field below is that URL,
+or `null` when the file is missing. Show a text fallback for `null`.
+
+| Where | New field |
+|---|---|
+| `/api/games` rows | `carry_icon`; `augment_list: [{id, name, icon}]` (beside the old `augments` names); each `traits[]` gets `icon` |
+| `/api/games/{id}` | `board[]` and every `rounds[].board[]` unit get `icon` and `item_list: [{id, name, icon}]` (the old `items` names stay) |
+| `/api/units` | `icon` |
+| `/api/comps` | `carry_icon`; `trait_list: [{id, name, icon}]` |
+| `/api/traits`, `/api/augments` | `icon` |
+| `/api/challengers` | comps get `carry_icon`; `comps_thin` items are now `[carry, mine, theirs, carry_name, carry_icon]` |
+| `/api/plan` | `comps[]` get `carry_icon` |
+
+**Items.** `GET /api/items?set=` gives
+`[{id, name, icon, games, avg_place, top4_rate, wins, on_carry, component}]`, from end-of-game
+boards. A game counts once per item, however many copies were held. `on_carry` is the number of
+games where the carry held it. `component` is true for the 10 basic components. Ranked by games.
+
+**Profile.** `GET /api/profile?set=` gives:
+
+```
+{set, label, riot_id, region,
+ rank: {tier, division, lp, wins, losses} | null,
+ rank_at, rank_checked_at, rank_error, rank_stale,
+ summary,                        // same as /api/summary
+ best:  {comps: [...], units: [...]},
+ worst: {comps: [...], units: [...]},
+ advice: [{title, text, cost_places, source, key, icon?}]}
+```
+
+- **rank.** Written by the `jobs.rank` container (Riot key from `.env`, at most every 10 min) to
+  `data/profile/rank.json`; the API only reads that file.
+  - `rank_at` (ISO) is when the rank was last read.
+  - Changed from the ask: after the dev key expires (22 Dec 13:53), `rank` stays the last value
+    read instead of going null. `rank_stale` is then true and `rank_error` says why. Show it as
+    "Platinum II, 53 LP, as of <rank_at>".
+  - `rank` is null only when no rank was ever read, or when you were unranked at `rank_at`.
+- **best/worst.** Comps (rows as `/api/comps`) and units (rows as `/api/units`), at least 3 games
+  each.
+  - best is the top 3 by `avg_place`; worst is the bottom 3, never the same rows as best.
+  - worst can be empty: Set 19 has only 2 comps with 3+ games, and both are in best.
+- **advice.** 3 to 5 items.
+  - First, the habits that cost places, most first: `source: "habits"`,
+    `cost_places` = places lost per game, and `text` = the rule plus your evidence.
+  - Last, the plan's main rule: `source: "plan"`, which plays the comp top players do best with.
+    `cost_places` is how much worse you place on it, or null if you never played it. It has
+    `icon` = the carry's icon.
+  - `key` is stable, so use it as the React key.
+
+Icon coverage of Set 19 (ids in `tft.db`): units 94/94, items 146/146, traits 49/49, augments 0/0
+(Set 19 boards carry no augments; 389 augment icons are already there for when they do).
+3 unit ids that appear only in the recorders have no icon: two Ocean Song props and
+`DA_SeraphineSuperstar19`.

@@ -168,8 +168,8 @@ class ApiTest(unittest.TestCase):
         self.assertEqual((c["set"], c["games"], c["mine"]), ("TFTSet19", 4, 6))
         self.assertEqual(self.get("/api/challengers?set=18")["games"], 1)
         for x in c["comps_thin"]:
-            self.assertEqual(len(x), 4)                             # carry, mine, theirs, carry name
-        self.assertEqual(sorted(c["comps_thin"]), [["DA_A19", 3, 4, "A"], ["DA_D19", 3, 0, "D"]])
+            self.assertEqual(len(x), 5)                             # carry, mine, theirs, carry name, icon
+        self.assertEqual(sorted(c["comps_thin"]), [["DA_A19", 3, 4, "A", "/api/assets/unit/DA_A19.png"], ["DA_D19", 3, 0, "D", "/api/assets/unit/DA_D19.png"]])
         for x in c.get("comps") or []:
             self.assertIn("carry_name", x)
         h = self.get("/api/habits")

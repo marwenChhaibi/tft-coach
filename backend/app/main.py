@@ -12,9 +12,11 @@ import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 
 from tftcoach.plan import _rule as plan_rule
 
+from .icons import asset_path
 from .state import Holder, Paths, set_label
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -91,22 +93,43 @@ def create_app(holder: Holder | None = None, watch=True):
     @app.get("/api/units")
     def units(request: Request, set: str | None = Query(None)):
         s = st(request)
-        return stats.units(s.games_of(pick_set(s, set)), s.names, s.costs)
+        return s.with_icons(stats.units(s.games_of(pick_set(s, set)), s.names, s.costs), "unit", "unit")
 
     @app.get("/api/comps")
     def comps(request: Request, set: str | None = Query(None)):
         s = st(request)
-        return stats.comps(s.games_of(pick_set(s, set)), s.names)
+        rows = s.with_icons(stats.comps(s.games_of(pick_set(s, set)), s.names), "unit", "carry", "carry_icon")
+        for c in rows:
+            c["trait_list"] = [s.named("trait", t) for t in c["trait_ids"]]
+        return rows
 
     @app.get("/api/traits")
     def traits(request: Request, set: str | None = Query(None)):
         s = st(request)
-        return stats.traits(s.games_of(pick_set(s, set)), s.names)
+        return s.with_icons(stats.traits(s.games_of(pick_set(s, set)), s.names), "trait")
 
     @app.get("/api/augments")
     def augments(request: Request, set: str | None = Query(None)):
         s = st(request)
-        return stats.augments(s.games_of(pick_set(s, set)), s.names)
+        return s.with_icons(stats.augments(s.games_of(pick_set(s, set)), s.names), "augment")
+
+    @app.get("/api/items")
+    def items(request: Request, set: str | None = Query(None)):
+        s = st(request)
+        return s.with_icons(stats.items(s.games_of(pick_set(s, set)), s.names), "item")
+
+    @app.get("/api/profile")
+    def profile(request: Request, set: str | None = Query(None)):
+        s = st(request)
+        return s.profile(pick_set(s, set), plan_rule)
+
+    @app.get("/api/assets/{kind}/{name}")
+    def asset(request: Request, kind: str, name: str):
+        """An icon from data/assets (jobs/assets.py downloads them; the API only reads)."""
+        p = asset_path(request.app.state.holder.paths.data, kind, name[:-4]) if name.endswith(".png") else None
+        if p is None or not p.is_file():
+            raise HTTPException(404, f"no {kind} icon {name}")
+        return FileResponse(p, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/api/challengers")
     def challengers_(request: Request, set: str | None = Query(None)):
@@ -120,6 +143,7 @@ def create_app(holder: Holder | None = None, watch=True):
             raise HTTPException(503, s.plan_error or "no tft.db yet: run the Riot sync (python -m tftcoach sync)")
         p = dict(s.plan)
         p["habits"] = [{**h, "rule": plan_rule(h.get("key"), p.get("pace") or {})} for h in p.get("habits") or []]
+        p["comps"] = [{**c, "carry_icon": s.icon("unit", c.get("carry"))} for c in p.get("comps") or []]
         return p
 
     @app.get("/api/quiz")

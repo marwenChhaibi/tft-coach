@@ -57,6 +57,20 @@ If fso.FileExists(envfile) Then
     sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\l1-coach-last.log"" 2>&1""", 0, True
 End If
 
+' Web app (image tft-coach-api, built by docker compose; network, mounts only the data folder):
+' unit / item / trait / augment icons from CommunityDragon, then Data Dragon, into data\assets. It
+' checks the sources' versions every 12 h and downloads only the icons it does not have yet.
+cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.assets"
+sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\assets-last.log"" 2>&1""", 0, True
+
+' Your ranked standing for the web app's profile (Riot key from .env, never written anywhere) into
+' data\profile\rank.json, at most every 10 minutes. With an expired key the last rank read stays.
+If fso.FileExists(envfile) Then
+    cmd = """" & docker & """ run --rm --cpus 1 --env-file """ & envfile & """" & _
+          " -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.rank"
+    sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\rank-last.log"" 2>&1""", 0, True
+End If
+
 ' AI debrief of the games that have none yet (network; mounts only the data folder and the key file,
 ' read-only). Skipped when the key file is missing, so Docker never creates a folder in its place.
 If fso.FileExists(keyfile) Then

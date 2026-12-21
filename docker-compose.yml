@@ -40,3 +40,15 @@ services:
     depends_on:
       - api
     restart: "no"
+
+  # Optional public link (Cloudflare Quick Tunnel, free, no account). Off unless asked for:
+  #   docker compose --profile share up -d tunnel      then: docker compose logs tunnel | grep trycloudflare
+  #   docker compose stop tunnel                       to take the link down
+  # The link works only while this PC is on, changes on every start, and has no login.
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.0
+    profiles: ["share"]
+    command: tunnel --no-autoupdate --url http://web:80
+    depends_on:
+      - web
+    restart: "no"

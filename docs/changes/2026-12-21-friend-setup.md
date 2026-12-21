@@ -10,7 +10,7 @@
   - The task has the same settings as on Marwen's PC: wscript //B, every 5 minutes and at log-on, IgnoreNew, a 15-minute limit, the user's own account.
   - Running it again is safe.
 - `scripts/uninstall.ps1` removes the task, the containers and the images. It keeps `data/` and the recorders.
-- `dist/` is git-ignored. It holds the zip to send, made with
+- `dist/` is git-ignored. It held a zip to send (superseded the same day by the public GitHub repo), made with
   `git archive --format=zip -o dist/tft-coach.zip HEAD`. Nothing personal goes in it: `.env` and `data/` are git-ignored.
 
 **Why:** Marwen wants a friend to test the app on the friend's own games. Nothing in the code is tied to

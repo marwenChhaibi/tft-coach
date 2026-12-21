@@ -27,8 +27,17 @@ won't show up.
 1. **Install Docker Desktop**, start it, and wait until it says *Engine running*.
    If it asks to install or update WSL, say yes and restart the PC.
 2. **Install the MetaTFT app** and sign in. Play **one ranked TFT game** with it open.
-3. **Unzip** `tft-coach.zip` somewhere permanent, for example `Documents\tft-coach`.
-   The refresh task points at this folder, so don't move it later; if you do, run step 4 again.
+3. **Get the code** into a folder you'll keep, for example `Documents`. Either:
+   - with Git, run this in a terminal in that folder:
+
+     ```powershell
+     git clone https://github.com/marwenChhaibi/tft-coach.git
+     ```
+
+   - or without Git: on <https://github.com/marwenChhaibi/tft-coach> click **Code → Download ZIP**, then unzip it.
+     The folder will be called `tft-coach-main`.
+
+   The refresh task points at this folder, so don't move it later. If you do, run step 4 again.
 4. In that folder, **right-click on an empty spot, choose *Open in Terminal***, and run:
 
    ```powershell
@@ -71,8 +80,8 @@ hidden: no window opens, and it does nothing while a game is running.
 
 - **The app stops when Docker Desktop is closed.** After a restart, open Docker Desktop and the app,
   then run `docker compose up -d api web` from the folder.
-- **Update to a new version:** replace the folder's files with the new zip, keeping your `data` folder
-  and `.env`, then run step 4 again.
+- **Update to a new version:** run `git pull` in the folder (or download the ZIP again and copy it over, keeping your `data` folder
+  and `.env`), then run step 4 again.
 - **Share your app with a friend:** run the command below, then send the friend the
   `https://….trycloudflare.com` link printed in the logs. It works only while your PC is on, it has no login,
   and it changes each time you start it.

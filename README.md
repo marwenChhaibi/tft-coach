@@ -179,3 +179,9 @@ are compared. TFTAcademy rerolls are counted from shop changes, so they can be o
 by one or two; MetaTFT's count is exact once the free refresh each round is left out.
 
 `sample/SAMPLE_1.html` is a report rendered from synthetic games, to show the layout.
+
+---
+
+TFT coach isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone
+officially involved in producing or managing Riot Games properties. Riot Games and all associated properties
+are trademarks or registered trademarks of Riot Games, Inc.

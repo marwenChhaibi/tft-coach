@@ -2,7 +2,8 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useApi } from "../api/client";
 import { normalizeMeta, stageX } from "../api/meta";
-import type { Meta, MetaComp, MetaItem, MetaItemHolder, MetaOpener, MetaSource, MetaStats, MetaUnit } from "../api/types";
+import { lobbyStatus, normalizeLobby } from "../api/lobby";
+import type { Lobby, LobbyComp, Meta, MetaComp, MetaItem, MetaItemHolder, MetaOpener, MetaSource, MetaStats, MetaUnit } from "../api/types";
 import { Async, Card, DataTable, Empty, ItemIcon, ItemRow, Tabs, TraitChips, UnitAvatar, UnitName } from "../components/ui";
 import { fmtDay, fmtPct, fmtPlace } from "../format";
 import { useSet } from "../state/set";
@@ -22,6 +23,9 @@ export function MetaPage() {
   const { path, label } = useSet();
   const raw = useApi<Record<string, unknown>>(path("/api/meta"));
   const meta = useMemo(() => (raw.data ? normalizeMeta(raw.data) : undefined), [raw.data]);
+  // Open / crowded at his rank: optional, the Meta screen works without it.
+  const lobbyRaw = useApi<Record<string, unknown>>(path("/api/lobby"));
+  const lobby = useMemo(() => (lobbyRaw.data ? normalizeLobby(lobbyRaw.data) : undefined), [lobbyRaw.data]);
   return (
     <div className="page">
       <div className="page-head">
@@ -33,7 +37,7 @@ export function MetaPage() {
         {(m) => (
           <>
             <Sources sources={m.sources} />
-            {tab === "comps" && <MetaView meta={m} focus={params.get("comp")} />}
+            {tab === "comps" && <MetaView meta={m} focus={params.get("comp")} lobby={lobby} />}
             {tab === "openers" && <Openers starters={m.starters} openers={m.openers} />}
             {tab === "items" && <ItemLookup items={m.items} />}
           </>
@@ -106,7 +110,7 @@ function BoardSlot({ u, size = 40, share = false }: { u: MetaUnit; size?: number
 
 type Filter = "all" | "mine" | "new";
 
-export function MetaView({ meta, focus }: { meta: Meta; focus?: string | null }) {
+export function MetaView({ meta, focus, lobby }: { meta: Meta; focus?: string | null; lobby?: Lobby }) {
   const [filter, setFilter] = useState<Filter>("all");
   const played = (c: MetaComp) => (c.yours?.games ?? 0) > 0;
   const comps = [...meta.comps].sort((a, b) => byAvg(a.stats, b.stats))
@@ -124,14 +128,14 @@ export function MetaView({ meta, focus }: { meta: Meta; focus?: string | null })
       </div>
       {comps.length ? (
         <ol className="meta-comps">
-          {comps.map((c, i) => <CompCard key={c.key} c={c} rank={i + 1} focused={focus === c.key} />)}
+          {comps.map((c, i) => <CompCard key={c.key} c={c} rank={i + 1} focused={focus === c.key} spot={lobbyStatus(lobby, c.carry.id)} />)}
         </ol>
       ) : <Card><Empty>{filter === "mine" ? "You have not played any of these comps yet." : "You have played every one of these comps."}</Empty></Card>}
     </>
   );
 }
 
-function CompCard({ c, rank, focused }: { c: MetaComp; rank: number; focused: boolean }) {
+function CompCard({ c, rank, focused, spot }: { c: MetaComp; rank: number; focused: boolean; spot?: LobbyComp | null }) {
   const ref = useScrollTo(focused);
   return (
     <li ref={ref} className={`card meta-comp${focused ? " focused" : ""}`} aria-labelledby={`mc-${c.key}`}>
@@ -141,6 +145,11 @@ function CompCard({ c, rank, focused }: { c: MetaComp; rank: number; focused: bo
           <div className="muted small">#{rank} · carry {c.carry.name}{c.play_rate != null && <> · in {fmtPct(c.play_rate)} of their games</>}</div>
           <h2 id={`mc-${c.key}`}>{c.name}</h2>
           <TraitChips traits={c.traits} max={5} />
+          {spot?.status && (
+            <span className={`badge ${spot.status}`} title={`${spot.lobby_games} players on it in your lobbies · ${fmtPct(spot.lobby_play_rate, 1)} of the lobby`}>
+              {spot.status === "open" ? "Open at your rank" : "Crowded at your rank"}
+            </span>
+          )}
         </div>
       </div>
       <VsYou them={c.stats} yours={c.yours} />

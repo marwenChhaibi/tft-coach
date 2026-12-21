@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { NotFound, useApi } from "../api/client";
 import type { GameDetail, Round } from "../api/types";
+import { normalizeGameLobby } from "../api/lobby";
+import { SnapTable } from "./Lobby";
 import { ColumnChart } from "../charts/ColumnChart";
 import { LineChart } from "../charts/LineChart";
 import { Banner, Card, DataTable, Empty, IconName, ItemRow, Loading, PlaceBadge, StatTile, TraitChips, UnitAvatar, ErrorBox } from "../components/ui";
@@ -91,6 +93,7 @@ export function GameView({ g }: { g: GameDetail }) {
           ) : <span className="muted">None recorded for this game.</span>}</div>
         </div>
       </Card>
+      <LobbySection id={g.match_id} />
     </>
   );
 }
@@ -145,6 +148,54 @@ function Timeline({ rounds }: { rounds: Round[] }) {
           </figure>
         </div>
       )}
+    </Card>
+  );
+}
+
+/** The 8 players of this game by placement, with who sat on his carry, and the winner's board against his. */
+function LobbySection({ id }: { id: string }) {
+  const raw = useApi<Record<string, unknown>>(`/api/games/${encodeURIComponent(id)}/lobby`);
+  const lobby = useMemo(() => (raw.data ? normalizeGameLobby(raw.data) : undefined), [raw.data]);
+  const title = "Lobby";
+  if (raw.error instanceof NotFound || (lobby && !lobby.players.length)) {
+    return <Card title={title}><Empty>No lobby data for this game.</Empty></Card>;
+  }
+  if (raw.error) return <Card title={title}><ErrorBox error={raw.error} /></Card>;
+  if (!lobby) return <Card title={title}><Loading /></Card>;
+  const contested = lobby.players.filter((p) => p.contested_you).length;
+  const winner = lobby.players.find((p) => p.placement === 1);
+  return (
+    <Card title={title} sub={`The 8 players by place${contested ? ` · ${contested} also played your carry` : ""}`}>
+      <ol className="lobby-players">
+        {lobby.players.map((p) => (
+          <li key={p.placement} className={p.is_you ? "you" : undefined}>
+            <PlaceBadge place={p.placement} />
+            {p.carry ? <UnitAvatar name={p.carry.name} icon={p.carry.icon} cost={p.carry.cost} size={40} /> : <span className="avatar-gap" />}
+            <div className="lobby-player-body">
+              <div className="lobby-player-head">
+                <strong>{p.is_you ? "You" : p.name ?? `Player in ${ordinal(p.placement)}`}</strong>
+                {p.carry && <span className="muted small">{p.carry.name}{p.level != null && <> · level {p.level}</>}</span>}
+                {p.contested_you && <span className="badge contested">contested you</span>}
+              </div>
+              <ul className="lobby-units">
+                {p.units.map((u, i) => (
+                  <li key={`${u.unit}${i}`} title={u.name || prettyId(u.unit)}>
+                    <UnitAvatar name={u.name || prettyId(u.unit)} icon={u.icon} cost={u.cost} stars={u.stars} size={30} />
+                    {!!(u.item_list ?? u.items)?.length && <ItemRow items={u.item_list ?? u.items} size={12} />}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </li>
+        ))}
+      </ol>
+      {winner?.is_you ? <p className="muted small">You won this lobby.</p>
+        : lobby.timeline.length ? (
+          <>
+            <h3>Winner's board against yours</h3>
+            <SnapTable rounds={lobby.timeline} />
+          </>
+        ) : null}
     </Card>
   );
 }

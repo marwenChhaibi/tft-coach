@@ -689,3 +689,40 @@ h2.section { font-size: 17px; margin-top: 8px; }
   .stack-bar span, .pair-bar .bar, .bar-track .bar { forced-color-adjust: none; border: 1px solid CanvasText; }
 }
 .dots-axis .tick:last-child { transform: translateX(-100%); }
+
+/* --- lobby --------------------------------------------------------------------------------------- */
+.chart .point-label { fill: var(--ink); font-size: 11px; font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.chart .corner { fill: var(--ink-2); font-size: 11px; font-style: italic; }
+.swatch.ring { background: transparent; border: 2px solid; border-radius: 50%; width: 10px; height: 10px; box-sizing: border-box; }
+.badge { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; width: fit-content; margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--ink); padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); }
+.badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+.badge.open::before { background: var(--c1); }
+.badge.crowded::before, .badge.contested::before { background: var(--c2); }
+.badge.contested { margin-top: 0; }
+.lobby-comps, .beaten, .lobby-players, .lobby-units { list-style: none; margin: 0; padding: 0; }
+.lobby-comps { display: grid; gap: 14px; }
+.lobby-comps > li { display: flex; gap: 12px; align-items: flex-start; }
+.lobby-comp-body { min-width: 0; display: grid; gap: 4px; }
+.lobby-facts { margin: 2px 0 0; display: grid; gap: 2px; font-size: 13px; }
+.lobby-facts > div { display: grid; grid-template-columns: 96px 1fr; gap: 8px; }
+.lobby-facts dt { color: var(--ink-2); }
+.lobby-facts dd { margin: 0; }
+.lobby-rule { margin: 10px 0 0; padding: 8px 12px; border-left: 3px solid var(--c1); background: var(--hover); border-radius: 0 6px 6px 0; font-size: 13px; }
+.beaten > li { border-top: 1px solid var(--border); padding: 6px 0; }
+.beaten > li:first-child { border-top: 0; }
+.beaten-head { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; width: 100%; padding: 4px; border-radius: 6px; }
+.beaten-head:hover { background: var(--hover); }
+.beaten-head:focus-visible { outline: 2px solid var(--c1); outline-offset: 1px; }
+.snap { border-collapse: collapse; font-size: 13px; margin: 6px 0 4px; width: 100%; max-width: 520px; }
+.snap th, .snap td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.snap thead th { color: var(--ink-2); font-weight: 600; font-size: 12px; }
+.snap .num { text-align: right; font-variant-numeric: tabular-nums; }
+.snap .behind { color: var(--critical); font-weight: 600; }
+.lobby-players { display: grid; gap: 2px; }
+.lobby-players > li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 6px; border-radius: 8px; }
+.lobby-players > li.you { background: var(--info-bg); }
+.lobby-player-body { min-width: 0; display: grid; gap: 6px; }
+.lobby-player-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.lobby-units { display: flex; flex-wrap: wrap; gap: 6px; }
+.lobby-units > li { display: grid; justify-items: center; gap: 2px; }
+.avatar-gap { width: 40px; flex: none; }

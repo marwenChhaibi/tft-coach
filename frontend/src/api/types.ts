@@ -401,3 +401,77 @@ export interface Meta {
   comps: MetaComp[];
   items: MetaItem[];
 }
+
+// ---- Round 4: the other 7 players in his lobbies ----
+
+export interface LobbyComp {
+  key: string;
+  name: string;
+  carry: MetaUnit;
+  traits: (Trait | Ref | string)[];
+  /** Players on this comp in his lobbies (at his rank). */
+  lobby_games: number;
+  /** Share of lobby players on this comp. */
+  lobby_play_rate: number | null;
+  lobby_avg_place: number | null;
+  challenger_avg_place: number | null;
+  challenger_games: number | null;
+  yours: MetaStats | null;
+  status: "open" | "crowded" | null;
+}
+
+export interface ContestRow {
+  /** Other players on his carry: 0, 1 or 2 (2 = two or more). */
+  contested: number;
+  games: number;
+  avg_place: number | null;
+  /** Every lobby player with that many others on their carry. */
+  baseline_avg_place: number | null;
+}
+
+export interface BoardSnap {
+  level: number | null;
+  two_stars: number | null;
+  board_cost: number | null;
+}
+
+export interface SnapRound {
+  round: string;
+  winner: BoardSnap | null;
+  you: BoardSnap | null;
+}
+
+export interface BeatenBy {
+  comp: LobbyComp;
+  /** Games where it finished above him. */
+  times: number;
+  avg_place: number | null;
+  rounds: SnapRound[];
+}
+
+export interface Lobby {
+  games: number;
+  contest: ContestRow[];
+  rule: string | null;
+  comps: LobbyComp[];
+  open: LobbyComp[];
+  crowded: LobbyComp[];
+  beaten_by: BeatenBy[];
+}
+
+export interface LobbyPlayer {
+  placement: number;
+  is_you: boolean;
+  name: string | null;
+  carry: MetaUnit | null;
+  level: number | null;
+  traits: (Trait | Ref | string)[];
+  units: BoardUnit[];
+  contested_you: boolean;
+}
+
+export interface GameLobby {
+  players: LobbyPlayer[];
+  /** Winner's and his level, 2-stars and board cost by round. */
+  timeline: SnapRound[];
+}

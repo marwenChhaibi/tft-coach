@@ -230,9 +230,18 @@ class State:
         mine = []
         for g in self.games_of(set_n):
             t = dict(self.by_id[g["match_id"]])
+            known = self.known_units(g["set"])
+            t["rounds"] = [dict(r, board=[dict(u, name=loader.normalize_unit(u["name"], g["set"], known))
+                                          for u in r.get("board") or [] if u.get("name")])
+                           for r in t.get("rounds") or []]       # old ids (DA_18_X) as the set's ids
             t["set"] = newest
             mine.append(t)
-        return challengers.build(sub, mine)
+        c = challengers.build(sub, mine)
+        for x in c.get("comps") or []:
+            x["carry_name"] = self.names(x["carry"])
+        c["comps_thin"] = [[carry, mine_n, theirs_n, self.names(carry)]       # 4th item: the carry's name
+                           for carry, mine_n, theirs_n in c.get("comps_thin") or []]
+        return c
 
     def quiz(self):
         qs = _read_json(Path(self.data_dir) / "reports" / "moments.json", []) or []

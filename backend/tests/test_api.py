@@ -103,6 +103,8 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.get("/api/summary?set=TFTSet18")["games"], 3)
         self.assertEqual(self.get("/api/summary?set=all")["games"], 9)
         self.get("/api/summary?set=abc", 400)
+        self.assertEqual(self.get("/api/summary?set=unknown")["games"], 0)   # every game has a set
+        self.assertEqual(self.get("/api/games?set=unknown"), [])
 
     def test_games_list_and_detail(self):
         gs = self.get("/api/games")
@@ -165,12 +167,19 @@ class ApiTest(unittest.TestCase):
         c = self.get("/api/challengers")
         self.assertEqual((c["set"], c["games"], c["mine"]), ("TFTSet19", 4, 6))
         self.assertEqual(self.get("/api/challengers?set=18")["games"], 1)
+        for x in c["comps_thin"]:
+            self.assertEqual(len(x), 4)                             # carry, mine, theirs, carry name
+        self.assertEqual(sorted(c["comps_thin"]), [["DA_A19", 3, 4, "A"], ["DA_D19", 3, 0, "D"]])
+        for x in c.get("comps") or []:
+            self.assertIn("carry_name", x)
         h = self.get("/api/habits")
         self.assertIn("habits", h)
         q = self.get("/api/quiz")
         self.assertEqual(q[0]["title"], "Roll now?")
         p = self.get("/api/plan")
         self.assertEqual(p["set"], 19)
+        for hb in p["habits"]:
+            self.assertTrue(hb["rule"], hb["key"])
 
 
 class ReloadTest(unittest.TestCase):

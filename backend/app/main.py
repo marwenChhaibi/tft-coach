@@ -13,6 +13,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query, Request
 
+from tftcoach.plan import _rule as plan_rule
+
 from .state import Holder, Paths, set_label
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -42,11 +44,13 @@ def create_app(holder: Holder | None = None, watch=True):
         return request.app.state.holder.state
 
     def pick_set(s, value):
-        """None -> newest set; 'all' -> every game; '19', 'TFTSet19', 'Set 19' -> 19."""
+        """None -> newest set; 'all' -> every game; 'unknown' -> games with no set; '19', 'TFTSet19', 'Set 19' -> 19."""
         if value is None or value == "":
             return s.newest_set()
         if value.lower() == "all":
             return "all"
+        if value.lower() in ("unknown", "none", "null"):
+            return None          # games whose set could not be worked out (none today)
         m = re.search(r"(\d+)", value)
         if not m:
             raise HTTPException(400, f"set must be a number, 'TFTSet<n>' or 'all', not {value!r}")
@@ -114,7 +118,9 @@ def create_app(holder: Holder | None = None, watch=True):
         s = st(request)
         if s.plan is None:
             raise HTTPException(503, s.plan_error or "no tft.db yet: run the Riot sync (python -m tftcoach sync)")
-        return s.plan
+        p = dict(s.plan)
+        p["habits"] = [{**h, "rule": plan_rule(h.get("key"), p.get("pace") or {})} for h in p.get("habits") or []]
+        return p
 
     @app.get("/api/quiz")
     def quiz_(request: Request):

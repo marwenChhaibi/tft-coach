@@ -31,6 +31,12 @@ describe("game pictures", () => {
     expect(screen.getByText("no items")).toBeInTheDocument();
   });
 
+  it("takes trait refs (comps trait_list) with their icons", () => {
+    const { container } = render(<TraitChips traits={[{ id: "DA_Jazz19", name: "Jazz", icon: "/api/assets/trait/DA_Jazz19.png" }]} />);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/assets/trait/DA_Jazz19.png");
+    expect(screen.getByText("Jazz")).toBeInTheDocument();
+  });
+
   it("colours trait icons by tier", () => {
     render(<TraitChips traits={[{ name: "Sniper", tier: 2, style: 3 }]} />);
     expect(screen.getByRole("img", { name: "Sniper (gold)" })).toHaveClass("trait-pic", "gold");

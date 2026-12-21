@@ -3,7 +3,7 @@ import { useApi } from "../api/client";
 import type { Challengers, Gap, RoundAvg, Rolldowns } from "../api/types";
 import { LineChart } from "../charts/LineChart";
 import { Legend } from "../charts/RowCharts";
-import { Async, Card, DataTable, Empty, StatTile } from "../components/ui";
+import { Async, Card, DataTable, Empty, StatTile, UnitName } from "../components/ui";
 import { fmtDay, fmtNum, fmtPct, fmtPlace, prettyId } from "../format";
 import { useSet } from "../state/set";
 
@@ -78,8 +78,8 @@ function View({ c }: { c: Challengers }) {
           <div className="thin">
             <h3>Not enough challenger games yet</h3>
             <ul>
-              {c.comps_thin.map(([id, mine, theirs, name]) => (
-                <li key={id}>{name ?? prettyId(id)}: {mine} of yours, {theirs} of theirs (10 needed)</li>
+              {c.comps_thin.map(([id, mine, theirs, name, icon]) => (
+                <li key={id}><UnitName id={id} name={name} icon={icon ?? null} />: {mine} of yours, {theirs} of theirs (10 needed)</li>
               ))}
             </ul>
           </div>

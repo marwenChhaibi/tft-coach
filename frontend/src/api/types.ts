@@ -127,6 +127,8 @@ export interface CompStat {
   carry_name: string | null;
   carry_icon?: Icon;
   traits: string[];
+  /** The same traits as refs with icons, when the API sends them. */
+  trait_list?: Ref[];
   games: number;
   avg_place: number | null;
   top4_rate: number | null;
@@ -228,8 +230,8 @@ export interface Challengers {
   roll_yours: Rolldowns;
   avg_place: number | null;
   comps?: ChallengerComp[];
-  /** [carry, mine, theirs, carry_name] */
-  comps_thin?: [string, number, number, string | null][];
+  /** [carry, mine, theirs, carry_name, carry_icon?] */
+  comps_thin?: [string, number, number, string | null, Icon?][];
 }
 
 // --- plan.build(), quiz, habits -------------------------------------------------------------------

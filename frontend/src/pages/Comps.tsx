@@ -46,7 +46,7 @@ function CompsTab() {
     <Async state={s}>
       {(rows) => <Breakdown noun="comp" rows={rows.map((c) => ({
         key: c.comp, name: c.comp, label: <UnitName id={c.carry} name={c.comp} icon={c.carry_icon} />,
-        extra: <TraitChips traits={c.traits} max={3} />,
+        extra: <TraitChips traits={c.trait_list ?? c.traits} max={3} />,
         games: c.games, avg_place: c.avg_place, top4_rate: c.top4_rate, wins: c.wins,
       }))} />}
     </Async>

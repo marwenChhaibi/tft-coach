@@ -461,7 +461,8 @@ h2.section { font-size: 17px; margin-top: 8px; }
 }
 .compare-bare { margin-top: 16px; }
 .thin { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
-.thin ul { margin: 0; padding-left: 18px; }
+.thin ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.thin li { display: flex; align-items: center; flex-wrap: wrap; white-space: pre-wrap; }
 
 /* --- plan, quiz ---------------------------------------------------------------------------------- */
 

@@ -136,13 +136,13 @@ export function AvgPlace({ value }: { value: number | null | undefined }) {
   return <span className="tabnum">{fmtPlace(value)}</span>;
 }
 
-export function TraitChips({ traits, max = 6 }: { traits: (Trait | string)[]; max?: number }) {
+export function TraitChips({ traits, max = 6 }: { traits: (Trait | Ref | string)[]; max?: number }) {
   if (!traits.length) return <span className="muted">—</span>;
   return (
     <span className="chips">
       {traits.slice(0, max).map((t) => {
         const name = typeof t === "string" ? t : t.name;
-        const style = typeof t === "string" ? undefined : t.style;
+        const style = typeof t === "string" ? undefined : (t as Trait).style;
         const tier = styleName(style);
         return (
           <span key={name} className={`chip ${tier}`} title={tier ? `${name} (${tier})` : name}>

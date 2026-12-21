@@ -30,7 +30,7 @@ th{color:var(--mute);font-weight:500;font-size:13px}
 .sw.s2b{border-top:2px dashed var(--s2);margin-left:12px}
 .tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;
 padding:6px 9px;font-size:12px;display:none;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.12)}
-td.num,th.num{text-align:right}tr.car td{color:var(--mute)}.small{font-size:13px}
+h3{font-size:15px;margin:22px 0 8px}td.num,th.num{text-align:right}tr.car td{color:var(--mute)}.small{font-size:13px}
 """
 
 
@@ -59,58 +59,154 @@ def _period(s):
     return s.get("period") or f"patch {s['patch']}"
 
 
-def render_game(game, analysis, name):
+# ---- one page per game ---------------------------------------------------------------------
+# Each source of a game (layer 1: the Riot match against top players; layer 4: the round-by-round
+# recording) saves its "part" in reports/parts/<match>.json, and the game's one page is rebuilt from
+# every part found. The costliest findings of both go to the top of the page.
+
+TOP = 3          # findings shown first, ranked by places
+STAT_ORDER = ("place", "level", "carry", "gold", "rolls", "xp", "bought", "apm")
+
+
+def l1_part(game, analysis, name):
+    """Layer 1: the game's final board against top players' boards."""
     e = html.escape
     s = analysis["summary"]
-    when = ""
-    if game.get("game_datetime"):
-        when = dt.datetime.fromtimestamp(game["game_datetime"] / 1000).strftime("%d %b %Y %H:%M")
     carry = f"{name(s['carry'])} {s['carry_tier'] or 1}★" if s["carry"] else "none"
     items = ", ".join(name(i) for i in s["carry_items"]) or "no items"
     augs = ", ".join(name(a) for a in s["augments"]) or "not in Riot's data"
-    stats = [
-        (ordinal(s["placement"]), "placement"),
-        (f"Level {s['level']}", f"out at {stage(s['last_round'])}" if s["placement"] > 1 else "won"),
-        (carry, items),
-        (f"{s['gold_left']} gold", "left at the end"),
-    ]
-    body = [f"<h1>{ordinal(s['placement'])} with {e(s['comp'])}</h1>",
-            f"<p class='sub'>{e(_period(s).capitalize())} · {e(when)} · augments: {e(augs)}</p>",
-            "<div class='grid'>" + "".join(
-                f"<div class='stat'><b>{e(a)}</b><span>{e(b)}</span></div>" for a, b in stats) + "</div>",
-            "<h2>What went wrong</h2>"]
-    if analysis["findings"]:
-        for f in analysis["findings"]:
-            cost = f"≈ {f['places']:.1f} places" if f["places"] >= 0.05 else ""
-            body.append(
-                f"<div class='f'><h3>{e(f['title'])}<span class='cost'>{cost}</span></h3>"
-                f"<p>{e(f['detail'])}</p><div class='n'>based on {f['n']} top-player boards</div></div>")
-    elif not analysis.get("note"):
-        body.append(f"<p class='ok'>Nothing stood out against top players ({e(_period(s))}).</p>")
+    findings = [{"title": f["title"], "detail": f["detail"],
+                 "cost": f"≈ {f['places']:.1f} places" if f["places"] >= 0.05 else "",
+                 "places": f["places"], "hp": 0, "n": f"based on {f['n']} top-player boards"}
+                for f in analysis["findings"]]
+    notes = []
+    if not findings and not analysis.get("note"):
+        notes.append(f"<p class='ok'>Nothing stood out against top players ({e(_period(s))}).</p>")
     if analysis.get("note"):
-        body.append(f"<p class='note'>{e(analysis['note'])}</p>")
+        notes.append(f"<p class='note'>{e(analysis['note'])}</p>")
     if s["comp_avg"] is not None:
-        body.append(f"<p class='note'>Your comp: top players average {s['comp_avg']:.1f} place on it "
-                    f"({s['comp_n']} boards).")
-    body.append(
+        notes.append(f"<p class='small'>Your comp: top players average <b>{s['comp_avg']:.1f}</b> place on it "
+                     f"({s['comp_n']} boards).</p>")
+    notes.append(
         f"<p class='note'>Compared with {s['bench_n']} ranked boards from challenger-ladder players "
-        f"({e(_period(s))}). “Places” is the gap in average placement between top-player "
+        f"({e(_period(s))}). “Places” here is the gap in average placement between top-player "
         f"boards like yours and boards that made the better choice: it shows what goes with winning, "
-        f"not proof of cause. Timing mistakes (when you rolled or levelled) need the game timeline "
-        f"(layer 4).</p><p class='note'><a href='index.html'>All games</a></p>")
-    return _page(f"TFT coach – {s['comp']}", "".join(body))
+        f"not proof of cause.</p>")
+    return {"title": f"{ordinal(s['placement'])} with {s['comp']}", "when": game.get("game_datetime") or 0,
+            "sub": [_period(s).capitalize(), f"augments: {augs}"], "comp": s["comp"],
+            "stats": {"place": (ordinal(s["placement"]), "placement"),
+                      "level": (f"Level {s['level']}", f"out at {stage(s['last_round'])}" if s["placement"] > 1 else "won"),
+                      "carry": (carry, items), "gold": (f"{s['gold_left']} gold", "left at the end")},
+            "findings": findings, "html": "".join(notes)}
+
+
+def _habit_gaps(out):
+    """Places a game a round habit goes with in your own games (place with it minus without), from L3."""
+    p = Path(out) / "across.json"
+    if not p.exists():
+        return {}
+    h = (json.loads(p.read_text(encoding="utf-8")).get("habits") or {}).get("habits") or []
+    return {x["key"]: x["place_with"] - x["place_without"] for x in h
+            if x.get("place_with") is not None and x.get("place_without") is not None}
+
+
+def _ranked(parts, gaps):
+    found = []
+    for kind in ("l1", "rounds"):
+        for f in (parts.get(kind) or {}).get("findings") or []:
+            f = dict(f)
+            gap = gaps.get(f.get("key")) if kind == "rounds" else None
+            if gap is not None and gap >= 0.05:
+                f["places"] = gap
+                f["n"] = (f"≈ {gap:.1f} places: your average place in games with this habit against "
+                          f"games without it")
+            found.append(f)
+    return sorted(found, key=lambda f: (-(f.get("places") or 0), -(f.get("hp") or 0)))
+
+
+def _card(f, rank=None):
+    e = html.escape
+    num = f"{rank}. " if rank else ""
+    n = f"<div class='n'>{e(f['n'])}</div>" if f.get("n") else ""
+    return (f"<div class='f'><h3>{num}{e(f['title'])}<span class='cost'>{e(f.get('cost') or '')}</span></h3>"
+            f"<p>{e(f['detail'])}</p>{n}</div>")
+
+
+def render_page(parts, gaps=None):
+    """The one page of a game, built from every part found (layer 1, round by round, or both)."""
+    e = html.escape
+    l1, rd = parts.get("l1"), parts.get("rounds")
+    main = l1 or rd
+    when = dt.datetime.fromtimestamp(main["when"] / 1000).strftime("%d %b %Y %H:%M") if main.get("when") else ""
+    sub = [when] + (l1["sub"] if l1 else []) + (rd["sub"] if rd else [])
+    stats = {}
+    for p in (rd, l1):                       # layer 1 wins where both have a tile
+        if p:
+            stats.update(p["stats"])
+    ranked = _ranked(parts, gaps or {})
+    body = [f"<h1>{e(main['title'])}</h1>",
+            f"<p class='sub'>{' · '.join(e(x) for x in sub if x)}</p>",
+            "<div class='grid'>" + "".join(
+                f"<div class='stat'><b>{e(stats[k][0])}</b><span>{e(stats[k][1])}</span></div>"
+                for k in STAT_ORDER if k in stats) + "</div>"]
+    if ranked:
+        body.append("<h2>Fix these first</h2>" + "".join(_card(f, i + 1) for i, f in enumerate(ranked[:TOP])))
+        if len(ranked) > TOP:
+            body.append("<h2>Smaller issues</h2>" + "".join(_card(f) for f in ranked[TOP:]))
+    else:
+        body.append("<p class='ok'>Nothing stood out in this game.</p>")
+    if rd:
+        body.append(rd.get("debrief") or "")
+    if l1:
+        body.append("<h2>Against top players</h2>" + l1["html"])
+    if rd:
+        ok = f"<p class='ok'>{e(rd['ok'])}</p>" if ranked and rd.get("ok") else ""
+        body.append(rd["html"].replace("</h2>", "</h2>" + ok, 1))
+    body.append(
+        "<p class='note'>“Fix these first” ranks every finding by places: against top players, the "
+        "gap between boards like yours and boards that did better; for round habits, the gap between your own "
+        "games with and without it. A finding with only an HP cost has no place estimate yet (too few games)."
+        + ("" if rd else " No round-by-round recording of this game (MetaTFT or TFTAcademy), so rolling "
+                        "and levelling timing are not covered.")
+        + "</p><p class='note'><a href='index.html'>All games</a></p>")
+    return _page(f"TFT coach – {main['title']}", "".join(body) + (CHART_JS if rd else ""))
+
+
+def render_game(game, analysis, name):
+    return render_page({"l1": l1_part(game, analysis, name)})
+
+
+def _save_part(out, mid, kind, part):
+    d = Path(out) / "parts"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{mid}.json"
+    parts = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    parts[kind] = part
+    p.write_text(json.dumps(parts), encoding="utf-8")
+    return parts
+
+
+def _write_page(out, mid, parts):
+    gaps = _habit_gaps(out)
+    path = Path(out) / f"{mid}.html"
+    path.write_text(render_page(parts, gaps), encoding="utf-8")
+    old = Path(out) / f"{mid}-rounds.html"         # pages from before the merge: send them to the new one
+    if old.exists():
+        old.write_text(f"<!DOCTYPE html><meta http-equiv='refresh' content='0;url={html.escape(mid)}.html'>"
+                       f"<a href='{html.escape(mid)}.html'>moved</a>", encoding="utf-8")
+    ranked = _ranked(parts, gaps)
+    return path, ranked[0]["title"] if ranked else ""
 
 
 def write_game(out_dir, game, analysis, name):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    path = out / f"{game['match_id']}.html"
-    path.write_text(render_game(game, analysis, name), encoding="utf-8")
+    mid = game["match_id"]
+    part = l1_part(game, analysis, name)
+    path, top = _write_page(out, mid, _save_part(out, mid, "l1", part))
     s = analysis["summary"]
-    _merge_entry(out, game["match_id"], {
-        "when": game.get("game_datetime") or 0, "placement": s["placement"], "comp": s["comp"],
-        "patch": s["patch"], "top": analysis["findings"][0]["title"] if analysis["findings"] else "",
-        "l1": True})
+    _merge_entry(out, mid, {"when": part["when"], "placement": s["placement"], "comp": s["comp"],
+                            "patch": s["patch"], "top": top, "l1": True})
     return path
 
 
@@ -273,19 +369,16 @@ def write_index(out, entries):
     rows = []
     for mid, g in sorted(entries.items(), key=lambda kv: kv[1].get("when") or 0, reverse=True):
         when = dt.datetime.fromtimestamp(g["when"] / 1000).strftime("%d %b %H:%M") if g.get("when") else ""
-        links = []
-        if g.get("l1"):
-            links.append(f"<a href='{e(mid)}.html'>comp &amp; items</a>")
-        if g.get("rounds"):
-            links.append(f"<a href='{e(mid)}-rounds.html'>round by round</a>")
+        has = [w for k, w in (("l1", "vs top players"), ("rounds", "round by round")) if g.get(k)]
         top = g.get("top") or g.get("rounds_top") or ""
-        rows.append(f"<tr><td>{e(when)}</td><td>{ordinal(g['placement'])}</td><td>{e(g.get('comp', ''))}</td>"
-                    f"<td>{e(top)}</td><td class='small'>{' · '.join(links)}</td></tr>")
+        rows.append(f"<tr><td>{e(when)}</td><td>{ordinal(g['placement'])}</td>"
+                    f"<td><a href='{e(mid)}.html'>{e(g.get('comp') or 'open')}</a></td>"
+                    f"<td>{e(top)}</td><td class='n'>{' + '.join(has)}</td></tr>")
     across = Path(out) / "across.json"
     head = _across_block(json.loads(across.read_text(encoding="utf-8"))) if across.exists() else ""
     body = ("<h1>Your games</h1>" + head
-            + f"<h2>Every game ({len(rows)})</h2><p class='sub'>Newest first. Open a game for what went wrong.</p>"
-            "<table><tr><th>When</th><th>Place</th><th>Comp</th><th>Biggest issue</th><th>Reports</th></tr>"
+            + f"<h2>Every game ({len(rows)})</h2><p class='sub'>Newest first. Open a game (its comp) for what to fix first.</p>"
+            "<table><tr><th>When</th><th>Place</th><th>Comp</th><th>Costliest issue</th><th>What it covers</th></tr>"
             + "".join(rows) + "</table>")
     (Path(out) / "index.html").write_text(_page("TFT coach – games", body), encoding="utf-8")
 
@@ -383,10 +476,10 @@ def _bought(r, name):
     return ", ".join(name(u) + (f" ×{k}" if k > 1 else "") for u, k in n.items())
 
 
-def render_rounds(t, analysis, ref, name, has_l1=False):
+def rounds_part(t, analysis, ref, name):
+    """Layer 4: the round-by-round recording of the game (MetaTFT or TFTAcademy)."""
     e = html.escape
     s = analysis["summary"]
-    when = dt.datetime.fromtimestamp(t["started_at"]).strftime("%d %b %Y %H:%M") if t.get("started_at") else ""
     me = t["me"]
     rounds = [r for r in t["rounds"] if r["lobby"].get(me)]
     labels = [r["round"] for r in rounds]
@@ -398,31 +491,18 @@ def render_rounds(t, analysis, ref, name, has_l1=False):
     rlv = [solid.get(lab, {}).get("level") for lab in labels]
     last_board = next((r["board"] for r in reversed(t["rounds"]) if r["board"]), [])
     comp = _carry(last_board, name)
-    stats = [(ordinal(t["placement"]), f"{e(t.get('tier') or '')} lobby".strip()),
-             (f"Level {s['final_level']}", "won" if t["placement"] == 1 else f"out at {s['out_at']}"),
-             (str(s["rolls"]), "shop rerolls"), (str(s["xp_buys"]), "XP buys")]
+    stats = {"place": (ordinal(t["placement"]), f"{t.get('tier') or ''} lobby".strip()),
+             "level": (f"Level {s['final_level']}", "won" if t["placement"] == 1 else f"out at {s['out_at']}"),
+             "rolls": (str(s["rolls"]), "shop rerolls"), "xp": (str(s["xp_buys"]), "XP buys")}
     if s.get("bought"):
-        stats.append((str(s["bought"]), "units bought"))
+        stats["bought"] = (str(s["bought"]), "units bought")
     ap = analysis.get("apm")
     if ap:
-        stats.append((f"{ap['game']:.0f}", "actions a minute"))
-    body = [f"<h1>{ordinal(t['placement'])} place{(' with ' + e(comp)) if comp else ''}</h1>",
-            f"<p class='sub'>{e(when)} · round by round, from {SOURCES.get(t.get('source'), SOURCES[None])}'s "
-            f"recording of this game"
-            + (f" · <a href='{e(t['match_id'])}.html'>comp &amp; items report</a>" if has_l1 else "") + "</p>",
-            "<div class='grid'>" + "".join(
-                f"<div class='stat'><b>{e(a)}</b><span>{e(b)}</span></div>" for a, b in stats) + "</div>",
-            _apm_line(ap),
-            "<h2>What went wrong</h2>"]
-    if analysis["findings"]:
-        for f in analysis["findings"]:
-            cost = f"−{f['hp']} HP" if f["hp"] else ""
-            body.append(f"<div class='f'><h3>{e(f['title'])}<span class='cost'>{cost}</span></h3>"
-                        f"<p>{e(f['detail'])}</p></div>")
-    else:
-        body.append("<p class='ok'>No round-level mistakes stood out in this game.</p>")
-    body.append(_debrief_block(analysis.get("debrief")))
-    body.append("<h2>Health and level</h2>")
+        stats["apm"] = (f"{ap['game']:.0f}", "actions a minute")
+    findings = [{"title": f["title"], "detail": f["detail"], "cost": f"−{f['hp']} HP" if f["hp"] else "",
+                 "places": None, "hp": f["hp"], "key": f.get("key"), "n": ""} for f in analysis["findings"]]
+    body = ["<h2>Round by round</h2>", _apm_line(ap)]
+    body.append("<h3>Health and level</h3>")
     body.append(_chart("hp", "Health", labels, hp, rhp, 0, 100, " HP", digits=0))
     hi = max([v for v in lv + rlv if v] + [9])
     body.append(_chart("lv", "Level", labels, lv, rlv, 1, hi, ""))
@@ -491,24 +571,30 @@ def render_rounds(t, analysis, ref, name, has_l1=False):
         f"your rank, not what challengers do. HP costs are the health you lost in the fights a finding covers. "
         + ("Rerolls are MetaTFT's count (the free refresh each round left out); XP buys are worked out from "
            "the XP gained between rounds.</p>" if metatft else
-           "Rerolls are counted from shop changes, so they can be off by one or two.</p>")
-        + "<p class='note'><a href='index.html'>All games</a></p>")
-    return _page(f"TFT coach – {ordinal(t['placement'])} place, round by round", "".join(body) + CHART_JS)
+           "Rerolls are counted from shop changes, so they can be off by one or two.</p>"))
+    inner = "".join(body[1:]).replace("<h2>", "<h3>").replace("</h2>", "</h3>")
+    when = (t.get("started_at") or 0) * 1000
+    return {"title": f"{ordinal(t['placement'])} place" + (f" with {comp}" if comp else ""), "when": when,
+            "sub": [f"round by round from {SOURCES.get(t.get('source'), SOURCES[None])}'s recording"],
+            "comp": comp, "stats": stats, "findings": findings,
+            "ok": "" if findings else "No round-level mistakes stood out in this game.",
+            "debrief": _debrief_block(analysis.get("debrief")), "html": body[0] + inner}
+
+
+def render_rounds(t, analysis, ref, name, has_l1=False):
+    return render_page({"rounds": rounds_part(t, analysis, ref, name)})
 
 
 def write_rounds(out_dir, t, analysis, ref, name):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    has_l1 = (out / f"{t['match_id']}.html").exists()
-    path = out / f"{t['match_id']}-rounds.html"
-    path.write_text(render_rounds(t, analysis, ref, name, has_l1), encoding="utf-8")
-    last_board = next((r["board"] for r in reversed(t["rounds"]) if r["board"]), [])
-    _merge_entry(out, t["match_id"], {
-        "when": (t.get("started_at") or 0) * 1000, "placement": t["placement"],
-        "comp": _carry(last_board, name), "rounds": True,
-        "rounds_top": analysis["findings"][0]["title"] if analysis["findings"] else ""},
-        keep=("when", "comp"))
+    mid = t["match_id"]
+    part = rounds_part(t, analysis, ref, name)
+    path, top = _write_page(out, mid, _save_part(out, mid, "rounds", part))
+    _merge_entry(out, mid, {"when": part["when"], "placement": t["placement"], "comp": part["comp"],
+                            "rounds": True, "top": top}, keep=("when", "comp"))
     return path
+
 
 
 def write_across(out_dir, summary):

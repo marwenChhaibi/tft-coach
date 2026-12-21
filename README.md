@@ -43,7 +43,12 @@ docker run --rm -v "${PWD}/data:/data" tft-coach status
 docker run --rm --network none -v "$env:APPDATA\TFTAcademy:/academy:ro" -v "$env:LOCALAPPDATA\Overwolf\CefBrowserCache\Default\IndexedDB\overwolf-extension_aheglebeeekjdnkljmpngplhpedgejncjhojnndh_0.indexeddb.blob:/metatft:ro" -v "${PWD}/data:/data" tft-coach rounds
 ```
 
-Reports land in `data/reports/` (`index.html` lists your games).
+Reports land in `data/reports/` (`index.html` lists your games). Each game has
+one page, `<match>.html`: the 3 costliest mistakes first ("Fix these first"),
+ranked by places, then the coach's notes, the comparison with top players and the
+round-by-round detail. A finding from the top-player comparison costs the place
+gap measured on top boards; a round habit costs the gap between your own games
+with and without it (L3), so both kinds rank on one scale.
 
 - Riot's current client reports no patch number ("TFT Unreal Version ?.?.?.?"). Those games are
   compared with top players' games of the same set from the 14 days before the game.
@@ -116,7 +121,8 @@ away. MetaTFT stored no augments for Set 19 games (December), only for Set 18.
 read-only, so the apps' files are never changed. Ranked games only by default
 (`--all-queues` adds normal, Hyper Roll and Double Up).
 
-Each game gets `data/reports/<match>-rounds.html`: what went wrong, health and
+The round-by-round part of each game page (`<match>.html`; old `-rounds.html`
+links redirect there) has what went wrong, health and
 level charts against the average of the players who finished top 4 in your own
 recorded lobbies, roll-downs, augments and a table of every round. Findings:
 

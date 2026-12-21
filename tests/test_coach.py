@@ -322,5 +322,45 @@ class PatchDataTest(unittest.TestCase):
                          ["1-1", "1-4", "2-1", "2-7", "3-1", "4-1"])
 
 
+
+
+class OnePageTest(unittest.TestCase):
+    def test_l1_and_rounds_share_one_page_ranked_by_places(self):
+        from tests.test_academy import name as rname, rnd, timeline
+        from tftcoach import rounds
+        matches, elite = elite_lobbies(n_matches=40)
+        db = DB(":memory:")
+        for m in matches:
+            db.store_match(m)
+        db.set_elite("challenger", [(p, 1000) for p in elite])
+        mine, _ = user_game(placement=7, level=8, gold=25, carry_tier=1, items=OFF)
+        db.store_match(mine)
+        game = db.board("EUW1_9999", "me")
+        names = patchdata.Names({"TFT16_Jinx": "Jinx"})
+        a1 = coach.analyze(game, db.benchmark("16.24", exclude_puuid="me"), names)
+        self.assertTrue(a1["findings"])
+        rs = [rnd(f"2-{i}", hp_start=100 - 6 * (i - 1), hp_end=100 - 6 * i, outcome="defeat") for i in range(1, 6)]
+        t = timeline(rs, placement=7)
+        t["match_id"] = "EUW1_9999"
+        a4 = rounds.analyze(t, {}, rname)
+        with tempfile.TemporaryDirectory() as d:
+            summ = rounds.across([t], {})
+            summ["habits"] = {"habits": [{"key": "streak", "label": "x", "hit": 1, "games": 1, "share": 1.0,
+                                          "place_with": 9.0, "place_without": 3.0, "per_game": 6.0}]}
+            report.write_across(d, summ)                                     # 6 places: ranks first
+            report.write_rounds(d, t, a4, {}, rname)
+            page = report.write_game(d, game, a1, names).read_text(encoding="utf-8")
+            self.assertIn("7th with", page)                                  # layer 1 title wins
+            self.assertIn("Against top players", page)
+            self.assertIn("Round by round", page)
+            self.assertIn("1. Lost 5 fights in a row", page)
+            self.assertIn("≈ 6.0 places: your average place in games with this habit", page)
+            self.assertIn(f"2. {a1['findings'][0]['title']}", page)
+            self.assertEqual(sorted(p.name for p in Path(d).glob("EUW1_9999*")), ["EUW1_9999.html"])
+            entry = json.loads((Path(d) / "games.json").read_text())["EUW1_9999"]
+            self.assertTrue(entry["l1"] and entry["rounds"])
+            self.assertEqual(entry["top"], "Lost 5 fights in a row (2-1 to 2-5)")
+
+
 if __name__ == "__main__":
     unittest.main()

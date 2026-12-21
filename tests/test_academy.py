@@ -264,12 +264,15 @@ class PageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "games.json").write_text(json.dumps(
                 {"EUW1_1": {"when": 5, "placement": 5, "comp": "Jinx reroll", "patch": "16.24", "top": "x", "l1": True}}))
-            (Path(d) / "EUW1_1.html").write_text("l1")
+            (Path(d) / "EUW1_1-rounds.html").write_text("old page")
             report.write_across(d, rounds.across([t], ref))
-            page = report.write_rounds(d, t, a, ref, name).read_text(encoding="utf-8")
+            path = report.write_rounds(d, t, a, ref, name)
+            self.assertEqual(path.name, "EUW1_1.html")              # one page per game
+            page = path.read_text(encoding="utf-8")
             self.assertIn("5th place with Jinx carry", page)
-            self.assertIn("Lost 5 fights in a row", page)
-            self.assertIn("EUW1_1.html", page)                      # links the L1 report
+            self.assertIn("Fix these first", page)
+            self.assertIn("1. Lost 5 fights in a row", page)
+            self.assertIn("url=EUW1_1.html", (Path(d) / "EUW1_1-rounds.html").read_text())  # old link forwards
             self.assertIn("also offered: AugB, AugC", page)
             data = json.loads(page.split("<script type='application/json'>")[1].split("</script>")[0])
             self.assertIsNone(data[-1][2])                          # 2-5 reference hidden
@@ -278,8 +281,9 @@ class PageTest(unittest.TestCase):
             self.assertEqual((entry["comp"], entry["when"], entry["l1"], entry["rounds"]),
                              ("Jinx reroll", 5, True, True))
             index = (Path(d) / "index.html").read_text(encoding="utf-8")
-            self.assertIn("EUW1_1-rounds.html", index)
-            self.assertIn("comp &amp; items", index)
+            self.assertIn("href='EUW1_1.html'>Jinx reroll", index)
+            self.assertIn("vs top players + round by round", index)
+            self.assertNotIn("-rounds.html", index)
             self.assertIn("Across your 1 recorded games", index)
 
 
@@ -364,5 +368,5 @@ class EconomyTest(unittest.TestCase):
     def test_page_has_economy(self):
         t = timeline(self.rounds_())
         html_ = report.render_rounds(t, rounds.analyze(t, {}, name), {}, name)
-        self.assertIn("<h2>Economy</h2>", html_)
+        self.assertIn("<h3>Economy</h3>", html_)
         self.assertIn("about <b>8</b> gold of interest out of 15", html_)

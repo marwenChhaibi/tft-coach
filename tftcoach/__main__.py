@@ -1,0 +1,155 @@
+"""tft-coach command line.
+
+  sync                    L0: refresh patch names, pull the elite ladder and their games
+  coach --riot-id N#TAG   L1: report on your most recent games
+  status                  what is in the database
+  rounds (alias academy)  L4: round-by-round reports from TFTAcademy's log and MetaTFT's game store
+                          (--if-changed: do nothing when no recorder file changed since the last run)
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+from . import academy, coach, habits, metatft, patchdata, refresh, report, rounds, sync
+from .db import DB
+from .riot import ELITE_TIERS, RiotAuthError, RiotClient
+
+
+def _client(args):
+    return RiotClient(os.environ.get("RIOT_API_KEY", "").strip(), platform=args.platform)
+
+
+def cmd_sync(args, db, data_dir):
+    patchdata.load(data_dir)
+    tiers = [t.strip() for t in args.tiers.split(",") if t.strip()]
+    for t in tiers:
+        if t not in ELITE_TIERS:
+            sys.exit(f"unknown tier {t!r}; use {','.join(ELITE_TIERS)}")
+    res = sync.run(_client(args), db, tiers=tiers, games=args.games)
+    print(f"sync done: {res['new_matches']} new games from {res['players']} players")
+
+
+def cmd_coach(args, db, data_dir):
+    if "#" not in args.riot_id:
+        sys.exit("--riot-id must look like Name#TAG")
+    game_name, tag = args.riot_id.rsplit("#", 1)
+    names = patchdata.load(data_dir)
+    client = _client(args)
+    acct = client.account_by_riot_id(game_name, tag)
+    if not acct:
+        sys.exit(f"Riot ID {args.riot_id} not found")
+    puuid = acct["puuid"]
+    out_dir = Path(data_dir) / "reports"
+    ids = client.match_ids(puuid, count=args.last)
+    if not ids:
+        print("no games found for this Riot ID on this region")
+        return
+    for mid in ids:
+        if not db.has_match(mid):
+            m = client.match(mid)
+            if not m:
+                continue
+            db.store_match(m)
+        game = db.board(mid, puuid)
+        if not game:
+            continue
+        bench = db.benchmark(game["patch"], exclude_puuid=puuid)
+        analysis = coach.analyze(game, bench, names)
+        path = report.write_game(out_dir, game, analysis, names)
+        top = analysis["findings"][0]["title"] if analysis["findings"] else (analysis.get("note") or "nothing stood out")
+        print(f"{mid}: {report.ordinal(game['placement'])} place -> {top}")
+        print(f"   {path}")
+    print(f"index: {out_dir / 'index.html'}")
+
+
+def _round_games(args):
+    """Games from every local recorder found: TFTAcademy's log and MetaTFT's store."""
+    games, found = [], []
+    if args.db and Path(args.db).exists():
+        games += academy.load(args.db)
+        found.append("TFTAcademy")
+    if args.metatft and Path(args.metatft).is_dir():
+        queues = () if args.all_queues else (metatft.RANKED,)
+        seen = {t["match_id"] for t in games}
+        games += [t for t in metatft.load(args.metatft, queues=queues) if t["match_id"] not in seen]
+        found.append("MetaTFT")
+    if not found:
+        sys.exit("no game recorder found. Mount TFTAcademy's tft-events.db at --db "
+                 "or MetaTFT's IndexedDB blob folder at --metatft.")
+    for t in games:
+        if len(t.get("final") or {}) < 8:
+            academy.finish_lobby(t)
+    games.sort(key=lambda t: t.get("ended_at") or t.get("started_at") or 0)
+    return games, found
+
+
+def cmd_academy(args, db, data_dir):
+    fp = refresh.fingerprint([args.db, args.metatft]) if args.if_changed else None
+    if fp and refresh.unchanged(data_dir, fp):
+        print("no new games since the last run")
+        return
+    names = patchdata.load(data_dir)
+    games, found = _round_games(args)
+    print(f"{len(games)} games from {' + '.join(found)}")
+    if not games:
+        print("no finished games in the recorders' logs")
+        return
+    ref = academy.benchmark(games)
+    out_dir = Path(data_dir) / "reports"
+    summary = rounds.across(games, ref)
+    summary["habits"] = habits.habits(games, ref, names)
+    report.write_across(out_dir, summary)
+    for t in games[-args.last:] if args.last else games:
+        analysis = rounds.analyze(t, ref, names)
+        path = report.write_rounds(out_dir, t, analysis, ref, names)
+        top = analysis["findings"][0]["title"] if analysis["findings"] else "nothing stood out"
+        print(f"{t['match_id']}: {report.ordinal(t['placement'])} place -> {top}")
+        print(f"   {path}")
+    print(f"index: {out_dir / 'index.html'}")
+    if fp:
+        refresh.mark(data_dir, fp)
+
+
+def cmd_status(args, db, data_dir):
+    st = db.status()
+    print(f"last sync: {st['last_sync'] or 'never'}; elite players: {st['elite'] or 'none'}")
+    for patch, matches, elite_boards in st["patches"]:
+        print(f"  patch {patch}: {matches} ranked games, {elite_boards} top-player boards")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="tft-coach")
+    ap.add_argument("--platform", default=os.environ.get("TFT_PLATFORM", "euw1"))
+    ap.add_argument("--data-dir", default=os.environ.get("TFT_DATA_DIR", "data"))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("sync")
+    s.add_argument("--tiers", default="challenger")
+    s.add_argument("--games", type=int, default=20)
+    c = sub.add_parser("coach")
+    c.add_argument("--riot-id", required=True)
+    c.add_argument("--last", type=int, default=5)
+    sub.add_parser("status")
+    a = sub.add_parser("rounds", aliases=["academy"])
+    a.add_argument("--db", default=os.environ.get("TFT_ACADEMY_DB", "/academy/tft-events.db"))
+    a.add_argument("--metatft", default=os.environ.get("TFT_METATFT_DIR", "/metatft"),
+                   help="MetaTFT's IndexedDB .blob folder (mounted read-only)")
+    a.add_argument("--all-queues", action="store_true", help="include normal, Hyper Roll and Double Up games")
+    a.add_argument("--last", type=int, default=0, help="only the N most recent games (0 = all)")
+    a.add_argument("--if-changed", action="store_true",
+                   help="do nothing when no recorder file changed since the last run (for the auto-refresh)")
+    args = ap.parse_args(argv)
+
+    data_dir = Path(args.data_dir)
+    db = DB(data_dir / "tft.db")
+    try:
+        {"sync": cmd_sync, "coach": cmd_coach, "status": cmd_status,
+         "academy": cmd_academy, "rounds": cmd_academy}[args.cmd](args, db, data_dir)
+    except RiotAuthError as e:
+        sys.exit(str(e))
+
+
+if __name__ == "__main__":
+    main()

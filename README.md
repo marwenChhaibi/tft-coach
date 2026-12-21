@@ -1,0 +1,118 @@
+# tft-coach
+
+After-game TFT coach. It compares each of your games with ranked boards from
+players on the challenger ladder, on the same patch, and lists 3–5 things that
+went wrong, ranked by how many places they are linked to.
+
+Nothing runs while a game is open, and nothing gives advice during a match:
+this stays inside Riot's third-party policy (learning tools after the game are
+allowed; real-time "roll now / level now" advice is not).
+
+## Layers
+
+| Layer | What | Status |
+|---|---|---|
+| L0 | Patch names (CommunityDragon, auto-refresh each patch) + challenger ladder + their recent ranked games in SQLite | built |
+| L1 | After-game report: comp strength, carry stars, carry items, level, unspent gold, augments | built |
+| L2 | Before-game planner | next |
+| L3 | Recurring habits ranked by places a game, week by week (index page) | built |
+| L4 | Round-by-round report from TFTAcademy's log and MetaTFT's game store, against the lobby's top 4; economy, APM, auto-refresh | built |
+
+## Setup
+
+1. Sign in at <https://developer.riotgames.com> and copy your development API key.
+   It expires every 24 h; also apply there for a **personal API key** (no expiry)
+   so the nightly sync can run by itself.
+2. Create `.env` next to this README (copy `.env.example`):
+
+   ```
+   RIOT_API_KEY=RGAPI-...
+   TFT_PLATFORM=euw1
+   ```
+
+   `.env` is git-ignored. Never paste the key into chat.
+
+## Run (Docker only)
+
+```powershell
+docker build -t tft-coach .
+docker run --rm --env-file .env -v "${PWD}/data:/data" tft-coach sync
+docker run --rm --env-file .env -v "${PWD}/data:/data" tft-coach coach --riot-id "Name#TAG" --last 5
+docker run --rm -v "${PWD}/data:/data" tft-coach status
+docker run --rm --network none -v "$env:APPDATA\TFTAcademy:/academy:ro" -v "$env:LOCALAPPDATA\Overwolf\CefBrowserCache\Default\IndexedDB\overwolf-extension_aheglebeeekjdnkljmpngplhpedgejncjhojnndh_0.indexeddb.blob:/metatft:ro" -v "${PWD}/data:/data" tft-coach rounds
+```
+
+Reports land in `data/reports/` (`index.html` lists your games).
+
+- `sync --tiers challenger,grandmaster --games 20`: more tiers = bigger sample, longer
+  first pull. With a development key (100 calls / 2 min) the first challenger pull
+  takes about 1–2 h; later syncs only fetch new games.
+- Tests: `docker run --rm --network none --entrypoint python tft-coach -m unittest discover -s tests -t .`
+
+### Auto-refresh
+
+The scheduled task "tft-coach refresh" runs `scripts/refresh.vbs` every 5 minutes, hidden
+(no window, skips while `League of Legends.exe` runs). It starts the `rounds --if-changed`
+container, which exits in about 2 s unless a recorder saved a new game. Last output:
+`data/refresh-last.log`. Rebuild the image after a code change. Details and removal:
+`docs/changes/2026-12-21-auto-refresh.md`.
+
+## How findings are computed
+
+For your game the coach finds top-player boards on the same patch with the same
+carry (falling back to the same main trait), then for each check splits them into
+"like yours" and "the better choice" and reports the gap in average placement.
+Minimum samples: 200 boards on the patch, 30 on the comp, 10 per side.
+
+These are associations from end-of-game data, not proof of cause: a board that
+survives longer also ends with a higher level and more upgrades. When you rolled
+or levelled is not in Riot's data; that needs the L4 timeline.
+
+## Round by round (L4, no Riot key needed)
+
+The TFTAcademy desktop app (Overwolf) keeps a log of every game it saw in
+`%APPDATA%\TFTAcademy\tft-events.db`: your gold, level, health, shop, board,
+bench items and augments each round, and every lobby player's health, level and
+final place. TFTAcademy stopped recording on 4 Sep 2026.
+
+MetaTFT (also Overwolf) has recorded every game since. It keeps one file per game
+in its IndexedDB blob folder (path in the run command above): a snappy-compressed
+V8 structured clone with a snapshot per round (gold at the fight, level and XP,
+health, board, bench, item bench, every shop with buy flags, augments) plus every lobby player's health
+and level and the final placements. `tftcoach/metatft.py` decodes those files with
+the standard library only. It has no gold before the round, so
+the "gold start" column only exists for TFTAcademy
+games; XP buys are worked out from the XP gained between rounds. Augments come
+from `overwolf_augments.picked_augment` (the pick is the slot that fills that
+round) and `overwolf_augment_history` (every offer set, one per reroll), so a
+page shows the pick, the other two in the final offer and what was rerolled
+away. MetaTFT stored no augments for Set 19 games (December), only for Set 18.
+
+`rounds` (alias `academy`) reads whichever of the two folders is mounted, both
+read-only, so the apps' files are never changed. Ranked games only by default
+(`--all-queues` adds normal, Hyper Roll and Double Up).
+
+Each game gets `data/reports/<match>-rounds.html`: what went wrong, health and
+level charts against the average of the players who finished top 4 in your own
+recorded lobbies, roll-downs, augments and a table of every round. Findings:
+
+- Lose streaks of 4+ PvP fights (PvE and carousels do not break a run).
+- Behind the top 4 by a level or more, or a level or more ahead while still losing.
+- Fighting with 60+ gold while losing (interest stops at 50).
+- An empty board slot (counted from the end-of-game board snapshot only: the live
+  board feed misses summons and transformed units).
+- Item components left on the bench 7+ rounds.
+- Skipped copies of your own 1-star units in the shop while going into the fight
+  with 5+ gold (only units still on your final board; one stray copy under 10 HP is dropped).
+
+Each page also has an economy table per stage (interest against the most possible,
+fights at 50+, gold on rerolls and XP, units bought); the index compares early
+interest in your top-4 games against the rest. MetaTFT games also show actions
+a minute, for the game and per stage, and the index compares it the same way.
+
+Each is costed in the health you lost in the rounds it covers. The reference is
+the top 4 *at your rank*, not challengers, and only rounds with 8+ top-4 samples
+are compared. TFTAcademy rerolls are counted from shop changes, so they can be off
+by one or two; MetaTFT's count is exact once the free refresh each round is left out.
+
+`sample/SAMPLE_1.html` is a report rendered from synthetic games, to show the layout.

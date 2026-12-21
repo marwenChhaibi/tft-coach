@@ -181,6 +181,46 @@ def _habits_block(h):
     return out
 
 
+def _tactics_block(g, name):
+    """Your final board graded with tactics.tools' stats for the last two days of games at a rank."""
+    if not g:
+        return ""
+    e = html.escape
+    rows = []
+    for u in g["units"]:
+        place = "" if u["place"] is None else f"{u['place']:.2f}"
+        items = ", ".join(
+            (f"<b>{e(name(i['id']))}</b>" if i["top"] else e(name(i["id"])))
+            + ("" if i["place"] is None else f" <span class='n'>({i['place']:.2f})</span>") for i in u["items"])
+        top = ", ".join(e(name(i)) for i in u["top_items"][:3]) if len(u["items"]) >= 2 else ""
+        rows.append(f"<tr><td>{e(name(u['id']))} {'★' * (u['stars'] or 0)}</td><td class='num'>{place}</td>"
+                    f"<td>{items}</td><td class='n'>{top}</td></tr>")
+    lead = []
+    if g["board_place"] is not None:
+        lead.append(f"Your final units average <b>{g['board_place']:.2f}</b> place in {e(g['label'])} games "
+                    f"(4.50 is an average unit).")
+    if g["carry_items"]:
+        lead.append(f"<b>{g['carry_on_list']} of {g['carry_items']}</b> items on your item holders are among "
+                    f"the five most built on that unit.")
+    return (f"<h2>Your final board against {e(g['label'])}</h2><p class='small'>{' '.join(lead)}</p>"
+            "<table class='small'><tr><th>Unit</th><th class='num'>Avg place</th>"
+            "<th>Items (bold: in its most-built five; avg place)</th><th>Most built on it</th></tr>"
+            + "".join(rows) + "</table>"
+            f"<p class='note'>Stats from tactics.tools: ranked games at {e(g['label'])} over the last two days"
+            + (f", {g['games']:,} boards" if g.get("games") else "")
+            + ". A 3-star unit shows its 3-star average when enough boards had one. Lower is better.</p>")
+
+
+def _tactics_index(a):
+    t = a.get("tactics")
+    if not t:
+        return ""
+    pct = lambda v: "n/a" if v["share"] is None else f"{v['share'] * 100:.0f}%"
+    return (f"<p class='small'>Items: <b>{pct(t['top4'])}</b> of the items on your item holders were among "
+            f"{html.escape(t['label'])}'s five most built for that unit in your top-4 games ({t['top4']['games']}), "
+            f"against <b>{pct(t['bottom4'])}</b> in the others ({t['bottom4']['games']}).</p>")
+
+
 def _early_line(a):
     """Interest per fight in stages 2-3, in games you finished top 4 against the rest."""
     ei = a.get("early_interest") or {}
@@ -206,7 +246,7 @@ def _across_block(a):
                if a.get("held_per_game") is not None else "")
             + (f"<div class='stat'><b>{a['passed_per_game']:.1f}</b><span>copies of your own units skipped a game</span></div>"
                if a.get("passed_per_game") is not None else "") + "</div>"
-            + _early_line(a) + _apm_index(a) + _habits_block(a.get("habits")) +
+            + _early_line(a) + _apm_index(a) + _tactics_index(a) + _habits_block(a.get("habits")) +
             "<h2>Your level against the lobby's top 4</h2>"
             "<table><tr><th>Round</th><th class='num'>You (avg)</th><th class='num'>Top 4 (avg)</th>"
             f"<th class='num'>Top-4 samples</th></tr>{rows}</table>")
@@ -391,6 +431,7 @@ def render_rounds(t, analysis, ref, name, has_l1=False):
             "<th class='num'>Interest (of max)</th><th class='num'>Fights at 50+</th>"
             "<th class='num'>Gold on rerolls</th><th class='num'>Gold on XP</th><th class='num'>Units bought</th></tr>"
             + erows + "</table>")
+    body.append(_tactics_block(analysis.get("tactics"), name))
     picks = [r for r in t["rounds"] if r["augment_pick"]]
     if picks:
         li = []

@@ -5,6 +5,7 @@
   status                  what is in the database
   rounds (alias academy)  L4: round-by-round reports from TFTAcademy's log and MetaTFT's game store
                           (--if-changed: do nothing when no recorder file changed since the last run)
+  stats                   download tactics.tools unit and item stats (at most every 12 h; needs network)
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import academy, coach, habits, metatft, patchdata, refresh, report, rounds, sync
+from . import academy, coach, habits, metatft, patchdata, refresh, report, rounds, sync, tactics
 from .db import DB
 from .riot import ELITE_TIERS, RiotAuthError, RiotClient
 
@@ -87,7 +88,8 @@ def _round_games(args):
 
 
 def cmd_academy(args, db, data_dir):
-    fp = refresh.fingerprint([args.db, args.metatft]) if args.if_changed else None
+    fp = (refresh.fingerprint([args.db, args.metatft, tactics.path(data_dir, args.rank)])
+          if args.if_changed else None)
     if fp and refresh.unchanged(data_dir, fp):
         print("no new games since the last run")
         return
@@ -101,9 +103,13 @@ def cmd_academy(args, db, data_dir):
     out_dir = Path(data_dir) / "reports"
     summary = rounds.across(games, ref)
     summary["habits"] = habits.habits(games, ref, names)
+    stats = tactics.load(data_dir, args.rank)
+    grades = {t["match_id"]: tactics.grade(t, stats) for t in games}
+    summary["tactics"] = tactics.across([(t, grades[t["match_id"]]) for t in games])
     report.write_across(out_dir, summary)
     for t in games[-args.last:] if args.last else games:
         analysis = rounds.analyze(t, ref, names)
+        analysis["tactics"] = grades[t["match_id"]]
         path = report.write_rounds(out_dir, t, analysis, ref, names)
         top = analysis["findings"][0]["title"] if analysis["findings"] else "nothing stood out"
         print(f"{t['match_id']}: {report.ordinal(t['placement'])} place -> {top}")
@@ -111,6 +117,11 @@ def cmd_academy(args, db, data_dir):
     print(f"index: {out_dir / 'index.html'}")
     if fp:
         refresh.mark(data_dir, fp)
+
+
+def cmd_stats(args, db, data_dir):
+    if not tactics.refresh(data_dir, args.rank, max_age_h=args.max_age_hours):
+        sys.exit(1)
 
 
 def cmd_status(args, db, data_dir):
@@ -140,12 +151,17 @@ def main(argv=None):
     a.add_argument("--last", type=int, default=0, help="only the N most recent games (0 = all)")
     a.add_argument("--if-changed", action="store_true",
                    help="do nothing when no recorder file changed since the last run (for the auto-refresh)")
+    a.add_argument("--rank", choices=sorted(tactics.RANKS), default="diamond",
+                   help="which tactics.tools stats grade your board (from the stats command's cache)")
+    st = sub.add_parser("stats")
+    st.add_argument("--rank", choices=sorted(tactics.RANKS), default="diamond")
+    st.add_argument("--max-age-hours", type=float, default=tactics.MAX_AGE_H)
     args = ap.parse_args(argv)
 
     data_dir = Path(args.data_dir)
     db = DB(data_dir / "tft.db")
     try:
-        {"sync": cmd_sync, "coach": cmd_coach, "status": cmd_status,
+        {"sync": cmd_sync, "coach": cmd_coach, "status": cmd_status, "stats": cmd_stats,
          "academy": cmd_academy, "rounds": cmd_academy}[args.cmd](args, db, data_dir)
     except RiotAuthError as e:
         sys.exit(str(e))

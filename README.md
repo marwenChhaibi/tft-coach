@@ -57,6 +57,14 @@ container, which exits in about 2 s unless a recorder saved a new game. Last out
 `data/refresh-last.log`. Rebuild the image after a code change. Details and removal:
 `docs/changes/2026-12-21-auto-refresh.md`.
 
+### tactics.tools stats
+
+`docker run --rm -v "$PWD/data:/data" tft-coach stats` downloads tactics.tools' Diamond+ unit
+and item stats (last two days of ranked games) into `data/tactics/`, at most every 12 hours.
+`rounds` then grades each Set 19 final board: unit average place and whether your items are on
+the unit's most-built list. The auto-refresh runs it first. Details:
+`docs/changes/2026-12-21-tactics-tools.md`.
+
 ## How findings are computed
 
 For your game the coach finds top-player boards on the same patch with the same

@@ -9,7 +9,7 @@ import type {
 } from "../api/types";
 import { RAW_GAMES } from "./raw";
 import { AUGMENTS, ITEMS, SET18_UNITS, SET19_UNITS, type PoolUnit } from "./pools";
-import { globalStats } from "./global";
+import { globalStats, rankStats } from "./global";
 import { REAL_BOARD, REAL_DEBRIEF, REAL_FINDINGS, REAL_ID, REAL_ROUNDS } from "./real-game";
 import { PLAN } from "./plan";
 import habits from "./habits.json";
@@ -609,6 +609,7 @@ export function route(url: string): unknown {
     case "/api/profile": return profile(set);
     case "/api/meta": return meta(set);
     case "/api/global": return globalStats();
+    case "/api/global/ranks": return rankStats();
     case "/api/lobby": return lobby(set);
     case "/api/comps": return comps(set);
     case "/api/traits": return traits(set);

@@ -123,11 +123,13 @@ biggest gaps in words, and when the big roll-down happens. Details:
 
 http://127.0.0.1:8780/stats shows what wins for all players in the current set, not only for you: the
 strongest boards at each level and what usually comes next, what two components make and who wants it, the
-best components and items for each champion, and every comp, at your rank or any other, with the ones that
-might work as well. The
+best components and items for each champion, every comp, and every unit, item and trait, at your rank or any
+other, with the comps that
+might work as well. Units, items and traits come from the collector below. The
 `global_stats` job (network, at most every 12 h, run by the auto-refresh) reads MetaTFT's public comp
 statistics, one request a second, into `data/global/stats.json`. Details:
-`docs/changes/2026-12-22-stats-tab.md` and `docs/changes/2026-12-22-stats-rank-view.md`.
+`docs/changes/2026-12-22-stats-tab.md`, `docs/changes/2026-12-22-stats-rank-view.md` and
+`docs/changes/2026-12-22-stats-units-items-traits-by-rank.md`.
 
 ### All sources in one database
 

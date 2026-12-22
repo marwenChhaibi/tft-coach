@@ -1,5 +1,5 @@
 // /api/global in the backend's shape (backend/app/global_stats.py), generated from the sample pools.
-import type { GlobalStats } from "../api/global";
+import type { GlobalStats, RankResult, RankStats } from "../api/global";
 import { ITEMS, SET19_UNITS } from "./pools";
 
 const COMPONENTS = ["B.F. Sword", "Chain Vest", "Giant's Belt", "Needlessly Large Rod", "Negatron Cloak", "Recurve Bow", "Sparring Gloves", "Tear of the Goddess"];
@@ -52,5 +52,31 @@ export function globalStats(): GlobalStats {
     })),
     units: Object.fromEntries(SET19_UNITS.map((u) => [u.name, { ...ref(u.name), cost: u.cost }])),
     items: Object.fromEntries([...ITEMS, ...COMPONENTS].map((n) => [n, ref(n)])),
+  };
+}
+
+/** /api/global/ranks in the backend's shape (backend/app/rank_stats.py). In Gold the order is turned round. */
+export function rankStats(): RankStats {
+  const per = (n: number) => ({ units: n, items: n * 0.8, traits: n * 0.9 });
+  const line = (i: number, of: number): Record<string, RankResult> => {
+    const res = (avg: number, games: number, boards: number): RankResult => ({
+      games, per_board: Math.round((games / boards) * 1e4) / 1e4, avg: Math.round(avg * 100) / 100, top4: 0.6 - i * 0.005, win: 0.15 - i * 0.002,
+    });
+    return {
+      all: res(4 + i * 0.03, 200000 - i * 4000, 900000), GOLD: res(4 + (of - i) * 0.03, 90000 - i * 2000, 400000),
+      PLATINUM: res(3.9 + i * 0.03, 60000 - i * 1500, 300000),
+      MASTER: i ? { games: 700, per_board: 0.07, avg: null, top4: null, win: null } : res(4.2, 3000, 10000),
+    };
+  };
+  const traits = [...new Set(SET19_UNITS.flatMap((u) => u.traits))].flatMap((name, t) => [1, 2].map((step) => ({
+    ...ref(name), key: `${name}_${step}`, step, steps: 2, units: t % 2 ? null : step * 2, style: t % 2 ? null : step, at: line(t * 2 + 2 - step, 20),
+  })));
+  return {
+    set: 19, patch: "19.2b", days: 3, source: "MetaTFT", min_games: 1000, boards: per(900000), your_rank: "PLATINUM", fetched_at: "2026-12-22T08:00:00+00:00",
+    ranks: [{ id: "GOLD", label: "Gold", boards: per(400000) }, { id: "PLATINUM", label: "Platinum", boards: per(300000) }, { id: "MASTER", label: "Master and up", boards: per(10000) }],
+    units: SET19_UNITS.map((u, i) => ({ ...ref(u.name), key: u.name, cost: u.cost, at: line(i, SET19_UNITS.length) })),
+    items: [...ITEMS.map((n, i) => ({ ...ref(n), key: n, group: "normal" as const, at: line(i, ITEMS.length) })),
+      { ...ref("KDA Emblem"), key: "KDA Emblem", group: "emblem" as const, at: line(0, 1) }],
+    traits,
   };
 }

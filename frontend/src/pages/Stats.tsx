@@ -4,13 +4,15 @@ import { useApi } from "../api/client";
 import type { AtRank, Board, ChampionStat, Gain, GlobalComp, GlobalStats, Holder, LevelBoards } from "../api/global";
 import { Async, Banner, Card, type Column, DataTable, Empty, ItemIcon, ItemRow, Tabs, UnitAvatar, UnitName } from "../components/ui";
 import { fmtDay, fmtPct, fmtPlace, prettyId } from "../format";
+import { ByRank, RankPicker, count, pickRank } from "./StatsByRank";
 
-type Tab = "levels" | "components" | "champions" | "comps";
+type Tab = "levels" | "components" | "champions" | "comps" | "ranks";
 const TABS: { value: Tab; label: string }[] = [
   { value: "levels", label: "Best boards by level" },
   { value: "components", label: "Components" },
   { value: "champions", label: "Champions" },
   { value: "comps", label: "Comps" },
+  { value: "ranks", label: "Units, items, traits" },
 ];
 const PAGE = 12;
 /** A component on this share of a champion's boards is simply part of the build: its gain is near 0 by design. */
@@ -34,7 +36,7 @@ export function StatsPage() {
         <p className="sub">What wins for everybody{state.data?.set ? ` in Set ${state.data.set}` : ""}, not only in your games.</p>
       </div>
       <Tabs label="Show" value={tab} onChange={(t) => go({ tab: t })} options={TABS} />
-      <Async state={state}>
+      {tab === "ranks" ? <ByRank kind={params.get("kind")} rank={params.get("rank")} go={go} /> : <Async state={state}>
         {(d) => d.set == null ? <Empty>No numbers yet. They are read from MetaTFT in the background, twice a day.</Empty> : (
           <div className="page">
             <p className="meta-sources muted small">
@@ -47,7 +49,7 @@ export function StatsPage() {
             {tab === "comps" && <CompsTab d={d} picked={params.get("comp")} rank={params.get("rank")} go={go} />}
           </div>
         )}
-      </Async>
+      </Async>}
     </div>
   );
 }
@@ -58,7 +60,6 @@ type View = { d: GlobalStats; go: Go };
 const unitOf = (d: GlobalStats, id: string) => d.units[id] ?? { id, name: prettyId(id), icon: null };
 const itemOf = (d: GlobalStats, id: string) => d.items[id] ?? { id, name: prettyId(id), icon: null };
 const itemsOf = (d: GlobalStats, ids: string[]) => ids.map((i) => itemOf(d, i));
-const count = (n: number) => n.toLocaleString("en-GB");
 const byName = (d: GlobalStats) => (a: string, b: string) => unitOf(d, a).name.localeCompare(unitOf(d, b).name);
 const byCost = (d: GlobalStats) => (a: string, b: string) =>
   ((d.units[a]?.cost ?? 9) - (d.units[b]?.cost ?? 9)) || byName(d)(a, b);
@@ -348,8 +349,7 @@ const resultAt = (c: GlobalComp, rank: string): AtRank =>
 function CompsTab({ d, picked, rank: asked, go }: View & { picked: string | null; rank: string | null }) {
   const [filter, setFilter] = useState<"all" | "quiet">("all");
   const [champion, setChampion] = useState("");
-  const known = asked === "all" || d.ranks.some((r) => r.id === asked);
-  const rank = known ? asked! : d.your_rank ?? "all";
+  const rank = pickRank(d, asked);
   const label = d.ranks.find((r) => r.id === rank)?.label;
   const at = (c: GlobalComp) => resultAt(c, rank);
   const rows = d.comps.filter((c) => (filter === "all" || at(c).less_played) && (!champion || c.units.includes(champion)));
@@ -370,15 +370,7 @@ function CompsTab({ d, picked, rank: asked, go }: View & { picked: string | null
       <Card title={label ? `Every comp, best first in ${label}` : "Every comp, best first"}
         sub={label && "Compare comps with each other here, not with the all ranks numbers: MetaTFT counts more days by rank, so part of it can be older than the last balance change."}>
         <div className="filters">
-          {!!d.ranks.length && (
-            <label className="field">
-              <span>Rank</span>
-              <select value={rank} onChange={(e) => go({ rank: e.target.value })}>
-                <option value="all">All ranks</option>
-                {d.ranks.map((r) => <option key={r.id} value={r.id}>{r.label}{r.id === d.your_rank ? " (yours)" : ""}</option>)}
-              </select>
-            </label>
-          )}
+          <RankPicker d={d} rank={rank} go={go} />
           <Tabs label="Comps" value={filter} onChange={setFilter} options={[{ value: "all", label: "All" }, { value: "quiet", label: "Less played, still strong" }]} />
           <ChampionSelect d={d} label="With" value={champion} ids={d.comps.flatMap((c) => c.units)} onChange={setChampion} />
         </div>

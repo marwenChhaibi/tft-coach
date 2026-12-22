@@ -21,7 +21,7 @@ from tftcoach import academy, challengers, debrief, habits, lobby, patchdata, pl
 from tftcoach.db import DB
 from tftcoach.riot import RANKED_TFT_QUEUE as RANKED
 
-from . import global_stats, loader, meta, stats
+from . import global_stats, loader, meta, rank_stats, stats
 from .icons import Icons
 from .traits import TraitModel, from_riot
 
@@ -121,7 +121,7 @@ class State:
         self.ref = academy.benchmark(timelines) if timelines else {}
         self.store = store if store is not None else challengers.load(self.data_dir)
         self.boards = (_read_json(Path(self.data_dir) / "challengers" / "boards.json", {}) or {}).get("games") or {}
-        self._meta, self._lobby, self._global = {}, {}, None
+        self._meta, self._lobby, self._global, self._ranks = {}, {}, None, None
         self.riot_lobby = {}     # match_id -> lobby game from tft.db, for your matches only
         rarity = {}              # unit -> Riot rarity, prices the lobby units your boards never had
 
@@ -371,6 +371,27 @@ class State:
                 "comps": [], "ranks": [], "your_rank": None, "units": {}, "items": {}}
             self._global = {**out, "fetched_at": _iso(raw.get("fetched_at")), "error": raw.get("error")}
         return self._global
+
+    def rank_stats(self):
+        """GET /api/global/ranks (app/rank_stats.py), read again when the collector has written the database.
+        While it is writing, the last answer stays."""
+        p = rank_stats.path(self.data_dir)
+        try:
+            stamp = p.stat().st_mtime_ns
+        except OSError:
+            return rank_stats.EMPTY
+        if self._ranks is None or self._ranks[0] != stamp:
+            try:
+                rows = rank_stats.read(p)
+            except sqlite3.Error as e:
+                log.warning("collect.db not readable now: %s", e)
+                return self._ranks[1] if self._ranks else rank_stats.EMPTY
+            rk = _read_json(Path(self.data_dir) / "profile" / "rank.json", {}) or {}
+            model = self.models.get(rows[0]["set_number"]) if rows else None
+            out = rank_stats.view(rows, lambda kind, i: self._unit(i) if kind == "unit" else self.named(kind, i),
+                                  (rk.get("rank") or {}).get("tier"), model.breakpoints if model else None)
+            self._ranks = (stamp, {**out, "fetched_at": _iso(out["fetched_at"])})
+        return self._ranks[1]
 
     # --- lobby --------------------------------------------------------------
     def lobby_games(self, set_n):

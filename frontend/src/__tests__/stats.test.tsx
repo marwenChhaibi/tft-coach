@@ -5,6 +5,7 @@ import { resetMode } from "../api/client";
 import { globalStats } from "../mocks/global";
 import { route } from "../mocks/build";
 import { fmtGain, styleText } from "../pages/Stats";
+import { fmtShare } from "../pages/StatsByRank";
 
 const Where = () => <output data-testid="where">{useLocation().search}</output>;
 const renderAt = (url: string) => render(
@@ -91,5 +92,40 @@ describe("stats page", () => {
   it("wording", () => {
     expect([fmtGain(0.254), fmtGain(-0.1), fmtGain(0.001)]).toEqual(["+0.25", "−0.10", "0.00"]);
     expect([styleText("lvl 6"), styleText("Fast 8"), styleText(null)]).toEqual(["Roll at level 6", "Fast 8", "—"]);
+  });
+
+  it("units at your rank: opens on yours, another rank changes the order, small samples stay last", async () => {
+    renderAt("/stats?tab=ranks");
+    const rows = () => within(screen.getByRole("table", { name: "Units by rank" })).getAllByRole("row").slice(1).map((r) => r.textContent ?? "");
+    expect(await screen.findByLabelText("Rank")).toHaveValue("PLATINUM");
+    expect(rows()[0]).toContain("Jinx");
+    expect(rows()[0]).toContain("3.90");
+    fireEvent.change(screen.getByLabelText("Rank"), { target: { value: "GOLD" } });
+    await waitFor(() => expect(rows()[0]).not.toContain("Jinx"));
+    expect(where()).toContain("rank=GOLD");
+    fireEvent.change(screen.getByLabelText("Rank"), { target: { value: "MASTER" } });
+    await waitFor(() => expect(rows()[0]).toContain("Jinx"));
+    expect(rows()[1]).toContain("Too few boards");
+    fireEvent.change(screen.getByLabelText("Cost"), { target: { value: "1" } });
+    expect(rows().some((r) => r.includes("Garen"))).toBe(true);
+    expect(rows().some((r) => r.includes("Jinx"))).toBe(false);
+  });
+
+  it("items and traits at your rank: kinds of items apart, steps named only as far as known", async () => {
+    renderAt("/stats?tab=ranks&kind=items");
+    const items = await screen.findByRole("table", { name: "Items by rank" });
+    expect(within(items).getByText("Infinity Edge")).toBeInTheDocument();
+    expect(within(items).queryByText("KDA Emblem")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Show", { selector: "select" }), { target: { value: "emblem" } });
+    expect(within(items).getByText("KDA Emblem")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Traits" }));
+    const traits = await screen.findByRole("table", { name: "Traits by rank" });
+    expect(where()).toContain("kind=traits");
+    expect(within(traits).getByText("KDA 4")).toBeInTheDocument();
+    expect(screen.getByText(/270,000 boards in Platinum/)).toBeInTheDocument(); // traits have their own count
+    expect([fmtShare(0.0003), fmtShare(0.0864)]).toEqual(["<0.1%", "8.6%"]);
+    expect(within(traits).getByText("Sniper, step 2 of 2")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search traits"), { target: { value: "sniper" } });
+    expect(within(traits).getAllByRole("row")).toHaveLength(3);
   });
 });

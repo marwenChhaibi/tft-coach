@@ -50,3 +50,21 @@ export interface GlobalStats {
   ranks: { id: string; label: string; games: number }[]; your_rank: string | null;
   units: Record<string, GlobalUnit>; items: Record<string, Ref>;
 }
+
+/** One unit, item or trait at one rank. avg, top4 and win are null under min_games boards. */
+export interface RankResult { games: number; per_board: number; avg: number | null; top4: number | null; win: number | null }
+export interface RankRow extends Ref { key: string; at: Record<string, RankResult> }
+export interface RankUnit extends RankRow { cost?: number | null }
+export type ItemGroup = "normal" | "emblem" | "artifact" | "radiant" | "tactician";
+export interface RankItem extends RankRow { group: ItemGroup }
+/** units is null when it is not certain how many champions this step needs. */
+export interface RankTrait extends RankRow { step: number; steps: number; units: number | null; style: number | null }
+
+/** Boards counted: not the same number for units, items and traits. */
+export type KindBoards = Record<"units" | "items" | "traits", number>;
+
+export interface RankStats {
+  set: number | null; patch: string | null; days: number | null; source: string; min_games: number; boards: KindBoards;
+  ranks: { id: string; label: string; boards: KindBoards }[]; your_rank: string | null; fetched_at: string | null;
+  units: RankUnit[]; items: RankItem[]; traits: RankTrait[];
+}

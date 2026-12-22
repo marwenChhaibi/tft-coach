@@ -133,6 +133,11 @@ def create_app(holder: Holder | None = None, watch=True):
         """Everybody's games on the current set: strongest boards per level, components, champions, comps."""
         return st(request).global_stats()
 
+    @app.get("/api/global/ranks")
+    def global_ranks(request: Request):
+        """Every unit, item and trait at each rank: average place, top 4, wins, how often it is played."""
+        return st(request).rank_stats()
+
     @app.get("/api/lobby")
     def lobby_(request: Request, set: str | None = Query(None)):
         s = st(request)

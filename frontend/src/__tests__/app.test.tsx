@@ -3,7 +3,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import App from "../App";
 import { resetMode } from "../api/client";
 import { DataTable } from "../components/ui";
-import { Quiz } from "../pages/Prepare";
+import { Quiz } from "../pages/Improve";
 
 function Where() {
   const l = useLocation();
@@ -22,18 +22,68 @@ function renderAt(url: string) {
 beforeEach(() => resetMode("mock"));
 
 describe("app on sample data", () => {
-  it("lands on the profile for the newest set", async () => {
+  it("lands on Home for the newest set: where you stand, last games, one thing to work on", async () => {
     renderAt("/");
     expect(await screen.findByText("49", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText(/Sample data/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Profile" })).toHaveClass("on");
-    expect(screen.getByText("Your top advice")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Home" })).toHaveClass("on");
     expect(screen.getByText("Gold II")).toBeInTheDocument();
+    expect(screen.getByText("Work on this")).toBeInTheDocument();
     expect(screen.getAllByText(/costs ~0.62 places/)).toHaveLength(1);
-    // a comp in "What works" is not repeated in "What costs you"
-    const works = within(screen.getByRole("table", { name: "What works" })).queryAllByRole("row").map((r) => r.textContent);
+    // only the costliest habit is open, the others wait behind a labelled fold
+    const fold = screen.getByText(/more things? that cost you places/).closest("details")!;
+    expect(fold.open).toBe(false);
+    expect(fold).not.toHaveTextContent(/costs ~0.62 places/);
+    const last = screen.getByRole("heading", { name: "Last games" }).closest(".card") as HTMLElement;
+    expect((await within(last).findAllByRole("listitem")).length).toBeLessThanOrEqual(5);
+  });
+
+  it("a comp in What works is not repeated in What costs you", async () => {
+    renderAt("/mine");
+    const works = within(await screen.findByRole("table", { name: "What works" }, { timeout: 5000 })).queryAllByRole("row").map((r) => r.textContent);
     const costs = within(screen.getByRole("table", { name: "What costs you" })).queryAllByRole("row").slice(1).map((r) => r.textContent);
+    expect(works.length).toBeGreaterThan(1);
     expect(costs.filter((t) => works.includes(t))).toEqual([]);
+  });
+
+  it("the menu has two sides and shows only the pages of the one you are on", async () => {
+    renderAt("/?set=18");
+    const nav = await screen.findByRole("navigation");
+    const labels = () => within(nav).getAllByRole("link").map((a) => a.getAttribute("aria-label") ?? a.textContent);
+    expect(labels()).toEqual(["You", "Meta", "Home", "Games", "My comps & units", "Improve"]);
+    fireEvent.click(within(nav).getByRole("link", { name: "Meta" }));
+    expect(labels()).toEqual(["You", "Meta", "Comps", "Units & items", "Openers & boards", "Your lobbies"]);
+    expect(screen.getByTestId("where").textContent).toBe("/meta?set=18");
+    expect(within(nav).getByRole("link", { name: "Meta" })).toHaveAttribute("aria-current", "true");
+    fireEvent.click(within(nav).getByRole("link", { name: "Units & items" }));
+    expect(within(nav).getByRole("link", { name: "Comps" })).not.toHaveClass("on");
+    expect(within(nav).getByRole("link", { name: "Units & items" })).toHaveClass("on");
+  });
+
+  it("old addresses open their new page and keep the rest of the address", async () => {
+    for (const [from, to] of [
+      ["/overview?set=18", "/games?set=18&tab=trends"],
+      ["/units?set=18", "/mine?set=18&tab=units"],
+      ["/items", "/mine?tab=items"],
+      ["/comps", "/mine?tab=comps"],
+      ["/comps?tab=traits&set=18", "/mine?tab=traits&set=18"],
+      ["/challengers", "/improve?tab=challengers"],
+      ["/prepare", "/improve?tab=plan"],
+      ["/prepare?tab=quiz", "/improve?tab=quiz"],
+      ["/lobby?set=19", "/meta/lobby?set=19"],
+      ["/stats", "/meta/boards?tab=levels"],
+      ["/stats?level=9", "/meta/boards?level=9&tab=levels"],
+      ["/stats?tab=components&component=x", "/meta/units?tab=components&component=x"],
+      ["/stats?tab=champions", "/meta/units?tab=champions"],
+      ["/stats?tab=ranks&kind=items&rank=GOLD", "/meta/units?tab=ranks&kind=items&rank=GOLD"],
+      ["/stats?tab=comps&comp=1", "/meta?tab=everyone&comp=1"],
+      ["/meta?tab=openers", "/meta/boards?tab=openers"],
+      ["/meta?tab=items", "/meta/units?tab=holders"],
+    ]) {
+      const { unmount } = renderAt(from);
+      await waitFor(() => expect(screen.getByTestId("where").textContent).toBe(to));
+      unmount();
+    }
   });
 
   it("the set picker puts the set in the URL and refilters", async () => {
@@ -44,7 +94,7 @@ describe("app on sample data", () => {
     await waitFor(() => expect(screen.getByTestId("where").textContent).toContain("set=18"));
     expect(await screen.findByText("48")).toBeInTheDocument();
     // nav links keep the chosen set
-    expect(screen.getByRole("link", { name: "Units" }).getAttribute("href")).toContain("set=18");
+    expect(screen.getByRole("link", { name: "Games" }).getAttribute("href")).toContain("set=18");
   });
 
   it("All sets asks the API for set=all (no set would mean the newest set only)", async () => {

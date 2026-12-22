@@ -1,31 +1,32 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { useApi } from "../api/client";
 import type { Habit, Habits, Plan, QuizQuestion } from "../api/types";
 import { LineChart } from "../charts/LineChart";
 import { Legend, PlaceDots } from "../charts/RowCharts";
-import { Async, Card, ChartCard, DataTable, Empty, Tabs, UnitName } from "../components/ui";
+import { Async, Card, ChartCard, DataTable, Empty, Page, Tabs, UnitName } from "../components/ui";
 import { fmtDay, fmtPct, fmtPlace } from "../format";
+import { useTab } from "../state/routes";
 import { QLink, useSet } from "../state/set";
+import { ChallengersTab } from "./Challengers";
 
-type Tab = "plan" | "quiz" | "habits";
+type Tab = "plan" | "habits" | "challengers" | "quiz";
+const TABS: { value: Tab; label: string }[] = [
+  { value: "plan", label: "Plan" },
+  { value: "habits", label: "All habits" },
+  { value: "challengers", label: "You vs challengers" },
+  { value: "quiz", label: "Quiz" },
+];
 
-export function PreparePage() {
-  const [params, setParams] = useSearchParams();
-  const raw = params.get("tab");
-  const tab: Tab = raw === "quiz" || raw === "habits" ? raw : "plan";
-  const choose = (t: Tab) => { const p = new URLSearchParams(params); p.set("tab", t); setParams(p); };
+export function ImprovePage() {
+  const { tab, choose } = useTab(TABS);
   return (
-    <div className="page">
-      <div className="page-head">
-        <h1>Plan & practice</h1>
-        <p className="sub">Read before you queue: the habits that cost you most, what wins right now, and a short quiz.</p>
-      </div>
-      <Tabs label="Section" value={tab} onChange={choose} options={[
-        { value: "plan", label: "Plan" }, { value: "quiz", label: "Quiz" }, { value: "habits", label: "Habits" },
-      ]} />
-      {tab === "plan" ? <PlanTab /> : tab === "quiz" ? <QuizTab /> : <HabitsTab />}
-    </div>
+    <Page title="Improve" sub="Read before you queue: what costs you places, and what to do about it.">
+      <Tabs label="Section" value={tab} onChange={choose} options={TABS} />
+      {tab === "plan" && <PlanTab />}
+      {tab === "habits" && <HabitsTab />}
+      {tab === "challengers" && <ChallengersTab />}
+      {tab === "quiz" && <QuizTab />}
+    </Page>
   );
 }
 
@@ -52,11 +53,6 @@ function PlanView({ p }: { p: Plan }) {
   return (
     <>
       <AllGamesNote games={p.games} />
-      <p className="lead">
-        Your habits and comps: all {p.games ? `${p.games} ` : ""}of your games, every set. What wins: Set {p.set ?? "?"}, from{" "}
-        {p.boards.toLocaleString("en")} top-player boards in {p.matches.toLocaleString("en")} matches
-        {p.end ? `, up to ${fmtDay(p.end, true)}` : ""}.
-      </p>
       <h2 className="section">Three things for the next game</h2>
       {p.habits.length ? (
         <div className="habit-cards">
@@ -97,34 +93,49 @@ function PlanView({ p }: { p: Plan }) {
             ]} />
         </Card>
       </div>
-      <h2 className="section">What wins right now</h2>
-      <div className="comp-cards">
-        {p.comps.map((c) => (
-          <Card key={c.carry} className="comp-card"
-            title={<UnitName id={c.carry} name={c.label} icon={c.carry_icon} />}
-            sub={`${c.boards} boards · ${fmtPct(c.share, 0)} of the lobby`}>
-            <dl className="kv">
-              <div><dt>Avg place</dt><dd>{fmtPlace(c.place)}</dd></div>
-              <div><dt>Top 4</dt><dd>{fmtPct(c.top4)}</dd></div>
-              <div><dt>Level</dt><dd>{c.level?.toFixed(1) ?? "—"}</dd></div>
-              <div><dt>Wider ladder</dt><dd title="tactics.tools average place, all ranks">{fmtPlace(c.wide)}</dd></div>
-            </dl>
-            <h3>Carry items</h3>
-            <ul className="item-bars">
-              {c.items.map(([name, share]) => (
-                <li key={name}>
-                  <span>{name}</span>
-                  <span className="bar-track"><span className="bar" style={{ width: `${share * 100}%` }} /></span>
-                  <span className="num">{fmtPct(share)}</span>
-                </li>
-              ))}
-            </ul>
-            <h3>Played with</h3>
-            <p className="units">{c.units.join(" · ")}</p>
-          </Card>
-        ))}
-      </div>
+      <p><QLink className="more-link" to="/meta">What wins right now is on the Meta side →</QLink></p>
     </>
+  );
+}
+
+/** What top players win with, one card per carry (the plan's own count of their final boards). */
+export function CarryCards() {
+  const s = useApi<Plan>("/api/plan");
+  return (
+    <Async state={s}>{(p) => (
+      <>
+        <p className="muted small">
+          Set {p.set ?? "?"}, from {p.boards.toLocaleString("en")} top-player boards in {p.matches.toLocaleString("en")} matches
+          {p.end ? `, up to ${fmtDay(p.end, true)}` : ""}.
+        </p>
+        <div className="comp-cards">
+          {p.comps.map((c) => (
+            <Card key={c.carry} className="comp-card"
+              title={<UnitName id={c.carry} name={c.label} icon={c.carry_icon} />}
+              sub={`${c.boards} boards · ${fmtPct(c.share, 0)} of the lobby`}>
+              <dl className="kv">
+                <div><dt>Avg place</dt><dd>{fmtPlace(c.place)}</dd></div>
+                <div><dt>Top 4</dt><dd>{fmtPct(c.top4)}</dd></div>
+                <div><dt>Level</dt><dd>{c.level?.toFixed(1) ?? "—"}</dd></div>
+                <div><dt>Wider ladder</dt><dd title="tactics.tools average place, all ranks">{fmtPlace(c.wide)}</dd></div>
+              </dl>
+              <h3>Carry items</h3>
+              <ul className="item-bars">
+                {c.items.map(([name, share]) => (
+                  <li key={name}>
+                    <span>{name}</span>
+                    <span className="bar-track"><span className="bar" style={{ width: `${share * 100}%` }} /></span>
+                    <span className="num">{fmtPct(share)}</span>
+                  </li>
+                ))}
+              </ul>
+              <h3>Played with</h3>
+              <p className="units">{c.units.join(" · ")}</p>
+            </Card>
+          ))}
+        </div>
+      </>
+    )}</Async>
   );
 }
 

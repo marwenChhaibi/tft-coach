@@ -19,19 +19,16 @@ const METRICS: { key: keyof RoundAvg; label: string; dp: number; domain?: [numbe
   { key: "hp", label: "Health", dp: 0, domain: [0, 100] },
 ];
 
-export function ChallengersPage() {
+export function ChallengersTab() {
   const { path } = useSet();
   const s = useApi<Challengers>(path("/api/challengers"));
   return (
-    <div className="page">
-      <div className="page-head">
-        <h1>You vs challengers</h1>
-        <p className="sub">Your games against top-4 finishes of Challenger players, round by round.</p>
-      </div>
+    <>
+      <p className="muted">Your games against top-4 finishes of Challenger players, round by round.</p>
       <Async state={s}>{(c) => (c.games ? <View c={c} /> : (
         <Card><Empty>No challenger games fetched yet. Run the coach's challengers step, then come back.</Empty></Card>
       ))}</Async>
-    </div>
+    </>
   );
 }
 

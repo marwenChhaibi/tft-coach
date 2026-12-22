@@ -3,11 +3,11 @@ import { useApi } from "../api/client";
 import type { ItemGroup, RankItem, RankRow, RankStats, RankTrait, RankUnit } from "../api/global";
 import { Async, Card, type Column, DataTable, Empty, IconName, Tabs, UnitName } from "../components/ui";
 import { fmtDay, fmtPct, fmtPlace } from "../format";
+import type { Go } from "../state/routes";
 
 export const count = (n: number) => n.toLocaleString("en-GB");
 
 type Ranked = { ranks: { id: string; label: string }[]; your_rank: string | null };
-type Go = (next: Record<string, string>) => void;
 
 /** The rank asked for in the address, else yours, else all ranks. */
 export const pickRank = (d: Ranked, asked: string | null) =>

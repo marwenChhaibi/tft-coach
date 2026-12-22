@@ -1,35 +1,37 @@
-import { NavLink, Route, Routes } from "react-router-dom";
+import { useEffect, useRef } from "react";
+import { Link, NavLink, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import { useMode } from "./api/client";
 import { Banner } from "./components/ui";
+import { Moved, MovedStats } from "./state/routes";
 import { ALL, SetsProvider, setParam, useCarry, useSet } from "./state/set";
 import { ThemeToggle } from "./state/theme";
 import { fmtDay } from "./format";
-import { Overview } from "./pages/Overview";
+import { ProfilePage } from "./pages/Profile";
 import { GamesPage } from "./pages/Games";
 import { GamePage } from "./pages/Game";
-import { UnitsPage } from "./pages/Units";
-import { ItemsPage } from "./pages/Items";
-import { ProfilePage } from "./pages/Profile";
+import { MinePage } from "./pages/Mine";
+import { ImprovePage } from "./pages/Improve";
 import { MetaPage } from "./pages/Meta";
-import { StatsPage } from "./pages/Stats";
+import { MetaUnitsPage } from "./pages/MetaUnits";
+import { MetaBoardsPage } from "./pages/MetaBoards";
 import { LobbyPage } from "./pages/Lobby";
-import { CompsPage } from "./pages/Comps";
-import { ChallengersPage } from "./pages/Challengers";
-import { PreparePage } from "./pages/Prepare";
 
-const NAV = [
-  { to: "/", label: "Profile", end: true },
-  { to: "/meta", label: "Meta" },
-  { to: "/stats", label: "Stats" },
-  { to: "/lobby", label: "Lobby" },
-  { to: "/overview", label: "Overview" },
-  { to: "/games", label: "Games" },
-  { to: "/units", label: "Units" },
-  { to: "/items", label: "Items" },
-  { to: "/comps", label: "Comps & traits" },
-  { to: "/challengers", label: "You vs challengers" },
-  { to: "/prepare", label: "Plan & practice" },
-];
+type Side = "you" | "meta";
+/** Two sides: your own games, and what everybody plays. Each page answers one question. */
+const NAV: Record<Side, { to: string; label: string; hint: string; end?: boolean }[]> = {
+  you: [
+    { to: "/", label: "Home", hint: "Where you stand, what to work on", end: true },
+    { to: "/games", label: "Games", hint: "Every game and your trends" },
+    { to: "/mine", label: "My comps & units", hint: "What works for you" },
+    { to: "/improve", label: "Improve", hint: "Plan, habits, quiz" },
+  ],
+  meta: [
+    { to: "/meta", label: "Comps", hint: "What to play now", end: true },
+    { to: "/meta/units", label: "Units & items", hint: "What is strong, and on whom" },
+    { to: "/meta/boards", label: "Openers & boards", hint: "Best start, best board per level" },
+    { to: "/meta/lobby", label: "Your lobbies", hint: "What the others in your games play" },
+  ],
+};
 
 function SetPicker() {
   const { sets, value, choose, info } = useSet();
@@ -50,15 +52,39 @@ function SetPicker() {
 
 function Nav() {
   const carry = useCarry();
+  const { pathname } = useLocation();
+  const side: Side = /^\/meta(\/|$)/.test(pathname) ? "meta" : "you";
   return (
     <nav className="nav" aria-label="Screens">
-      {NAV.map((n) => (
-        <NavLink key={n.to} to={`${n.to}${carry}`} end={n.end} className={({ isActive }) => (isActive ? "on" : undefined)}>
-          {n.label}
-        </NavLink>
-      ))}
+      <div className="sides">
+        {([["you", "/", "You"], ["meta", "/meta", "Meta"]] as const).map(([key, to, label]) => (
+          <Link key={key} to={`${to}${carry}`} className={key === side ? "on" : undefined} aria-current={key === side ? "true" : undefined}>{label}</Link>
+        ))}
+      </div>
+      <div className="nav-links">
+        {NAV[side].map((n) => (
+          <NavLink key={n.to} to={`${n.to}${carry}`} end={n.end} aria-label={n.label} aria-describedby={`hint-${n.to}`}
+            className={({ isActive }) => (isActive ? "on" : undefined)}>
+            {n.label}
+            <small id={`hint-${n.to}`}>{n.hint}</small>
+          </NavLink>
+        ))}
+      </div>
     </nav>
   );
+}
+
+/** A new page starts at its top. Going back, or a new choice on the same page, keeps the position. */
+function ScrollTop() {
+  const { pathname } = useLocation();
+  const type = useNavigationType();
+  const last = useRef(pathname);
+  useEffect(() => {
+    if (last.current === pathname) return;
+    last.current = pathname;
+    if (type !== "POP") document.documentElement.scrollTop = 0;
+  }, [pathname, type]);
+  return null;
 }
 
 export default function App() {
@@ -86,19 +112,26 @@ export default function App() {
             </Banner>
           )}
           <main>
+            <ScrollTop />
             <Routes>
               <Route path="/" element={<ProfilePage />} />
-              <Route path="/meta" element={<MetaPage />} />
-              <Route path="/stats" element={<StatsPage />} />
-              <Route path="/lobby" element={<LobbyPage />} />
-              <Route path="/overview" element={<Overview />} />
               <Route path="/games" element={<GamesPage />} />
               <Route path="/games/:id" element={<GamePage />} />
-              <Route path="/units" element={<UnitsPage />} />
-              <Route path="/items" element={<ItemsPage />} />
-              <Route path="/comps" element={<CompsPage />} />
-              <Route path="/challengers" element={<ChallengersPage />} />
-              <Route path="/prepare" element={<PreparePage />} />
+              <Route path="/mine" element={<MinePage />} />
+              <Route path="/improve" element={<ImprovePage />} />
+              <Route path="/meta" element={<MetaPage />} />
+              <Route path="/meta/units" element={<MetaUnitsPage />} />
+              <Route path="/meta/boards" element={<MetaBoardsPage />} />
+              <Route path="/meta/lobby" element={<LobbyPage />} />
+              {/* addresses from before the two sides */}
+              <Route path="/overview" element={<Moved to="/games" tab="trends" />} />
+              <Route path="/units" element={<Moved to="/mine" tab="units" />} />
+              <Route path="/items" element={<Moved to="/mine" tab="items" />} />
+              <Route path="/comps" element={<Moved to="/mine" tab={(t) => t ?? "comps"} />} />
+              <Route path="/challengers" element={<Moved to="/improve" tab="challengers" />} />
+              <Route path="/prepare" element={<Moved to="/improve" tab={(t) => t ?? "plan"} />} />
+              <Route path="/lobby" element={<Moved to="/meta/lobby" />} />
+              <Route path="/stats" element={<MovedStats />} />
               <Route path="*" element={<Banner kind="warning">No such page.</Banner>} />
             </Routes>
           </main>

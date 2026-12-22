@@ -6,18 +6,10 @@ import { Async, Card, DataTable, Empty, Tabs, UnitName } from "../components/ui"
 import { fmtPct, fmtPlace } from "../format";
 import { useSet } from "../state/set";
 
-export function UnitsPage() {
-  const { path, label } = useSet();
+export function UnitsTab() {
+  const { path } = useSet();
   const units = useApi<UnitStat[]>(path("/api/units"));
-  return (
-    <div className="page">
-      <div className="page-head">
-        <h1>Units</h1>
-        <p className="sub">{label}: how you place when a unit is on your final board.</p>
-      </div>
-      <Async state={units}>{(u) => (u.length ? <UnitsView units={u} /> : <Empty>No units in this set yet.</Empty>)}</Async>
-    </div>
-  );
+  return <Async state={units}>{(u) => (u.length ? <UnitsView units={u} /> : <Empty>No units in this set yet.</Empty>)}</Async>;
 }
 
 type Cost = "all" | "1" | "2" | "3" | "4" | "5";

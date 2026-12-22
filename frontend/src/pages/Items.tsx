@@ -6,18 +6,10 @@ import { Async, Card, DataTable, Empty, IconName, Tabs } from "../components/ui"
 import { fmtPct, fmtPlace } from "../format";
 import { useSet } from "../state/set";
 
-export function ItemsPage() {
-  const { path, label } = useSet();
+export function ItemsTab() {
+  const { path } = useSet();
   const items = useApi<ItemStat[]>(path("/api/items"));
-  return (
-    <div className="page">
-      <div className="page-head">
-        <h1>Items</h1>
-        <p className="sub">{label}: how you place when an item is on your final board.</p>
-      </div>
-      <Async state={items}>{(xs) => (xs.length ? <ItemsView items={xs} /> : <Empty>No items recorded in this set yet.</Empty>)}</Async>
-    </div>
-  );
+  return <Async state={items}>{(xs) => (xs.length ? <ItemsView items={xs} /> : <Empty>No items recorded in this set yet.</Empty>)}</Async>;
 }
 
 type Kind = "full" | "component" | "all";

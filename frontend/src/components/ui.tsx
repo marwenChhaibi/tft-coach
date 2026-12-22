@@ -284,5 +284,18 @@ export function ErrorBox({ error }: { error: Error }) {
 export function Async<T>({ state, children }: { state: { data?: T; error?: Error; loading: boolean }; children: (d: T) => ReactNode }) {
   if (state.error) return <ErrorBox error={state.error} />;
   if (state.data === undefined) return <Loading />;
-  return <div className={state.loading ? "refetching" : undefined}>{children(state.data)}</div>;
+  return <div className={state.loading ? "page refetching" : "page"}>{children(state.data)}</div>;
+}
+
+/** One screen: its title, one line on the question it answers, then the content. */
+export function Page({ title, sub, children }: { title: string; sub: ReactNode; children: ReactNode }) {
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h1>{title}</h1>
+        <p className="sub">{sub}</p>
+      </div>
+      {children}
+    </div>
+  );
 }

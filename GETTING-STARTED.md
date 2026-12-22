@@ -17,7 +17,7 @@ Everything runs on your PC. Your games aren't sent anywhere.
 | Windows 10 or 11, 8 GB RAM or more | Docker needs it | – |
 | [Docker Desktop](https://www.docker.com/products/docker-desktop/) | it runs the app; nothing else gets installed | free for personal use |
 | [MetaTFT app](https://www.metatft.com/app), which runs inside Overwolf | it records every round of your games on your PC; the coach reads those recordings | free |
-| *(optional)* a Riot developer key | shows your rank on the Profile page | free |
+| *(optional)* a Riot developer key | shows your rank on the Home page | free |
 
 The coach can only see games played **while the MetaTFT app was open**. Games played before you installed it
 won't show up.
@@ -113,4 +113,4 @@ hidden: no window opens, and it does nothing while a game is running.
 | The page doesn't open | Docker Desktop is closed or the app stopped: start Docker Desktop, then run `docker compose up -d api web` from the folder |
 | No games in the app | Wait 5 minutes after a game. Check that MetaTFT was open during the game. Last run's log: `data\refresh-last.log` |
 | Meta or Challengers pages are empty | The first download can take a few hours; progress is in `data\challengers-last.log` |
-| No rank on the Profile page | No `.env`, or the key expired: paste a new key from developer.riotgames.com |
+| No rank on the Home page | No `.env`, or the key expired: paste a new key from developer.riotgames.com |

@@ -4,57 +4,39 @@ import { useApi } from "../api/client";
 import type { AtRank, Board, ChampionStat, Gain, GlobalComp, GlobalStats, Holder, LevelBoards } from "../api/global";
 import { Async, Banner, Card, type Column, DataTable, Empty, ItemIcon, ItemRow, Tabs, UnitAvatar, UnitName } from "../components/ui";
 import { fmtDay, fmtPct, fmtPlace, prettyId } from "../format";
-import { ByRank, RankPicker, count, pickRank } from "./StatsByRank";
+import { type Go, useGo } from "../state/routes";
+import { RankPicker, count, pickRank } from "./StatsByRank";
 
-type Tab = "levels" | "components" | "champions" | "comps" | "ranks";
-const TABS: { value: Tab; label: string }[] = [
-  { value: "levels", label: "Best boards by level" },
-  { value: "components", label: "Components" },
-  { value: "champions", label: "Champions" },
-  { value: "comps", label: "Comps" },
-  { value: "ranks", label: "Units, items, traits" },
-];
 const PAGE = 12;
 /** A component on this share of a champion's boards is simply part of the build: its gain is near 0 by design. */
 const ALWAYS = 0.7;
 const HELPS = 0.02;
 
-/** Everybody's games: strongest boards per level, what they become, components, champions, other comps. */
-export function StatsPage() {
-  const [params, setParams] = useSearchParams();
-  const tab = (TABS.some((t) => t.value === params.get("tab")) ? params.get("tab") : "levels") as Tab;
-  const go = (next: Record<string, string>) => {
-    const p = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(next)) p.set(k, v);
-    setParams(p);
-  };
+type Show = "levels" | "components" | "champions" | "comps";
+
+/** Everybody's games, one view at a time: boards per level, components, champions or comps. */
+export function GlobalView({ show }: { show: Show }) {
+  const [params] = useSearchParams();
+  const go = useGo();
   const state = useApi<GlobalStats>("/api/global");
   return (
-    <div className="page">
-      <div className="page-head">
-        <h1>Stats</h1>
-        <p className="sub">What wins for everybody{state.data?.set ? ` in Set ${state.data.set}` : ""}, not only in your games.</p>
-      </div>
-      <Tabs label="Show" value={tab} onChange={(t) => go({ tab: t })} options={TABS} />
-      {tab === "ranks" ? <ByRank kind={params.get("kind")} rank={params.get("rank")} go={go} /> : <Async state={state}>
-        {(d) => d.set == null ? <Empty>No numbers yet. They are read from MetaTFT in the background, twice a day.</Empty> : (
-          <div className="page">
-            <p className="meta-sources muted small">
-              From {d.source}, {d.games.toLocaleString("en-GB")} boards, read {fmtDay(d.fetched_at)}. Always the current set.
-            </p>
-            {d.error && <Banner kind="warning">The last refresh failed, so these are the numbers from {fmtDay(d.fetched_at)}.</Banner>}
-            {tab === "levels" && <Levels d={d} level={Number(params.get("level"))} go={go} />}
-            {tab === "components" && <Components d={d} picked={params.get("component")} go={go} />}
-            {tab === "champions" && <Champions d={d} picked={params.get("champion")} go={go} />}
-            {tab === "comps" && <CompsTab d={d} picked={params.get("comp")} rank={params.get("rank")} go={go} />}
-          </div>
-        )}
-      </Async>}
-    </div>
+    <Async state={state}>
+      {(d) => d.set == null ? <Empty>No numbers yet. They are read from MetaTFT in the background, twice a day.</Empty> : (
+        <div className="page">
+          <p className="meta-sources muted small">
+            From {d.source}, {d.games.toLocaleString("en-GB")} boards, read {fmtDay(d.fetched_at)}. Always the current set.
+          </p>
+          {d.error && <Banner kind="warning">The last refresh failed, so these are the numbers from {fmtDay(d.fetched_at)}.</Banner>}
+          {show === "levels" && <Levels d={d} level={Number(params.get("level"))} go={go} />}
+          {show === "components" && <Components d={d} picked={params.get("component")} go={go} />}
+          {show === "champions" && <Champions d={d} picked={params.get("champion")} go={go} />}
+          {show === "comps" && <CompsTab d={d} picked={params.get("comp")} rank={params.get("rank")} go={go} />}
+        </div>
+      )}
+    </Async>
   );
 }
 
-type Go = (next: Record<string, string>) => void;
 type View = { d: GlobalStats; go: Go };
 
 const unitOf = (d: GlobalStats, id: string) => d.units[id] ?? { id, name: prettyId(id), icon: null };

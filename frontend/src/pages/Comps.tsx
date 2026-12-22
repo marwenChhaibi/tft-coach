@@ -1,13 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
 import { useApi } from "../api/client";
 import type { CompStat, NamedStat } from "../api/types";
 import { Legend, PlaceDots, StackedRows } from "../charts/RowCharts";
-import { Async, Card, DataTable, Empty, IconName, Tabs, TraitChips, UnitName } from "../components/ui";
+import { Async, Card, DataTable, Empty, IconName, TraitChips, UnitName } from "../components/ui";
 import { fmtPct, fmtPlace } from "../format";
 import { useSet } from "../state/set";
 
-type Tab = "comps" | "traits" | "augments";
 
 interface Row {
   key: string;
@@ -20,26 +18,8 @@ interface Row {
   wins: number;
 }
 
-export function CompsPage() {
-  const [params, setParams] = useSearchParams();
-  const tab = (["comps", "traits", "augments"].includes(params.get("tab") ?? "") ? params.get("tab") : "comps") as Tab;
-  const choose = (t: Tab) => { const p = new URLSearchParams(params); p.set("tab", t); setParams(p); };
-  const { label } = useSet();
-  return (
-    <div className="page">
-      <div className="page-head">
-        <h1>Comps, traits & augments</h1>
-        <p className="sub">{label}: wins, top 4 and average place for each.</p>
-      </div>
-      <Tabs label="Group by" value={tab} onChange={choose} options={[
-        { value: "comps", label: "Comps" }, { value: "traits", label: "Traits" }, { value: "augments", label: "Augments" },
-      ]} />
-      {tab === "comps" ? <CompsTab /> : <NamedTab kind={tab} />}
-    </div>
-  );
-}
 
-function CompsTab() {
+export function CompsTab() {
   const { path } = useSet();
   const s = useApi<CompStat[]>(path("/api/comps"));
   return (
@@ -53,7 +33,7 @@ function CompsTab() {
   );
 }
 
-function NamedTab({ kind }: { kind: "traits" | "augments" }) {
+export function NamedTab({ kind }: { kind: "traits" | "augments" }) {
   const { path } = useSet();
   const s = useApi<NamedStat[]>(path(`/api/${kind}`));
   return (

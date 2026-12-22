@@ -25,7 +25,7 @@ describe("stats page", () => {
   it("shows the strongest boards of a level, what comes next and the comp they become", async () => {
     renderAt("/stats");
     expect(await screen.findByText(/held at level 4/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Stats" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Openers & boards" })).toBeInTheDocument();
     const cards = screen.getAllByRole("article");
     expect(cards).toHaveLength(12);
     expect(within(cards[0]).getByText("75%")).toBeInTheDocument();

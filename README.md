@@ -119,13 +119,21 @@ next to their top-4 finishes at the same rounds: level, gold, rolls so far, 2-st
 biggest gaps in words, and when the big roll-down happens. Details:
 `docs/changes/2026-12-21-l6-challengers.md`.
 
-### Stats tab (everybody's games)
+### The two sides of the app
 
-http://127.0.0.1:8780/stats shows what wins for all players in the current set, not only for you: the
-strongest boards at each level and what usually comes next, what two components make and who wants it, the
-best components and items for each champion, every comp, and every unit, item and trait, at your rank or any
-other, with the comps that
-might work as well. Units, items and traits come from the collector below. The
+The menu has a switch at the top. Old addresses (`/stats`, `/prepare`, `/lobby`…) still open the right page.
+
+| **You**: your own games | **Meta**: what everybody plays |
+|---|---|
+| Home: where you stand, last games, one thing to work on | Comps: what to play now, one line per comp |
+| Games: every game, and your trends | Units & items: what is strong at each rank, and on whom |
+| My comps & units: what works for you | Openers & boards: how to start, the best board per level |
+| Improve: plan, habits, against challengers, quiz | Your lobbies: what the others in your games play |
+
+### Where the Meta side gets everybody's games
+
+"Everyone, by rank", "Best boards by level", "Champion builds" and "Components" show what wins for all players in
+the current set, not only for you. Units, items and traits by rank come from the collector below. The
 `global_stats` job (network, at most every 12 h, run by the auto-refresh) reads MetaTFT's public comp
 statistics, one request a second, into `data/global/stats.json`. Details:
 `docs/changes/2026-12-22-stats-tab.md`, `docs/changes/2026-12-22-stats-rank-view.md` and

@@ -187,7 +187,7 @@ describe("lobby screen", () => {
   it("is in the nav and loads from the mock", async () => {
     renderAt("/lobby");
     expect(await screen.findByText("Open in your lobbies", {}, { timeout: 5000 })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Lobby" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Your lobbies" })).toBeInTheDocument();
   });
 
   it("the game page lists the 8 players and who contested him", async () => {

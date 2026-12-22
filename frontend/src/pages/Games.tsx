@@ -1,24 +1,39 @@
 import { useMemo, useState } from "react";
 import { useApi } from "../api/client";
-import type { GameRow } from "../api/types";
-import { Async, Card, DataTable, PlaceBadge, Tabs, TraitChips, UnitName } from "../components/ui";
+import type { GameRow, Summary } from "../api/types";
+import { Async, Card, DataTable, Empty, Page, PlaceBadge, Tabs, TraitChips, UnitName } from "../components/ui";
 import { fmtDateTime, toDate } from "../format";
+import { useTab } from "../state/routes";
 import { QLink, useSet } from "../state/set";
+import { SummaryView } from "./Summary";
 
 type PlaceFilter = "all" | "top4" | "bot4" | "wins";
+const TABS: { value: "all" | "trends"; label: string }[] = [
+  { value: "all", label: "All games" },
+  { value: "trends", label: "Trends" },
+];
 
 export function GamesPage() {
-  const { path, label } = useSet();
-  const games = useApi<GameRow[]>(path("/api/games"));
+  const { label } = useSet();
+  const { tab, choose } = useTab(TABS);
   return (
-    <div className="page">
-      <div className="page-head">
-        <h1>Games</h1>
-        <p className="sub">{label}: every game, newest first. Open one for its round-by-round review.</p>
-      </div>
-      <Async state={games}>{(g) => <GamesTable games={g} />}</Async>
-    </div>
+    <Page title="Games" sub={tab === "all" ? `${label}: newest first. Open one for its round-by-round review.` : `${label}: where you finish, and how it moves over time.`}>
+      <Tabs label="Show" value={tab} onChange={choose} options={TABS} />
+      {tab === "all" ? <AllGames /> : <Trends />}
+    </Page>
   );
+}
+
+function AllGames() {
+  const { path } = useSet();
+  const games = useApi<GameRow[]>(path("/api/games"));
+  return <Async state={games}>{(g) => <GamesTable games={g} />}</Async>;
+}
+
+function Trends() {
+  const { path } = useSet();
+  const summary = useApi<Summary>(path("/api/summary"));
+  return <Async state={summary}>{(s) => (s.games ? <SummaryView s={s} /> : <Empty>No games in this set yet.</Empty>)}</Async>;
 }
 
 function GamesTable({ games }: { games: GameRow[] }) {

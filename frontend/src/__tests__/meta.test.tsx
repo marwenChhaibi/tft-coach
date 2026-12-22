@@ -115,11 +115,18 @@ describe("meta data", () => {
 });
 
 describe("meta screen", () => {
-  it("is in the nav right after Profile", async () => {
-    renderAt("/");
-    const nav = await screen.findByRole("navigation");
-    const labels = within(nav).getAllByRole("link").map((a) => a.textContent);
-    expect(labels.indexOf("Meta")).toBe(labels.indexOf("Profile") + 1);
+  it("a comp is one line until opened, and closes again", () => {
+    const m = normalizeMeta(meta("19"));
+    wrap(<MetaView meta={m} />);
+    expect(screen.queryByText("When to level")).toBeNull();
+    const first = [...m.comps].sort((a, b) => a.stats.avg_place! - b.stats.avg_place!)[0];
+    const row = screen.getByRole("button", { name: first.name });
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(row);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByText("When to level")).toHaveLength(1);
+    fireEvent.click(row);
+    expect(screen.queryByText("When to level")).toBeNull();
   });
 
   it("sorts comps by average place and filters to the ones you play", () => {
@@ -172,6 +179,16 @@ describe("meta screen", () => {
 });
 
 describe("best starters", () => {
+  it("shows the best six openers first, the rest on request", () => {
+    const openers = Array.from({ length: 8 }, (_, i) => ({ key: `k${i}`, units: [{ id: `u${i}`, name: `Unit ${i}`, cost: 1 }], games: 5, avg_place: 2 + i / 10, top4_rate: 0.6 }));
+    const m = normalizeMeta({ starters: [], openers });
+    render(<MemoryRouter><Openers starters={m.starters} openers={m.openers} /></MemoryRouter>);
+    expect(screen.getAllByRole("listitem")).toHaveLength(6);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 8" }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(8);
+    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+  });
+
   it("shows starters around one unit, with partner shares, before exact openers", () => {
     const m = normalizeMeta({
       starters: [{ key: "z", units: [{ id: "z", name: "Ziggs", cost: 1, stars: 2, share: 1 }, { id: "e", name: "Elise", cost: 1, share: 0.444 }],

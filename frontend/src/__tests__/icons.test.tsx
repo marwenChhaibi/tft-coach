@@ -4,7 +4,7 @@ import { ItemRow, TraitChips, UnitAvatar, initials } from "../components/ui";
 import { game, profile } from "../mocks/build";
 import { REAL_ID } from "../mocks/real-game";
 import { GameView } from "../pages/Game";
-import { ProfileView } from "../pages/Profile";
+import { BestAndWorst, ProfileView } from "../pages/Profile";
 
 describe("game pictures", () => {
   it("shows letters, never an image, when there is no icon", () => {
@@ -57,7 +57,7 @@ describe("profile and game on the API's Round 2 shapes", () => {
 
   it("says when the rank was never synced, and the job's error", () => {
     const p = { ...profile("19"), riot_id: null, region: null, rank: null, rank_at: null, rank_error: "Riot key expired" };
-    wrap(<ProfileView p={p} label="Set 19" />);
+    wrap(<><ProfileView p={p} /><BestAndWorst p={p} label="Set 19" /></>);
     expect(screen.getByText("Your profile")).toBeInTheDocument();
     expect(screen.getByText("Rank not synced yet")).toBeInTheDocument();
     expect(screen.getByText("Riot key expired")).toBeInTheDocument();
@@ -65,7 +65,7 @@ describe("profile and game on the API's Round 2 shapes", () => {
 
   it("flags a stale rank and keeps showing it", () => {
     const p = { ...profile("19"), rank_at: "2026-12-20T09:00:00+01:00", rank_stale: true, rank_checked_at: "2026-12-21T09:00:00+01:00" };
-    wrap(<ProfileView p={p} label="Set 19" />);
+    wrap(<><ProfileView p={p} /><BestAndWorst p={p} label="Set 19" /></>);
     expect(screen.getByText("Gold II")).toBeInTheDocument();
     expect(screen.getByText(/failed: this rank may be out of date/)).toBeInTheDocument();
   });

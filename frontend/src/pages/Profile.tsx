@@ -1,51 +1,68 @@
 import { useMemo } from "react";
 import { useApi } from "../api/client";
 import { normalizeMeta, tryNext } from "../api/meta";
-import type { Advice, CompStat, MetaComp, Profile, Rank, UnitStat } from "../api/types";
+import type { Advice, CompStat, GameRow, MetaComp, Profile, Rank, UnitStat } from "../api/types";
 import { Async, Card, DataTable, Empty, ItemRow, Pic, UnitAvatar, UnitName } from "../components/ui";
 import { fmtDateTime, fmtPct, fmtPlace, fmtPlaces, rankName } from "../format";
-import { QLink, useCarry, useSet } from "../state/set";
-import { Link } from "react-router-dom";
-import { SummaryTiles } from "./Overview";
+import { QLink, useSet } from "../state/set";
+import { RecentGames, SummaryTiles } from "./Summary";
 
-/** The landing page: who you are, where you stand, and the few things worth changing. */
+/** Home: where you stand, your last games, and the one thing to work on. Everything else is one click away. */
 export function ProfilePage() {
-  const { path, label } = useSet();
+  const { path } = useSet();
   const p = useApi<Profile>(path("/api/profile"));
+  const games = useApi<GameRow[]>(path("/api/games", { limit: 5 }));
   // The meta is optional here: without it (or before the API serves it) the "Try next" card is left out.
   const m = useApi<Record<string, unknown>>(path("/api/meta"));
   const next = useMemo(() => (m.data ? tryNext(normalizeMeta(m.data).comps) : null), [m.data]);
   return (
     <div className="page">
-      <Async state={p}>{(x) => <ProfileView p={x} label={label} next={next} />}</Async>
+      <Async state={p}>{(x) => (
+        <ProfileView p={x} next={next}
+          recent={<Async state={games}>{(g) => <RecentGames games={g} />}</Async>} />
+      )}</Async>
     </div>
   );
 }
 
-export function ProfileView({ p, label, next }: { p: Profile; label: string; next?: MetaComp | null }) {
+export function ProfileView({ p, recent, next }: { p: Profile; recent?: React.ReactNode; next?: MetaComp | null }) {
+  const [first, ...rest] = p.advice;
   return (
     <>
       <Identity p={p} />
       {p.summary.games ? <SummaryTiles s={p.summary} /> : <Empty>No games in this set yet.</Empty>}
-      {next && <TryNext c={next} />}
-      <section aria-labelledby="advice-h">
-        <div className="section-head">
-          <h2 id="advice-h">Your top advice</h2>
-          <QLink className="more-link" to="/prepare">Plan & practice →</QLink>
-        </div>
-        {p.advice.length ? (
-          <ol className="advice-cards">
-            {p.advice.map((a, i) => <AdviceCard key={a.title} a={a} n={i + 1} />)}
-          </ol>
-        ) : <Card><Empty>No costly habit found in your games yet.</Empty></Card>}
-      </section>
       <div className="grid-2">
-        <Picks title="What works" sub={`${label}: your best average places (3+ games)`} tone="good" comps={p.best.comps} units={p.best.units} />
-        <Picks title="What costs you" sub={`${label}: your worst average places (3+ games)`} tone="bad"
-          comps={p.worst.comps.filter((c) => !p.best.comps.some((b) => b.comp === c.comp))}
-          units={p.worst.units.filter((u) => !p.best.units.some((b) => b.unit === u.unit))} />
+        <Card title="Last games" actions={<QLink className="more-link" to="/games">All games →</QLink>}>{recent}</Card>
+        <div className="stack-cards">
+          <Card title="Work on this" actions={<QLink className="more-link" to="/improve">Your plan →</QLink>}>
+            {first ? (
+              <>
+                <ol className="advice-list"><AdviceItem a={first} n={1} /></ol>
+                {rest.length > 0 && (
+                  <details className="fold">
+                    <summary>{rest.length} more {rest.length === 1 ? "thing" : "things"} that cost you places</summary>
+                    <ol className="advice-list" start={2}>{rest.map((a, i) => <AdviceItem key={a.title} a={a} n={i + 2} />)}</ol>
+                  </details>
+                )}
+              </>
+            ) : <Empty>No costly habit found in your games yet.</Empty>}
+          </Card>
+          {next && <TryNext c={next} />}
+        </div>
       </div>
     </>
+  );
+}
+
+/** Your best and worst comps and units side by side. One that is in "What works" is not repeated in "What costs you". */
+export function BestAndWorst({ p, label }: { p: Profile; label: string }) {
+  return (
+    <div className="grid-2">
+      <Picks title="What works" sub={`${label}: your best average places (3+ games)`} tone="good" comps={p.best.comps} units={p.best.units} />
+      <Picks title="What costs you" sub={`${label}: your worst average places (3+ games)`} tone="bad"
+        comps={p.worst.comps.filter((c) => !p.best.comps.some((b) => b.comp === c.comp))}
+        units={p.worst.units.filter((u) => !p.best.units.some((b) => b.unit === u.unit))} />
+    </div>
   );
 }
 
@@ -90,10 +107,10 @@ function RankBlock({ r, at, stale }: { r: Rank; at: Profile["rank_at"]; stale: n
   );
 }
 
-function AdviceCard({ a, n }: { a: Advice; n: number }) {
+function AdviceItem({ a, n }: { a: Advice; n: number }) {
   const cost = fmtPlaces(a.cost_places);
   return (
-    <li className="card advice-card">
+    <li className="advice-card">
       <div className="advice-top">
         <span className="num-badge" aria-hidden="true">{n}</span>
         <h3>{a.title}</h3>
@@ -130,10 +147,9 @@ function Picks({ title, sub, tone, comps, units }: {
   );
 }
 
-/** The best meta comp you have played least: a pointer to its card on the Meta screen. */
+/** The best meta comp you have played least: a pointer to its card on the Meta side. */
 function TryNext({ c }: { c: MetaComp }) {
-  const carry = useCarry();
-  const to = `/meta${carry ? `${carry}&` : "?"}tab=comps&comp=${encodeURIComponent(c.key)}`;
+  const to = `/meta?tab=comps&comp=${encodeURIComponent(c.key)}`;
   const n = c.yours?.games ?? 0;
   return (
     <div className="card try-next">
@@ -149,7 +165,7 @@ function TryNext({ c }: { c: MetaComp }) {
           <div className="small try-next-build"><span className="muted">Build on {c.carry.name}:</span> <ItemRow items={c.carry_items[0].items} size={22} /></div>
         )}
       </div>
-      <Link className="more-link" to={to}>See the comp →</Link>
+      <QLink className="more-link" to={to}>See the comp →</QLink>
     </div>
   );
 }

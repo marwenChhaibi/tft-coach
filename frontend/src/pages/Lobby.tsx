@@ -16,7 +16,7 @@ export function LobbyPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <h1>Lobby</h1>
+        <h1>Your lobbies</h1>
         <p className="sub">{label}: what the other 7 players in your games played, and how to use it.</p>
       </div>
       {raw.error instanceof NotFound ? <Banner kind="info">No lobby data yet. It appears once the backend has read the other players' boards.</Banner>

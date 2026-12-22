@@ -1,49 +1,62 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { useApi } from "../api/client";
 import { normalizeMeta, stageX } from "../api/meta";
 import { lobbyStatus, normalizeLobby } from "../api/lobby";
 import type { Lobby, LobbyComp, Meta, MetaComp, MetaItem, MetaItemHolder, MetaOpener, MetaSource, MetaStats, MetaUnit } from "../api/types";
-import { Async, Card, DataTable, Empty, ItemIcon, ItemRow, Tabs, TraitChips, UnitAvatar, UnitName } from "../components/ui";
+import { Async, Card, DataTable, Empty, ItemIcon, ItemRow, Page, Tabs, TraitChips, UnitAvatar, UnitName } from "../components/ui";
 import { fmtDay, fmtPct, fmtPlace } from "../format";
+import { Moved, useTab } from "../state/routes";
 import { useSet } from "../state/set";
+import { CarryCards } from "./Improve";
+import { GlobalView } from "./Stats";
 
-type Tab = "comps" | "openers" | "items";
-const TABS: { value: Tab; label: string }[] = [
-  { value: "comps", label: "Comps to play" },
-  { value: "openers", label: "Best starters" },
-  { value: "items", label: "Item lookup" },
+const TABS: { value: "comps" | "everyone"; label: string }[] = [
+  { value: "comps", label: "Strong players" },
+  { value: "everyone", label: "Everyone, by rank" },
 ];
 
-/** What strong players play this set: comps with their build, openers, and who holds each item best. */
+/** What to play now. The two lists come from different sources, so they are never added together. */
 export function MetaPage() {
-  const [params, setParams] = useSearchParams();
-  const tab = (TABS.some((t) => t.value === params.get("tab")) ? params.get("tab") : "comps") as Tab;
-  const choose = (t: Tab) => { const p = new URLSearchParams(params); p.set("tab", t); p.delete("comp"); setParams(p); };
-  const { path, label } = useSet();
-  const raw = useApi<Record<string, unknown>>(path("/api/meta"));
-  const meta = useMemo(() => (raw.data ? normalizeMeta(raw.data) : undefined), [raw.data]);
-  // Open / crowded at his rank: optional, the Meta screen works without it.
+  const { tab, choose, params } = useTab(TABS);
+  const { path } = useSet();
+  // Open / crowded in your lobbies: optional, the page works without it.
   const lobbyRaw = useApi<Record<string, unknown>>(path("/api/lobby"));
   const lobby = useMemo(() => (lobbyRaw.data ? normalizeLobby(lobbyRaw.data) : undefined), [lobbyRaw.data]);
+  if (params.get("tab") === "openers") return <Moved to="/meta/boards" tab="openers" />;
+  if (params.get("tab") === "items") return <Moved to="/meta/units" tab="holders" />;
   return (
-    <div className="page">
-      <div className="page-head">
-        <h1>Meta</h1>
-        <p className="sub">{label}: what strong players play, with your own result next to theirs.</p>
-      </div>
+    <Page title="Comps" sub="What to play now. Open a comp for its board, items and level plan.">
       <Tabs label="Show" value={tab} onChange={choose} options={TABS} />
-      <Async state={{ ...raw, data: meta }}>
-        {(m) => (
-          <>
-            <Sources sources={m.sources} />
-            {tab === "comps" && <MetaView meta={m} focus={params.get("comp")} lobby={lobby} />}
-            {tab === "openers" && <Openers starters={m.starters} openers={m.openers} />}
-            {tab === "items" && <ItemLookup items={m.items} />}
-          </>
-        )}
-      </Async>
-    </div>
+      {tab === "comps" ? (
+        <>
+          <MetaData>{(m) => <MetaView meta={m} focus={params.get("comp")} lobby={lobby} />}</MetaData>
+          <Fold title="Top players' winning boards, by carry"><CarryCards /></Fold>
+        </>
+      ) : <GlobalView show="comps" />}
+    </Page>
+  );
+}
+
+/** Closed until asked for; its content is only loaded then. */
+function Fold({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="fold" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{title}</summary>
+      {open && children}
+    </details>
+  );
+}
+
+/** Loads what strong players play in the chosen set, and says where it comes from. */
+export function MetaData({ children }: { children: (m: Meta) => ReactNode }) {
+  const { path } = useSet();
+  const raw = useApi<Record<string, unknown>>(path("/api/meta"));
+  const meta = useMemo(() => (raw.data ? normalizeMeta(raw.data) : undefined), [raw.data]);
+  return (
+    <Async state={{ ...raw, data: meta }}>
+      {(m) => <div className="page"><Sources sources={m.sources} />{children(m)}</div>}
+    </Async>
   );
 }
 
@@ -135,23 +148,47 @@ export function MetaView({ meta, focus, lobby }: { meta: Meta; focus?: string | 
   );
 }
 
+/** One line to compare comps by; the board, items and level plan open underneath. */
 function CompCard({ c, rank, focused, spot }: { c: MetaComp; rank: number; focused: boolean; spot?: LobbyComp | null }) {
   const ref = useScrollTo(focused);
+  const [open, setOpen] = useState(focused);
+  useEffect(() => { if (focused) setOpen(true); }, [focused]);
   return (
-    <li ref={ref} className={`card meta-comp${focused ? " focused" : ""}`} aria-labelledby={`mc-${c.key}`}>
+    <li ref={ref} className={`card meta-comp${focused ? " focused" : ""}${open ? " open" : ""}`} aria-labelledby={`mc-${c.key}`}>
       <div className="meta-comp-head">
-        <UnitAvatar name={c.carry.name} icon={c.carry.icon} cost={c.carry.cost} stars={c.carry.stars} size={64} />
+        <span className="meta-comp-rank muted">{rank}</span>
+        <UnitAvatar name={c.carry.name} icon={c.carry.icon} cost={c.carry.cost} stars={c.carry.stars} size={44} />
         <div className="meta-comp-title">
-          <div className="muted small">#{rank} · carry {c.carry.name}{c.play_rate != null && <> · in {fmtPct(c.play_rate)} of their games</>}</div>
-          <h2 id={`mc-${c.key}`}>{c.name}</h2>
-          <TraitChips traits={c.traits} max={5} />
-          {spot?.status && (
-            <span className={`badge ${spot.status}`} title={`${spot.lobby_games} ${spot.lobby_games === 1 ? "player" : "players"} on it in your lobbies · ${fmtPct(spot.lobby_play_rate, 1)} of the other boards`}>
-              {spot.status === "open" ? "Open in your lobbies" : "Crowded in your lobbies"}
-            </span>
-          )}
+          <h2 id={`mc-${c.key}`}><button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{c.name}</button></h2>
+          <div className="meta-comp-tags">
+            <TraitChips traits={c.traits} max={open ? 5 : 3} />
+            {spot?.status && (
+              <span className={`badge ${spot.status}`}>{spot.status === "open" ? "Open in your lobbies" : "Crowded in your lobbies"}</span>
+            )}
+          </div>
         </div>
+        {!open && !!c.core_units.length && (
+          <div className="meta-comp-core">{c.core_units.slice(0, 8).map((u) => <UnitAvatar key={u.id} name={u.name} icon={u.icon} cost={u.cost} size={30} />)}</div>
+        )}
+        <dl className="meta-comp-nums">
+          <div><dt>Avg place</dt><dd>{fmtPlace(c.stats.avg_place)}</dd></div>
+          <div><dt>Top 4</dt><dd>{fmtPct(c.stats.top4_rate)}</dd></div>
+          <div className="you"><dt>Your avg</dt><dd>{c.yours?.games ? fmtPlace(c.yours.avg_place) : "–"}</dd></div>
+        </dl>
+        <span className="chevron" aria-hidden="true" />
       </div>
+      {open && <CompDetail c={c} spot={spot} />}
+    </li>
+  );
+}
+
+function CompDetail({ c, spot }: { c: MetaComp; spot?: LobbyComp | null }) {
+  return (
+    <div className="meta-comp-detail">
+      <p className="muted small">
+        Carry {c.carry.name}{c.play_rate != null && <> · in {fmtPct(c.play_rate)} of their games</>}
+        {spot?.status && <> · {spot.lobby_games} {spot.lobby_games === 1 ? "player" : "players"} on it in your lobbies ({fmtPct(spot.lobby_play_rate, 1)} of the other boards)</>}
+      </p>
       <VsYou them={c.stats} yours={c.yours} />
       {!!c.core_units.length && (
         <section>
@@ -192,7 +229,7 @@ function CompCard({ c, rank, focused, spot }: { c: MetaComp; rank: number; focus
           <ul className="guide">{c.guide.map((g) => <li key={g}>{g}</li>)}</ul>
         </section>
       )}
-    </li>
+    </div>
   );
 }
 
@@ -289,10 +326,16 @@ export function Openers({ starters, openers }: { starters: MetaOpener[]; openers
   );
 }
 
+/** The best six; the rest on request. */
+const FIRST = 6;
+
 function OpenerCards({ list, lead = false }: { list: MetaOpener[]; lead?: boolean }) {
+  const [all, setAll] = useState(false);
+  const sorted = [...list].sort(byAvg);
   return (
+    <>
     <ol className="opener-cards">
-      {[...list].sort(byAvg).map((o, i) => (
+      {(all ? sorted : sorted.slice(0, FIRST)).map((o, i) => (
         <li key={o.key ?? o.units.map((u) => u.id).join("+")} className={`card opener${o.yours?.games ? " played" : ""}`}>
           <div className="opener-head">
             <span className="muted small">#{i + 1}{lead && o.units[0] ? ` · ${o.units[0].name}` : ""}</span>
@@ -315,6 +358,8 @@ function OpenerCards({ list, lead = false }: { list: MetaOpener[]; lead?: boolea
         </li>
       ))}
     </ol>
+    {!all && sorted.length > FIRST && <button type="button" className="more" onClick={() => setAll(true)}>Show all {sorted.length}</button>}
+    </>
   );
 }
 

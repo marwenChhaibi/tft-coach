@@ -51,8 +51,8 @@ export function useCarry(): string {
   return s ? `?${s}` : "";
 }
 
-/** A Link that keeps the set and ?mock in the URL. */
+/** A Link that keeps the set and ?mock in the URL. `to` may have its own query. */
 export function QLink({ to, ...rest }: Omit<LinkProps, "to"> & { to: string }) {
   const carry = useCarry();
-  return <Link to={`${to}${carry}`} {...rest} />;
+  return <Link to={`${to}${to.includes("?") ? carry.replace("?", "&") : carry}`} {...rest} />;
 }

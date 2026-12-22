@@ -2,10 +2,10 @@
 // real (raw.ts); boards, traits, augments and most round timelines are generated from a seed per
 // game so every screen has plausible data before the backend lands.
 import type {
-  Advice, BoardUnit, Challengers, CompStat, Finding, GameDetail, GameRow, ItemStat,
+  Advice, BoardUnit, Challengers, CompStat, Finding, GameDetail, GameRow, GameTempo, ItemStat,
   MetaUnit, NamedStat, Profile, Ref, Round, RoundAvg,
   SetInfo, Summary,
-  Trait, UnitStat,
+  Tempo, Trait, UnitStat,
 } from "../api/types";
 import { RAW_GAMES } from "./raw";
 import { AUGMENTS, ITEMS, SET18_UNITS, SET19_UNITS, type PoolUnit } from "./pools";
@@ -208,7 +208,37 @@ export function games(set: string | null, limit: number | null): GameRow[] {
 export function game(id: string): GameDetail | null {
   const g = ALL.find((x) => x.match_id === id);
   if (!g) return null;
-  return { ...row(g), rounds: g.rounds, findings: g.findings, debrief: g.debrief };
+  return { ...row(g), rounds: g.rounds, findings: g.findings, debrief: g.debrief, tempo: GAME_TEMPO };
+}
+
+// Made-up numbers in the shape tempo.py sends: the same review on every sample game.
+const GAME_TEMPO: GameTempo = {
+  reroll: false,
+  steps: [{ round: "3-5", want: 7, level: 7, gold: 30, need: 0, ok: true }, { round: "4-2", want: 8, level: 7, gold: 50, need: 32, ok: false }],
+  checks: [{ key: "level8", hp: 20, rounds: ["4-2", "4-3"], title: "4-2: level 8 was affordable",
+    detail: "You fought at level 7 with 50 gold left; level 8 cost 32. You got there at 4-5, and lost 20 HP before that.",
+    better: "Buy XP to level 8 at 4-2; that leaves 18 gold. Then roll until your carry and tank are 2-star." }],
+};
+
+export function tempo(set: string | null): Tempo {
+  const n = inSet(set).length;
+  const check = (key: string, label: string, share: number, place_with: number, place_without: number) =>
+    ({ key, label, hit: Math.round(n * share), games: n, place_with, place_without });
+  return {
+    games: n, you: Math.round(n * 0.7), challengers: 200, players: 20,
+    steps: [{ level: 6, round: "3-2", you: 0.75, challengers: 0.9 }, { level: 7, round: "3-5", you: 0.5, challengers: 0.75 },
+      { level: 7, round: "3-7", you: 0.85, challengers: 0.95 }, { level: 8, round: "4-2", you: 0.5, challengers: 0.85 },
+      { level: 8, round: "4-5", you: 0.9, challengers: 1 }],
+    gold: [{ round: "4-1", you: 50, challengers: 50 }, { round: "4-2", you: 45, challengers: 25 },
+      { round: "4-3", you: 40, challengers: 20 }, { round: "4-5", you: 40, challengers: 20 }],
+    rolls: { you: 4, challengers: 1 },
+    eight_at_42: { you: { yes: { n: 15, place: 3.5 }, no: { n: 19, place: 4.5 } },
+      challengers: { yes: { n: 170, place: 3.8 }, no: { n: 30, place: 4.4 } } },
+    checks: [check("level8", "Level 8 later than you could afford it", 0.3, 4.2, 3.7),
+      check("level7", "Level 7 later than you could afford it", 0.25, 4.4, 3.6),
+      check("hold", "Still saving while losing", 0.25, 4.3, 3.7),
+      check("pairs", "Pairs and gold, but no rolls after a loss", 0.1, 4, 3.9)],
+  };
 }
 
 export function units(set: string | null): UnitStat[] {
@@ -618,6 +648,7 @@ export function route(url: string): unknown {
     case "/api/plan": return plan();
     case "/api/quiz": return quiz();
     case "/api/habits": return habitsFor(set);
+    case "/api/tempo": return tempo(set);
     default: return undefined;
   }
 }

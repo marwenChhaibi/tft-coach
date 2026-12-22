@@ -93,6 +93,30 @@ export interface GameDetail extends GameRow {
   rounds: Round[];
   findings: Finding[];
   debrief: string | null;
+  /** Levels and gold (tempo.py); null when the check failed, absent from an older API. */
+  tempo?: GameTempo | null;
+}
+
+export interface GameTempo {
+  /** Built on a 1-3-cost carry: the level rules do not apply. */
+  reroll: boolean;
+  steps: { round: string; want: number; level: number; gold: number | null; need: number | null; ok: boolean }[];
+  checks: { key: string; title: string; detail: string; better: string; hp: number; rounds: string[] }[];
+}
+
+interface PlaceSplit { yes: { n: number; place: number | null }; no: { n: number; place: number | null } }
+
+/** /api/tempo: your level and gold timing next to challenger recordings. */
+export interface Tempo {
+  games: number;
+  you: number;
+  challengers: number;
+  players: number;
+  steps: { level: number; round: string; you: number | null; challengers: number | null }[];
+  gold: { round: string; you: number | null; challengers: number | null }[];
+  rolls: { you: number | null; challengers: number | null };
+  eight_at_42: { you: PlaceSplit; challengers: PlaceSplit };
+  checks: { key: string; label: string; hit: number; games: number; place_with: number | null; place_without: number | null }[];
 }
 
 export interface UnitStat {

@@ -8,10 +8,12 @@ import { fmtDay, fmtPct, fmtPlace } from "../format";
 import { useTab } from "../state/routes";
 import { QLink, useSet } from "../state/set";
 import { ChallengersTab } from "./Challengers";
+import { TempoTab } from "./Tempo";
 
-type Tab = "plan" | "habits" | "challengers" | "quiz";
+type Tab = "plan" | "tempo" | "habits" | "challengers" | "quiz";
 const TABS: { value: Tab; label: string }[] = [
   { value: "plan", label: "Plan" },
+  { value: "tempo", label: "Levels & gold" },
   { value: "habits", label: "All habits" },
   { value: "challengers", label: "You vs challengers" },
   { value: "quiz", label: "Quiz" },
@@ -23,6 +25,7 @@ export function ImprovePage() {
     <Page title="Improve" sub="Read before you queue: what costs you places, and what to do about it.">
       <Tabs label="Section" value={tab} onChange={choose} options={TABS} />
       {tab === "plan" && <PlanTab />}
+      {tab === "tempo" && <TempoTab />}
       {tab === "habits" && <HabitsTab />}
       {tab === "challengers" && <ChallengersTab />}
       {tab === "quiz" && <QuizTab />}

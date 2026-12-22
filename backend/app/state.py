@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from tftcoach import academy, challengers, debrief, habits, lobby, patchdata, plan, quiz, refresh, rounds, tactics
+from tftcoach import academy, challengers, debrief, habits, lobby, patchdata, plan, quiz, refresh, rounds, tactics, tempo
 from tftcoach.db import DB
 from tftcoach.riot import RANKED_TFT_QUEUE as RANKED
 
@@ -163,6 +163,7 @@ class State:
         self.games_by_id = {g["match_id"]: g for g in self.games}
         self.sets = sorted({g["set"] for g in self.games if g["set"]}, reverse=True)
         self._habits = {}
+        self._tempo = {}
         self.loaded_at = datetime.now(stats.TZ).isoformat(timespec="seconds")
         self.build_seconds = round(time.time() - t0, 2)
 
@@ -221,6 +222,12 @@ class State:
             analysis = {"findings": []}
         findings = [{"title": f.get("title"), "text": f.get("detail"), "cost": f.get("hp"),
                      "key": f.get("key"), "rounds": f.get("rounds")} for f in analysis.get("findings") or []]
+        cost = lambda u: self.costs.get(norm(u))  # noqa: E731
+        try:
+            timing = tempo.review(t, cost, lambda u: self.names(norm(u)))
+        except Exception:  # noqa: BLE001 - same: the game stays, without this part
+            log.exception("tempo review failed for %s", t["match_id"])
+            timing = None
         levels = [r.get("fight_level") or r.get("level_start") or 0 for r in t.get("rounds") or []]
         g = {"match_id": t["match_id"], "ended_at": _iso(t.get("ended_at")), "ended_ts": t.get("ended_at"),
              "placement": t.get("placement"), "set": n, "set_label": set_label(n), "set_from": t.get("set_from"),
@@ -229,7 +236,8 @@ class State:
              "level_end": max(levels, default=None),
              "traits": traits, "traits_from": traits_from, "augments": [self.names(a) for a in augs],
              "augment_ids": augs, "augment_list": [self.named("augment", a) for a in augs], "board": board,
-             "top_finding": findings[0]["title"] if findings else None, "findings": findings}
+             "top_finding": findings[0]["title"] if findings else None, "findings": findings,
+             "tempo": timing}
         g["comp_key"], g["comp"], _, _ = stats.comp_of(g, self.names)
         return g
 
@@ -253,7 +261,7 @@ class State:
         return out
 
     def game_row(self, g):
-        return {k: v for k, v in g.items() if k not in ("findings", "board")}
+        return {k: v for k, v in g.items() if k not in ("findings", "board", "tempo")}
 
     def game_detail(self, match_id):
         g = self.games_by_id.get(match_id)
@@ -284,6 +292,20 @@ class State:
             ts = [self.by_id[g["match_id"]] for g in self.games_of(set_n)]
             self._habits[set_n] = habits.habits(ts, self.ref, self.names) if ts else {"habits": [], "weeks": []}
         return self._habits[set_n]
+
+    def tempo_of(self, set_n):
+        """Your level and gold timing next to challenger recordings of the same set."""
+        if set_n not in self._tempo:
+            games = self.games_of(set_n)
+            ids = {g["set"] for g in games}
+            theirs = [v for v in (self.store.get("games") or {}).values()
+                      if set_n == "all" or loader.set_of_label(v.get("set")) == set_n]
+
+            def cost(u):
+                return self.costs.get(u) or next((c for n in ids if (c := self.costs.get(
+                    loader.normalize_unit(u, n, self.known_units(n))))), None)
+            self._tempo[set_n] = tempo.overview([self.by_id[g["match_id"]] for g in games], theirs, cost)
+        return self._tempo[set_n]
 
     def challengers_of(self, set_n):
         games = (self.store.get("games") or {})

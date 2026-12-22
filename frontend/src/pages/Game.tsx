@@ -4,6 +4,7 @@ import { NotFound, useApi } from "../api/client";
 import type { GameDetail, Round } from "../api/types";
 import { normalizeGameLobby } from "../api/lobby";
 import { SnapTable } from "./Lobby";
+import { TempoCard } from "./Tempo";
 import { ColumnChart } from "../charts/ColumnChart";
 import { LineChart } from "../charts/LineChart";
 import { Banner, Card, DataTable, Empty, IconName, ItemRow, Loading, PlaceBadge, StatTile, TraitChips, UnitAvatar, ErrorBox } from "../components/ui";
@@ -48,6 +49,7 @@ export function GameView({ g }: { g: GameDetail }) {
         <StatTile label="Out at" value={last?.round ?? "—"} sub={g.placement === 1 ? "won the lobby" : "last round played"} />
       </div>
       {g.rounds.length ? <Timeline rounds={g.rounds} /> : <Card title="Round by round"><Empty>No round data for this game.</Empty></Card>}
+      {g.tempo && <TempoCard t={g.tempo} />}
       <div className="grid-2">
         <Card title="What cost you the most" sub="Findings from this game, biggest first">
           {g.findings.length ? (

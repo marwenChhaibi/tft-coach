@@ -182,6 +182,11 @@ def create_app(holder: Holder | None = None, watch=True):
         s = st(request)
         return s.habits_of(pick_set(s, set))
 
+    @app.get("/api/tempo")
+    def tempo_(request: Request, set: str | None = Query(None)):
+        s = st(request)
+        return s.tempo_of(pick_set(s, set))
+
     return app
 
 

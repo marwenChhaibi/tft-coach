@@ -338,6 +338,10 @@ def to_timeline(g):
         board = [{"name": u.get("name"), "stars": _int(u.get("level"), 1),
                   "items": [u.get(f"item_{i}") for i in (1, 2, 3) if u.get(f"item_{i}")]}
                  for u in units.values() if isinstance(u, dict)]
+        spare = s.get("bench")
+        bench = None if not isinstance(spare, dict) else [
+            {"name": u.get("name"), "stars": _int(u.get("level"), 1)}
+            for u in (spare.get("bench_pieces") or {}).values() if isinstance(u, dict) and u.get("name")]
         oc = (mi.get("round_outcome") or {}).get(me) or {}
         outcome = oc.get("outcome") or None
         if outcome is None and rt.get("type") == "PVP":
@@ -360,6 +364,7 @@ def to_timeline(g):
             "round": lab, "kind": rt.get("type"), "type": rt.get("name"),
             "gold_start": prev_gold, "level_start": (start.get(me) or {}).get("xp"), "hp_start": hp_start,
             "fight_gold": gold, "fight_level": level, "units": len(board), "board": board,
+            "xp": _int(xp.get("current_xp")), "xp_max": _int(xp.get("xp_max")), "bench": bench,
             "hp_end": hp_end, "outcome": outcome, "opponent": (mi.get("opponent") or {}).get("name"),
             # the counter includes the free shop refresh every round
             "rolls": max(0, (_int(s.get("rerolls"), 0)) - 1), "xp_buys": buys, "gold_low": gold,

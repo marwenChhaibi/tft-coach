@@ -128,7 +128,7 @@ The menu has a switch at the top. Old addresses (`/stats`, `/prepare`, `/lobby`â
 | Home: where you stand, last games, one thing to work on | Comps: what to play now, one line per comp |
 | Games: every game, and your trends | Units & items: what is strong at each rank, and on whom |
 | My comps & units: what works for you | Openers & boards: how to start, the best board per level |
-| Improve: plan, habits, against challengers, quiz | Your lobbies: what the others in your games play |
+| Improve: plan, levels & gold, habits, against challengers, quiz | Your lobbies: what the others in your games play |
 
 ### Where the Meta side gets everybody's games
 

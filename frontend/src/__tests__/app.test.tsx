@@ -4,6 +4,7 @@ import App from "../App";
 import { resetMode } from "../api/client";
 import { DataTable } from "../components/ui";
 import { Quiz } from "../pages/Improve";
+import { TempoCard } from "../pages/Tempo";
 
 function Where() {
   const l = useLocation();
@@ -119,6 +120,7 @@ describe("app on sample data", () => {
       ["/challengers", "Where you fall behind"],
       ["/prepare", "Three things for the next game"],
       ["/prepare?tab=habits", "Your habits"],
+      ["/improve?tab=tempo", "Rules for the next game"],
     ] as const) {
       const { unmount } = renderAt(url);
       expect(await screen.findAllByText(text, {}, { timeout: 5000 })).not.toHaveLength(0);
@@ -135,6 +137,17 @@ describe("app on sample data", () => {
     renderAt("/games/EUW1_8083363321");
     expect(await screen.findByText("Round by round", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText("Health after the round")).toBeInTheDocument();
+    const card = screen.getByRole("heading", { name: "What you could have done better" }).closest(".card") as HTMLElement;
+    expect(within(card).getByText(/it cost 32 gold, you had 50/)).toBeInTheDocument();
+    expect(within(card).getByText(/Buy XP to level 8 at 4-2/)).toBeInTheDocument();
+  });
+});
+
+describe("levels and gold of one game", () => {
+  it("a reroll comp shows no level rule, and a clean game says so", () => {
+    render(<TempoCard t={{ reroll: true, steps: [], checks: [] }} />);
+    expect(screen.getByText(/this is a reroll comp/)).toBeInTheDocument();
+    expect(screen.getByText(/No clear levelling or gold mistake/)).toBeInTheDocument();
   });
 });
 

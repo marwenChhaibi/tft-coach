@@ -57,6 +57,7 @@ def answers():
             "ranks": [{"rank": r, "count": n, "avg": a} for r, n, a in (
                 ("RANKUNKNOWN", 50, 1.0), ("IRON", 500, 3.0), ("BRONZE", 1500, 4.0), ("GOLD", 8000, 4.1),
                 ("MASTER", 600, 4.4), ("CHALLENGER", 300, 4.8))],
+            "trends": [{"day": "2026-12-20", "count": 5, "avg": 4.4}],
             "proComps": [{"player": "Someone#EUW"}]}},
         "2": {"results": {"early_options": {
             "4": early((four(*"ABCD") + "&DA_3StarPyke_InfernalIdol", 1000, 3.0, 0.9)), "5": []}, "levels": [],
@@ -105,7 +106,9 @@ class Job(unittest.TestCase):
         self.assertEqual({tuple(b[1]) for b in out["builds"]},          # no emblem, no single item
                          {("DA_Blade", "DA_Blade", "DA_Edge"), ("DA_Wall",) * 3})
         text = job.path(self.d).read_text(encoding="utf-8")
-        self.assertNotIn("Someone", text)
+        extra = job.path(self.d).with_name("details.json").read_text(encoding="utf-8")      # for the collector
+        self.assertEqual(json.loads(extra)["comps"]["1"]["trends"][0]["count"], 5)
+        self.assertNotIn("Someone", text + extra)
         self.assertNotIn("secret", text)
 
     def test_waits_12_hours_and_keeps_recipes(self):

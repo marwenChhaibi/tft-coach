@@ -75,6 +75,19 @@ sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\assets-last.log"" 2>&1
 cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.global_stats"
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\global-last.log"" 2>&1""", 0, True
 
+' One database for analysis, data\collect\collect.db (network, mounts only the data folder): MetaTFT's
+' statistics by rank, tactics.tools' five rank files and TFT Academy's comp list, each at most every
+' 12 h, plus the files and games the steps above already downloaded. Waits, so MetaTFT never gets two
+' jobs at once. With a Riot key, a small sample of raw games from other ranks and regions follows
+' without waiting (at most every 12 h; it skips itself while another one runs).
+cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach collect"
+sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\collect-last.log"" 2>&1""", 0, True
+If fso.FileExists(envfile) Then
+    cmd = """" & docker & """ run --rm --cpus 1 --env-file """ & envfile & """" & _
+          " -v """ & repo & "\data:/data"" tft-coach collect --riot"
+    sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\collect-riot-last.log"" 2>&1""", 0, False
+End If
+
 ' Your ranked standing for the web app's profile (Riot key from .env, never written anywhere) into
 ' data\profile\rank.json, at most every 10 minutes. With an expired key the last rank read stays.
 If fso.FileExists(envfile) Then

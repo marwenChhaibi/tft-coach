@@ -29,6 +29,7 @@ CDRAGON = "https://raw.communitydragon.org/latest/cdragon/tft/en_us.json"
 RECHECK = 12 * 3600
 RETRY = 3600
 PAUSE = 1.0
+EXTRA = ("trends", "final_levels", "unit_stats")      # saved as they come in details.json, for tftcoach.collect
 MAX_MISSING = 0.1                   # share of comps whose detail may fail before the run counts as failed
 TIERS = ("IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER")
 NOT_UNITS = {"DA_TrainingDummy", "DA_3StarPyke_InfernalIdol"}       # on the board, but take no slot
@@ -167,7 +168,7 @@ def run(data_dir, fetch=_fetch, sleep=time.sleep, now=None, log=print, force=Fal
             sleep(PAUSE)
             try:
                 r = fetch(f"{API}comp_details?comp={cid}&cluster_id={cluster}")["results"]
-                details[cid] = {k: r.get(k) for k in ("early_options", "levels", "ranks")}
+                details[cid] = {k: r.get(k) for k in ("early_options", "levels", "ranks", *EXTRA)}
             except Exception as e:  # noqa: BLE001 - one comp without its openers is fine, many are not
                 log(f"global stats: comp {cid} failed ({type(e).__name__})")
                 if len(ids) and (ids.index(cid) + 1 - len(details)) > max(1, MAX_MISSING * len(ids)):
@@ -176,6 +177,8 @@ def run(data_dir, fetch=_fetch, sleep=time.sleep, now=None, log=print, force=Fal
         if not (out["comps"] and out["held"] and out["final"] and out["builds"]):
             raise ValueError("an answer came back empty")
         out.update(fetched_at=now, checked_at=now, error=None)
+        _write(p.with_name("details.json"),
+               {"fetched_at": now, "comps": {cid: {k: d[k] for k in EXTRA} for cid, d in details.items()}})
         log(f"global stats: {len(out['comps'])} comps, {len(out['builds'])} item sets")
     except Exception as e:  # noqa: BLE001 - keep the last good file
         out = {**old, "checked_at": now, "error": f"{type(e).__name__}: {e}"[:200]}

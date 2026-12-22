@@ -143,8 +143,8 @@ Overwolf lists 19 TFT apps in [its TFT category](https://www.overwolf.com/browse
 
 | Source | What it has | Sample | Freshness | Access | Rules | Use it? |
 |---|---|---|---|---|---|---|
-| [MetaTFT comp files](https://api-hc.metatft.com/tft-comps-api/comps_data) | Comps, boards by level, items, timing, ranks | Seen: 2,879,759 boards | Seen: updated today | Undocumented JSON, no key | [Site robots](https://www.metatft.com/robots.txt) allow all. The data host has no robots file. Terms unread: the page came back empty. | **Yes, slowly** |
-| [MetaTFT Set 19 tables](https://data.metatft.com/lookups/latest_TFTSet19_tables.json) | Shop odds, pool, XP, rounds | Not a sample | Seen: 15 December | JSON, no key | That host refused its robots file (403). Terms unread. | Yes: one download per patch |
+| [MetaTFT comp files](https://api-hc.metatft.com/tft-comps-api/comps_data) | Comps, boards by level, items, timing, ranks | Seen: 2,879,759 boards | Seen: updated today | Undocumented JSON, no key | [Site robots](https://www.metatft.com/robots.txt) allow all. The data host has no robots file. [Terms](https://www.metatft.com/terms) of 29 September 2026: we found no ban on automated access, but the data is theirs, so do not republish it. | **Yes, slowly** |
+| [MetaTFT Set 19 tables](https://data.metatft.com/lookups/latest_TFTSet19_tables.json) | Shop odds, pool, XP, rounds | Not a sample | Seen: 15 December | JSON, no key | That host refused its robots file (403). Same terms as above. | Yes: one download per patch |
 | [tactics.tools stats file](https://d3.tft.tools/stats2/general/1100/latest/1) | Units and items by rank | 593,769 Diamond+ boards in our saved copy | Last two days, per our own notes | JSON, already in our app | [Terms](https://tactics.tools/terms) of 2021 say nothing on scraping. [Robots](https://tactics.tools/robots.txt) allow it. | **Yes, keep** |
 | [tactics.tools home page](https://tactics.tools) | Comp groups, plus past and current stats | Seen: 367,881 for comps, 828,183 for stats. Unit not stated. | Not stated | Data inside the page | Same as above | Backup for comps |
 | [TFT Academy comps](https://tftacademy.com/api/tierlist/comps?set=19) | Hand-picked comps and openers | Not a sample | Not stated | JSON, already in our card | [Robots](https://tftacademy.com/robots.txt) allow this path. Terms page not found. | **Yes, keep** |
@@ -166,7 +166,6 @@ Overwolf lists 19 TFT apps in [its TFT category](https://www.overwolf.com/browse
 
 ## What I could not confirm
 
-- MetaTFT's terms. The page came back empty to a script, so read it once in a browser before building on its files.
 - Which ranks and days the MetaTFT comp files cover.
 - What data a Riot match holds. The reference page did not load its details. Our own Set 19 matches carry no augments.
 - Whether MetaTFT and Overwolf keep recording after April 2027. I found no statement from either.

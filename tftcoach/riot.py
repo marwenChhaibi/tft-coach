@@ -121,6 +121,12 @@ class RiotClient:
                 out.append((puuid, int(e.get("leaguePoints", 0))))
         return out
 
+    def entries(self, tier, division, page=1):
+        """One page of the ranked ladder below the apex tiers: list of (puuid, league points)."""
+        rows = self._get(self.platform, f"/tft/league/v1/entries/{tier.upper()}/{division}",
+                         {"queue": "RANKED_TFT", "page": int(page)}) or []
+        return [(e["puuid"], int(e.get("leaguePoints", 0))) for e in rows if e.get("puuid")]
+
     def match_ids(self, puuid, count=20, start_time=None, start=0):
         params = {"count": count}
         if start:

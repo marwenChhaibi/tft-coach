@@ -33,17 +33,20 @@ def path(data_dir, rank="diamond"):
 
 def normalize(raw, rank, now):
     """Keep what the grades use, in a shape that does not depend on tactics.tools' field order."""
-    units = {u: {"count": s.get("count"), "place": s.get("place"), "top4": s.get("top4"),
+    units = {u: {"count": s.get("count"), "place": s.get("place"), "top4": s.get("top4"), "win": s.get("won"),
                  "top_items": s.get("topItems") or [], "three_count": s.get("starCount"),
                  "three_place": s.get("starPlace")}
              for u, s in (raw.get("units") or {}).items() if isinstance(s, dict)}
-    items = {i["itemId"]: {"count": i.get("count"), "place": i.get("place"), "top4": i.get("top4"),
+    items = {i["itemId"]: {"count": i.get("count"), "place": i.get("place"), "top4": i.get("top4"), "win": i.get("won"),
                            "users": {u: d for u, d in i.get("topUsers") or []}}
              for i in raw.get("items") or [] if isinstance(i, dict) and i.get("itemId")}
+    traits = {t: {"count": s.get("count"), "place": s.get("place"), "top4": s.get("top4"), "win": s.get("won")}
+              for t, s in (raw.get("traits") or {}).items() if isinstance(s, dict)}
     if not units or not items:
         raise ValueError("tactics.tools answered without unit or item stats")
     return {"source": "tactics.tools", "rank": rank, "label": LABEL[rank], "games": raw.get("totalEntries"),
-            "updated": raw.get("lastUpdated"), "fetched_at": now, "units": units, "items": items}
+            "updated": raw.get("lastUpdated"), "fetched_at": now, "units": units, "items": items,
+            "traits": traits}
 
 
 def refresh(data_dir, rank="diamond", max_age_h=MAX_AGE_H, fetch=_fetch, log=print, now=None):

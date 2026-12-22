@@ -8,6 +8,9 @@
   stats                   download tactics.tools unit and item stats (at most every 12 h; needs network)
   challengers             L6: download top-ladder players' round-by-round MetaTFT app recordings (at most
                           every 12 h; needs network); rounds compares you with them (challengers.html)
+  collect                 every other source into one database for analysis, data/collect/collect.db (each at
+                          most every 12 h; needs network). --riot: raw games of several ranks and
+                          regions (needs the Riot key). --report: what is in it
   debrief                 AI debrief: Claude explains the computed numbers of your latest games, once per
                           game (needs network and an Anthropic API key; rounds puts it on the page)
 """
@@ -19,7 +22,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import academy, challengers, coach, debrief, habits, metatft, patchdata, plan, quiz, refresh, report, rounds, sync, tactics
+from . import academy, challengers, coach, collect, debrief, habits, metatft, patchdata, plan, quiz, refresh, report, rounds, sync, tactics
 from .db import DB
 from .riot import ELITE_TIERS, RiotAuthError, RiotClient
 
@@ -182,6 +185,19 @@ def cmd_debrief(args, db, data_dir):
     debrief.run(data_dir, last=args.last)
 
 
+def cmd_collect(args, db, data_dir):
+    if args.report:
+        return collect.report(data_dir)
+    if args.riot:
+        key = os.environ.get("RIOT_API_KEY", "").strip()
+        busy = (args.platform,) if sync.running(db) else ()       # the sync is using that region's calls
+        ok = collect.run_riot(data_dir, lambda plat: RiotClient(key, platform=plat), busy=busy, force=args.force)
+    else:
+        ok = collect.run(data_dir, force=args.force)
+    if not ok:
+        sys.exit(1)
+
+
 def cmd_status(args, db, data_dir):
     st = db.status()
     print(f"last sync: {st['last_sync'] or 'never'}; elite players: {st['elite'] or 'none'}")
@@ -223,6 +239,10 @@ def main(argv=None):
     ch = sub.add_parser("challengers")
     ch.add_argument("--top", type=int, default=challengers.TOP, help="leaderboard places looked at")
     ch.add_argument("--max-age-hours", type=float, default=challengers.MAX_AGE_H)
+    co = sub.add_parser("collect")
+    co.add_argument("--riot", action="store_true", help="download the raw-game sample instead (Riot key)")
+    co.add_argument("--report", action="store_true", help="only print what the database holds")
+    co.add_argument("--force", action="store_true", help="run every step now, even one that is not due")
     de = sub.add_parser("debrief")
     de.add_argument("--last", type=int, default=debrief.LAST,
                     help="only the N most recent games get a debrief (0 = all)")
@@ -232,7 +252,7 @@ def main(argv=None):
     db = DB(data_dir / "tft.db")
     try:
         {"sync": cmd_sync, "coach": cmd_coach, "status": cmd_status, "stats": cmd_stats, "debrief": cmd_debrief, "plan": cmd_plan,
-         "challengers": cmd_challengers,
+         "challengers": cmd_challengers, "collect": cmd_collect,
          "academy": cmd_academy, "rounds": cmd_academy}[args.cmd](args, db, data_dir)
     except RiotAuthError as e:
         sys.exit(str(e))

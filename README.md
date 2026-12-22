@@ -129,6 +129,13 @@ might work as well. The
 statistics, one request a second, into `data/global/stats.json`. Details:
 `docs/changes/2026-12-22-stats-tab.md` and `docs/changes/2026-12-22-stats-rank-view.md`.
 
+### All sources in one database
+
+The `collect` command (network, run by the auto-refresh, each source at most every 12 h) puts MetaTFT's, tactics.tools'
+and TFT Academy's numbers and all our raw Riot games into `data/collect/collect.db`, with the same games never counted
+twice. `collect --report` shows what is in it. What to query, and what never to add together:
+`docs/changes/2026-12-22-data-collector.md`.
+
 ## How findings are computed
 
 For your game the coach finds top-player boards on the same patch with the same

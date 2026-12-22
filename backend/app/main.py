@@ -128,6 +128,11 @@ def create_app(holder: Holder | None = None, watch=True):
         s = st(request)
         return s.meta_of(pick_set(s, set))
 
+    @app.get("/api/global")
+    def global_(request: Request):
+        """Everybody's games on the current set: strongest boards per level, components, champions, comps."""
+        return st(request).global_stats()
+
     @app.get("/api/lobby")
     def lobby_(request: Request, set: str | None = Query(None)):
         s = st(request)

@@ -119,6 +119,15 @@ next to their top-4 finishes at the same rounds: level, gold, rolls so far, 2-st
 biggest gaps in words, and when the big roll-down happens. Details:
 `docs/changes/2026-12-21-l6-challengers.md`.
 
+### Stats tab (everybody's games)
+
+http://127.0.0.1:8780/stats shows what wins for all players in the current set, not only for you: the
+strongest boards at each level and what usually comes next, what two components make and who wants it, the
+best components and items for each champion, and every comp with the ones that might work as well. The
+`global_stats` job (network, at most every 12 h, run by the auto-refresh) reads MetaTFT's public comp
+statistics, one request a second, into `data/global/stats.json`. Details:
+`docs/changes/2026-12-22-stats-tab.md`.
+
 ## How findings are computed
 
 For your game the coach finds top-player boards on the same patch with the same

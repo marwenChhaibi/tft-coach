@@ -69,6 +69,12 @@ End If
 cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.assets"
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\assets-last.log"" 2>&1""", 0, True
 
+' Everybody's games for the web app's Stats tab (network, mounts only the data folder): MetaTFT's comp
+' statistics into data\global\stats.json, at most every 12 h, one request a second. A failed run keeps
+' the last copy.
+cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.global_stats"
+sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\global-last.log"" 2>&1""", 0, True
+
 ' Your ranked standing for the web app's profile (Riot key from .env, never written anywhere) into
 ' data\profile\rank.json, at most every 10 minutes. With an expired key the last rank read stays.
 If fso.FileExists(envfile) Then

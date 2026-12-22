@@ -21,7 +21,7 @@ from tftcoach import academy, challengers, debrief, habits, lobby, patchdata, pl
 from tftcoach.db import DB
 from tftcoach.riot import RANKED_TFT_QUEUE as RANKED
 
-from . import loader, meta, stats
+from . import global_stats, loader, meta, stats
 from .icons import Icons
 from .traits import TraitModel, from_riot
 
@@ -39,7 +39,7 @@ class Paths:
         return [self.academy, self.metatft, d / "tft.db", challengers.store_path(d), d / "debriefs",
                 d / "reports" / "across.json", d / "reports" / "games.json", d / "reports" / "moments.json",
                 d / "names.json", tactics.path(d, "diamond"), d / "assets" / "index.json",
-                d / "profile" / "rank.json", d / "challengers" / "boards.json"]
+                d / "profile" / "rank.json", d / "challengers" / "boards.json", d / "global" / "stats.json"]
 
 
 def set_label(n):
@@ -121,7 +121,7 @@ class State:
         self.ref = academy.benchmark(timelines) if timelines else {}
         self.store = store if store is not None else challengers.load(self.data_dir)
         self.boards = (_read_json(Path(self.data_dir) / "challengers" / "boards.json", {}) or {}).get("games") or {}
-        self._meta, self._lobby = {}, {}
+        self._meta, self._lobby, self._global = {}, {}, None
         self.riot_lobby = {}     # match_id -> lobby game from tft.db, for your matches only
         rarity = {}              # unit -> Riot rarity, prices the lobby units your boards never had
 
@@ -358,6 +358,17 @@ class State:
                **meta.build(theirs, mine, ctx, sources)}
         self._meta[set_n] = out
         return out
+
+    # --- everybody's games ----------------------------------------------------
+    def global_stats(self):
+        """GET /api/global (app/global_stats.py). {"set": null, ...empty} before the first download."""
+        if self._global is None:
+            raw = _read_json(Path(self.data_dir) / "global" / "stats.json", {}) or {}
+            out = global_stats.view(raw, self.names, self._unit, lambda i: self.named("item", i)) or {
+                "set": None, "source": "MetaTFT", "games": 0, "levels": [], "champions": [], "components": [],
+                "comps": [], "units": {}, "items": {}}
+            self._global = {**out, "fetched_at": _iso(raw.get("fetched_at")), "error": raw.get("error")}
+        return self._global
 
     # --- lobby --------------------------------------------------------------
     def lobby_games(self, set_n):

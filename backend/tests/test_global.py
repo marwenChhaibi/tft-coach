@@ -1,0 +1,202 @@
+"""/api/global and jobs/global_stats.py: everybody's games."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app import global_stats as gs
+from app import state
+from app.main import create_app
+from jobs import global_stats as job
+
+from . import fixtures_api as fx
+
+C = "DA_Component_"
+RECIPES = {"DA_Blade": [C + "Sword", C + "Sword"], "DA_Edge": [C + "Sword", C + "Vest"],
+           "DA_Wall": [C + "Vest", C + "Vest"], "DA_Crest": [C + "Spatula", C + "Vest"],
+           "DA_ThiefsGloves": [C + "Gloves", C + "Gloves"]}
+
+
+def four(*xs):
+    return "&".join(f"DA_{x}19" for x in xs)
+
+
+def answers():
+    """The four MetaTFT answers and the recipe file, two comps that share A, B, C and D."""
+    build = lambda unit, items, n, avg: {"unit": unit, "buildName": items, "count": n, "avg": avg}  # noqa: E731
+    clusters = {
+        "1": {"name": [{"name": "DA_Alpha19", "type": "trait"}, {"name": "DA_A19", "type": "unit"},
+                       {"name": "DA_B19", "type": "unit"}],
+              "units_string": "DA_A19, DA_B19, DA_C19, DA_D19, DA_E19", "traits_string": "DA_Alpha19",
+              "overall": {"count": 9000, "avg": 4.0}, "levelling": "lvl 7", "top_augments": ["secret"]},
+        "2": {"name": [{"name": "DA_F19", "type": "unit"}],
+              "units_string": "DA_A19, DA_B19, DA_C19, DA_D19, DA_F19, DA_TrainingDummy", "traits_string": "",
+              "overall": {"count": 4000, "avg": 3.9}, "levelling": "Fast 8"}}
+    early = lambda *rows: [{"unit_list": u, "count": n, "avg": a, "win": w} for u, n, a, w in rows]  # noqa: E731
+    return {
+        "comps_data": {"tft_set": "TFTSet19", "updated": "1797932761951",
+                       "results": {"data": {"cluster_id": 77, "cluster_details": clusters}}},
+        "comp_options": {"results": {"options": {
+            "1": {"8": [{"units_list": four(*"ABCDEGHI"), "count": 600, "avg": 5.0},
+                        {"units_list": four(*"ABCDEGHI"), "count": 200, "avg": 3.0},
+                        {"units_list": four(*"ABCDEGH"), "count": 900, "avg": 1.0}]},
+            "2": {"8": [{"units_list": four(*"ABCDFGHI"), "count": 100, "avg": 2.0}], "9": []}}}},
+        "comp_builds": {"results": {"Overall": {}, "1": {"builds": [
+            build("DA_A19", ["DA_Blade", "DA_Blade", "DA_Edge"], 3000, 3.8),
+            build("DA_A19", ["DA_Wall", "DA_Wall", "DA_Wall"], 1000, 4.8),
+            build("DA_A19", ["DA_Crest", "DA_Wall", "DA_Wall"], 9999, 1.0),
+            build("DA_A19", ["DA_Blade"], 9999, 1.0)]},
+            "2": {"builds": [build("DA_F19", ["DA_Blade", "DA_Edge", "DA_Blade"], 500, 4.0)]}}},
+        "1": {"results": {"early_options": {
+            "4": early((four(*"ABCD"), 3000, 4.0, 0.7), (four(*"ABCE"), 5000, 4.2, 0.6), (four("A"), 9000, 1, 1)),
+            "5": early((four(*"ABCDE"), 2000, 3.9, 0.65), (four(*"ABGHI"), 2000, 3.0, 0.9))},
+            "levels": [{"stage": "", "round": "", "count": 1, "level": 4},
+                       {"stage": "3", "round": "2", "count": 1, "level": 6}],
+            "proComps": [{"player": "Someone#EUW"}]}},
+        "2": {"results": {"early_options": {
+            "4": early((four(*"ABCD") + "&DA_3StarPyke_InfernalIdol", 1000, 3.0, 0.9)), "5": []}, "levels": []}},
+        "cdragon": {"items": [{"apiName": k, "composition": v} for k, v in RECIPES.items()]
+                    + [{"apiName": "TFT_Item_Old", "composition": ["a", "b"]}, {"apiName": "DA_A", "composition": []}]}}
+
+
+class Fetch:
+    def __init__(self, fail=()):
+        self.data, self.fail, self.urls = answers(), fail, []
+
+    def __call__(self, url):
+        self.urls.append(url)
+        key = "cdragon" if "communitydragon" in url else url.split("comp=")[1].split("&")[0] if "comp=" in url \
+            else url.rsplit("/", 1)[1]
+        if key in self.fail:
+            raise OSError("down")
+        return self.data[key]
+
+
+def run(d, fetch, **kw):
+    return job.run(d, fetch=fetch, sleep=lambda s: None, log=lambda *a: None, **kw)
+
+
+class Job(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = Path(self.tmp.name)
+
+    def test_keeps_boards_of_the_right_size_and_no_names_or_augments(self):
+        f = Fetch()
+        out = run(self.d, f, now=1e6)
+        self.assertEqual((out["set"], out["error"], len(f.urls)), (19, None, 6))
+        self.assertIn("cluster_id=77", f.urls[-1])
+        self.assertEqual([r[0] for r in out["held"]["4"] if r[-1] == "1"],
+                         [["DA_A19", "DA_B19", "DA_C19", "DA_D19"], ["DA_A19", "DA_B19", "DA_C19", "DA_E19"]])
+        self.assertEqual([r[1:] for r in out["held"]["4"] if r[-1] == "2"], [[1000, 3.0, 0.9, "2"]])   # idol dropped
+        self.assertEqual([r[1:] for r in out["final"]["8"]], [[800, 4.5, "1"], [100, 2.0, "2"]])
+        self.assertEqual(out["comps"]["1"]["reach"], {"6": "3-2"})
+        self.assertNotIn("DA_TrainingDummy", out["comps"]["2"]["units"])
+        self.assertEqual(set(out["recipes"]), set(RECIPES))
+        self.assertEqual({tuple(b[1]) for b in out["builds"]},          # no emblem, no single item
+                         {("DA_Blade", "DA_Blade", "DA_Edge"), ("DA_Wall",) * 3})
+        text = job.path(self.d).read_text(encoding="utf-8")
+        self.assertNotIn("Someone", text)
+        self.assertNotIn("secret", text)
+
+    def test_waits_12_hours_and_keeps_recipes(self):
+        run(self.d, Fetch(), now=1e6)
+        f = Fetch()
+        run(self.d, f, now=1e6 + 3600)
+        self.assertEqual(f.urls, [])
+        run(self.d, f, now=1e6 + 13 * 3600)
+        self.assertFalse(any("communitydragon" in u for u in f.urls))
+        self.assertEqual(len(f.urls), 5)
+
+    def test_failure_keeps_the_last_copy_and_retries_after_an_hour(self):
+        good = run(self.d, Fetch(), now=1e6)
+        bad = run(self.d, Fetch(fail=("comp_options",)), now=2e6)
+        self.assertIn("OSError", bad["error"])
+        self.assertEqual((bad["comps"], bad["fetched_at"]), (good["comps"], 1e6))
+        f = Fetch()
+        run(self.d, f, now=2e6 + 600)
+        self.assertEqual(f.urls, [])
+        self.assertIsNone(run(self.d, f, now=2e6 + 4000)["error"])
+
+    def test_one_comp_may_fail_but_not_all(self):
+        out = run(self.d, Fetch(fail=("2",)), now=1e6)
+        self.assertIsNone(out["error"])
+        self.assertEqual(set(out["comps"]), {"1", "2"})
+        self.assertIn("too many", run(self.d, Fetch(fail=("1", "2")), now=2e6)["error"])
+
+
+class View(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as d:
+            cls.raw = run(Path(d), Fetch(), now=1e6)
+        cls.v = gs.view(cls.raw, lambda i: i, lambda u: {"id": u}, lambda i: {"id": i})
+
+    def test_levels_merge_the_same_board_over_comps(self):
+        four_, five, eight = self.v["levels"]
+        self.assertEqual([(x["level"], x["kind"]) for x in self.v["levels"]], [(4, "held"), (5, "held"), (8, "final")])
+        top = four_["boards"][0]
+        self.assertEqual((top["games"], top["avg"], top["win"]), (4000, 3.75, 0.75))
+        self.assertEqual([e["comp"] for e in top["ends"]], ["1", "2"])
+        self.assertEqual([b["win"] for b in five["boards"]], [0.9, 0.65])
+        self.assertEqual([b["games"] for b in eight["boards"]], [800])          # 100 games is too few
+
+    def test_next_board_adds_at_most_two_units_and_keeps_the_most(self):
+        nxt = self.v["levels"][0]["boards"][0]["next"]
+        self.assertEqual([(n["add"], n["drop"]) for n in nxt], [(["DA_E19"], [])])   # not the stronger ABGHI: 3 new
+
+    def test_component_gain_is_against_the_champions_own_average(self):
+        a = self.v["champions"][0]
+        self.assertEqual((a["unit"], a["games"], a["avg"]), ("DA_A19", 4000, 4.05))
+        gain = {c["id"]: c["gain"] for c in a["components"]}
+        self.assertEqual(a["components"][0]["id"], C + "Sword")
+        self.assertAlmostEqual(gain[C + "Sword"], 0.25 * 3000 / 3500, places=3)
+        self.assertAlmostEqual(gain[C + "Vest"], 0, places=3)                   # on every board: says nothing
+        self.assertEqual(a["builds"][0]["items"], ["DA_Blade", "DA_Blade", "DA_Edge"])
+        self.assertEqual(len(self.v["champions"]), 1)                           # F has too few boards
+
+    def test_component_table(self):
+        sword = self.v["components"][0]
+        self.assertEqual(sword["id"], C + "Sword")
+        self.assertEqual({i["id"]: i["other"] for i in sword["items"]}, {"DA_Blade": C + "Sword", "DA_Edge": C + "Vest"})
+        self.assertEqual([h["unit"] for h in sword["champions"]], ["DA_A19"])
+
+    def test_comps_that_work_as_well(self):
+        first, second = self.v["comps"]
+        self.assertEqual((first["id"], first["carry"], second["carry"]), ("2", "DA_F19", "DA_A19"))
+        o = second["others"][0]
+        self.assertEqual((o["comp"], len(o["shared"]), o["add"], o["components"]), ("2", 4, ["DA_F19"], 6))
+        self.assertEqual([x["level"] for x in second["openers"]], [4, 5])
+        self.assertEqual(second["openers"][0]["games"], 5000)                   # the most played one
+
+    def test_every_id_used_has_a_name(self):
+        self.assertIn("DA_G19", self.v["units"])
+        self.assertLessEqual({"DA_Blade", "DA_Edge", C + "Sword", C + "Vest"}, set(self.v["items"]))
+        self.assertIsNone(gs.view({}, None, None, None))
+
+
+class Api(unittest.TestCase):
+    def test_empty_then_filled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = fx.data_dir(tmp, fx.games())
+
+            def get():
+                h = state.Holder(state.Paths(None, None, str(d)), interval=0)
+                h.state = state.build(h.paths, fx.games())
+                with TestClient(create_app(h, watch=False)) as c:
+                    return c.get("/api/global").json()
+
+            self.assertEqual((get()["set"], get()["levels"]), (None, []))
+            run(d, Fetch(), now=1e6)
+            got = get()
+            self.assertEqual((got["set"], got["games"], got["error"]), (19, 13000, None))
+            self.assertEqual(got["units"]["DA_A19"]["id"], "DA_A19")
+            self.assertTrue(got["fetched_at"].startswith("1970-01-12"))
+            json.dumps(got)
+
+
+if __name__ == "__main__":
+    unittest.main()

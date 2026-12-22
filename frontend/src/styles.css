@@ -729,3 +729,32 @@ h2.section { font-size: 17px; margin-top: 8px; }
 .chart-controls { margin: 0 0 10px; }
 .beaten-all { margin-bottom: 14px; }
 .snap-more { margin-top: 8px; }
+
+/* --- stats (everybody's games) ------------------------------------------------------------------- */
+.link { border: 0; padding: 0; background: none; font: inherit; color: var(--ink); text-align: left; text-decoration: underline; text-decoration-color: var(--axis); text-underline-offset: 3px; cursor: pointer; }
+.link:hover { text-decoration-color: currentColor; }
+.more { align-self: center; margin: 16px auto 0; display: block; padding: 8px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
+.more:hover { background: var(--hover); }
+.page > .meta-note, .page > .meta-comps { margin: 0; }
+.board-stats { margin: 0; font-variant-numeric: tabular-nums; }
+.board-stats strong { font-size: 18px; }
+.slot.marked figcaption { color: var(--ink); font-weight: 600; }
+.next-list, .ends { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.next-list li, .next-change, .unit-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.ends { flex-direction: row; flex-wrap: wrap; gap: 4px 18px; }
+.gain { font-variant-numeric: tabular-nums; }
+.gain.up { font-weight: 600; }
+.holder { display: inline-flex; align-items: center; gap: 4px; border: 0; padding: 2px; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+.holder:hover { background: var(--hover); }
+.recipes { border-collapse: separate; border-spacing: 2px; }
+.recipes th, .recipes td { padding: 4px; text-align: center; min-width: 46px; border-radius: 6px; }
+.recipes td small { display: block; font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.recipes td.good { background: var(--good-bg); }
+.recipes td.good small { color: var(--ink); font-weight: 600; }
+.recipes td.on { box-shadow: inset 0 0 0 1px var(--gold); }
+.recipes button { border: 1px solid transparent; border-radius: 8px; padding: 3px; background: none; cursor: pointer; }
+.recipes button:hover { background: var(--hover); }
+.recipes button[aria-pressed="true"] { border-color: var(--gold); background: var(--gold-soft); }
+.opener-step { margin-top: 10px; }
+.opener-step p { margin: 0 0 6px; }
+@media (max-width: 600px) { .wide-text { display: none; } }

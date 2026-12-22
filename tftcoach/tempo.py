@@ -22,10 +22,12 @@ HOLD_CHEAP = 60            # reroll comps roll above 50, so only more than that 
 PAIR_GOLD = 30             # gold left at the fight that pays for ROLLS rolls and keeps 20
 ROLLS = 5
 # level wanted, its round, the check's key, and the rounds where being late is still worth naming
-TARGETS = ((7, "3-5", "level7", ("3-5", "3-6", "3-7")), (8, "4-2", "level8", ("4-2", "4-3", "4-5")))
+TARGETS = ((6, "3-2", "level6", ("3-2", "3-3")),
+           (7, "3-5", "level7", ("3-5", "3-6", "3-7")), (8, "4-2", "level8", ("4-2", "4-3", "4-5")))
 STEPS = ((6, "3-2"), (7, "3-5"), (7, "3-7"), (8, "4-2"), (8, "4-5"))
 GOLD_ROUNDS = ("4-1", "4-2", "4-3", "4-5")
-LABELS = {"level7": "Level 7 later than you could afford it",
+LABELS = {"level6": "Level 6 later than you could afford it",
+          "level7": "Level 7 later than you could afford it",
           "level8": "Level 8 later than you could afford it",
           "hold": "Still saving while losing",
           "pairs": "Pairs and gold, but no rolls after a loss"}
@@ -34,6 +36,19 @@ LABELS = {"level7": "Level 7 later than you could afford it",
 def cheap_carry(name, cost):
     c = cost(name) if name else None
     return bool(c and c <= CHEAP)
+
+
+def is_reroll(t, cost):
+    """A cheap carry is a reroll plan, unless a 4 or 5-cost unit holds as many items and the cheap one
+    never got to 3 stars: then it only carried the items until the real carry came."""
+    if not cheap_carry(main_carry(t), cost):
+        return False
+    board = next((b for r in reversed(t.get("rounds") or [])
+                  if (b := [u for u in r.get("board") or [] if u.get("name")])), [])
+    most = max(len(u.get("items") or []) for u in board)
+    held = [u for u in board if len(u.get("items") or []) == most]
+    return (any(cheap_carry(u["name"], cost) and (u.get("stars") or 1) >= 3 for u in held)
+            or not any((cost(u["name"]) or 0) > CHEAP for u in held))
 
 
 def gold_for(r, level):
@@ -168,7 +183,7 @@ def _pairs(rounds, skip, keep, cheap, name):
 def review(t, cost, name=lambda x: x):
     """{"reroll", "steps", "checks"} for one game; `cost` gives a unit's cost, or None when unknown."""
     rounds = _fights(t)
-    cheap = cheap_carry(main_carry(t), cost)
+    cheap = is_reroll(t, cost)
     by = {r["round"]: r for r in rounds}
     steps, checks, skip = [], [], set()
 

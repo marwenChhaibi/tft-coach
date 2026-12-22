@@ -62,6 +62,21 @@ class Review(unittest.TestCase):
         self.assertTrue(out["reroll"])
         self.assertEqual((out["steps"], out["checks"]), ([], []))
 
+    def test_level_6_affordable_at_32(self):
+        t = play(rnd("3-1", 5, 40, 92, 85), rnd("3-2", 5, 50, 85, 74), rnd("3-3", 5, 51, 74, 64, xp=10),
+                 rnd("3-5", 6, 50, 64, 56))
+        c = tempo.review(t, COST)["checks"][0]
+        self.assertEqual((c["key"], c["hp"], c["rounds"]), ("level6", 21, ["3-2", "3-3"]))
+        self.assertIn("leaves 30 gold", c["better"])
+
+    def test_cheap_item_holder_next_to_a_real_carry_is_not_a_reroll(self):
+        t = play(rnd("4-2", 7, 20, 80, 80, carry="Small", stars=2))
+        self.assertTrue(tempo.is_reroll(t, COST))
+        t["rounds"][0]["board"].append({"name": "Big", "stars": 1, "items": ["a", "b", "c"]})
+        self.assertFalse(tempo.is_reroll(t, COST))
+        t["rounds"][0]["board"][0]["stars"] = 3
+        self.assertTrue(tempo.is_reroll(t, COST))
+
     def test_hold_with_a_2_star_carry_needs_two_losses(self):
         def at(first):
             return play(first, rnd("4-6", 8, 20, 50, 40, stars=2), rnd("5-1", 8, 50, 40, 25, stars=2))

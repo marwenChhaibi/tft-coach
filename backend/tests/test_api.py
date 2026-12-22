@@ -175,7 +175,7 @@ class ApiTest(unittest.TestCase):
         h = self.get("/api/habits")
         self.assertIn("habits", h)
         w = self.get("/api/tempo")
-        self.assertEqual({c["key"] for c in w["checks"]}, {"level7", "level8", "hold", "pairs"})
+        self.assertEqual({c["key"] for c in w["checks"]}, {"level6", "level7", "level8", "hold", "pairs"})
         self.assertGreater(w["games"], 0)
         rows = self.get("/api/games")
         self.assertNotIn("tempo", rows[0])

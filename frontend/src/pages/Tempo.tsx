@@ -39,6 +39,7 @@ export function TempoCard({ t }: { t: GameTempo }) {
 }
 
 const RULES: [string, string][] = [
+  ["Do not sit on gold in stage 2 and 3", "Be level 5 at 2-5 or 2-7 and level 6 at 3-2. Level 6 at 3-2 usually leaves you 30 gold."],
   ["Stage 3: go level 7 at 3-5", "Do it if you keep 10 gold, or if you just lost, even if it empties you."],
   ["4-2: spend", "Go level 8 at 4-2, or at 4-3 if you are short. Then roll until your carry and your tank are both 2-star."],
   ["From 4-2: never hold 40 gold while losing", "Two losses in a row, or one loss with a 1-star carry, means stop saving."],

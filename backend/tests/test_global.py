@@ -54,9 +54,13 @@ def answers():
             "5": early((four(*"ABCDE"), 2000, 3.9, 0.65), (four(*"ABGHI"), 2000, 3.0, 0.9))},
             "levels": [{"stage": "", "round": "", "count": 1, "level": 4},
                        {"stage": "3", "round": "2", "count": 1, "level": 6}],
+            "ranks": [{"rank": r, "count": n, "avg": a} for r, n, a in (
+                ("RANKUNKNOWN", 50, 1.0), ("IRON", 500, 3.0), ("BRONZE", 1500, 4.0), ("GOLD", 8000, 4.1),
+                ("MASTER", 600, 4.4), ("CHALLENGER", 300, 4.8))],
             "proComps": [{"player": "Someone#EUW"}]}},
         "2": {"results": {"early_options": {
-            "4": early((four(*"ABCD") + "&DA_3StarPyke_InfernalIdol", 1000, 3.0, 0.9)), "5": []}, "levels": []}},
+            "4": early((four(*"ABCD") + "&DA_3StarPyke_InfernalIdol", 1000, 3.0, 0.9)), "5": []}, "levels": [],
+            "ranks": [{"rank": "GOLD", "count": 2000, "avg": 3.9}, {"rank": "MASTER", "count": 2000, "avg": 4.0}]}},
         "cdragon": {"items": [{"apiName": k, "composition": v} for k, v in RECIPES.items()]
                     + [{"apiName": "TFT_Item_Old", "composition": ["a", "b"]}, {"apiName": "DA_A", "composition": []}]}}
 
@@ -94,6 +98,8 @@ class Job(unittest.TestCase):
         self.assertEqual([r[1:] for r in out["held"]["4"] if r[-1] == "2"], [[1000, 3.0, 0.9, "2"]])   # idol dropped
         self.assertEqual([r[1:] for r in out["final"]["8"]], [[800, 4.5, "1"], [100, 2.0, "2"]])
         self.assertEqual(out["comps"]["1"]["reach"], {"6": "3-2"})
+        self.assertEqual(out["comps"]["2"]["ranks"], {"GOLD": [2000, 3.9], "MASTER": [2000, 4.0]})
+        self.assertNotIn("RANKUNKNOWN", out["comps"]["1"]["ranks"])
         self.assertNotIn("DA_TrainingDummy", out["comps"]["2"]["units"])
         self.assertEqual(set(out["recipes"]), set(RECIPES))
         self.assertEqual({tuple(b[1]) for b in out["builds"]},          # no emblem, no single item
@@ -172,6 +178,24 @@ class View(unittest.TestCase):
         self.assertEqual([x["level"] for x in second["openers"]], [4, 5])
         self.assertEqual(second["openers"][0]["games"], 5000)                   # the most played one
 
+    def test_results_by_rank(self):
+        self.assertEqual([(r["id"], r["games"]) for r in self.v["ranks"]], [("BRONZE", 2000), ("GOLD", 10000), ("MASTER", 2900)])
+        second, first = self.v["comps"]
+        self.assertEqual(first["ranks"]["BRONZE"], {"games": 2000, "share": 1.0, "avg": 3.75, "less_played": False})
+        self.assertEqual(first["ranks"]["GOLD"]["share"], 0.8)
+        self.assertEqual((first["ranks"]["MASTER"]["games"], first["ranks"]["MASTER"]["avg"]), (900, None))   # too few
+        self.assertNotIn("BRONZE", second["ranks"])
+        self.assertTrue(second["ranks"]["GOLD"]["less_played"])
+
+    def test_your_rank_and_files_from_before(self):
+        self.assertIsNone(self.v["your_rank"])
+        see = lambda raw, t: gs.view(raw, lambda i: i, lambda u: {"id": u}, lambda i: {"id": i}, t)  # noqa: E731
+        self.assertEqual([see(self.raw, t)["your_rank"] for t in ("GOLD", "CHALLENGER", "IRON", "SILVER", "UNRANKED")],
+                         ["GOLD", "MASTER", "BRONZE", None, None])
+        old = {**self.raw, "comps": {k: {f: v for f, v in c.items() if f != "ranks"} for k, c in self.raw["comps"].items()}}
+        self.assertEqual((see(old, "GOLD")["ranks"], see(old, "GOLD")["your_rank"]), ([], None))
+        self.assertEqual(see(old, "GOLD")["comps"][0]["ranks"], {})
+
     def test_every_id_used_has_a_name(self):
         self.assertIn("DA_G19", self.v["units"])
         self.assertLessEqual({"DA_Blade", "DA_Edge", C + "Sword", C + "Vest"}, set(self.v["items"]))
@@ -195,6 +219,9 @@ class Api(unittest.TestCase):
             self.assertEqual((got["set"], got["games"], got["error"]), (19, 13000, None))
             self.assertEqual(got["units"]["DA_A19"]["id"], "DA_A19")
             self.assertTrue(got["fetched_at"].startswith("1970-01-12"))
+            (d / "profile").mkdir(exist_ok=True)
+            (d / "profile" / "rank.json").write_text(json.dumps({"rank": {"tier": "GOLD"}}), encoding="utf-8")
+            self.assertEqual(get()["your_rank"], "GOLD")
             json.dumps(got)
 
 

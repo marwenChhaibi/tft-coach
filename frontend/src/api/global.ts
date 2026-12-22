@@ -31,9 +31,13 @@ export interface ChampionStat {
   builds: { items: string[]; games: number; avg: number }[];
 }
 
+/** One comp at one rank. avg is null under 1,000 boards. Covers more days than the comp's own games and avg. */
+export interface AtRank { games: number; share: number; avg: number | null; less_played: boolean }
+
 export interface GlobalComp {
   id: string; label: string; carry: string; units: string[]; games: number; share: number; avg: number;
   style: string | null; reach: Record<string, string>; less_played: boolean;
+  ranks: Record<string, AtRank>;
   openers: { level: number; units: string[]; games: number; avg: number; win: number }[];
   builds: { unit: string; items: string[]; games: number; avg: number }[];
   others: { comp: string; shared: string[]; add: string[]; components: number; avg: number }[];
@@ -42,5 +46,7 @@ export interface GlobalComp {
 export interface GlobalStats {
   set: number | null; source: string; games: number; fetched_at: string | null; error: string | null;
   levels: LevelBoards[]; components: ComponentStat[]; champions: ChampionStat[]; comps: GlobalComp[];
+  /** Lowest first; empty until the first download that has them. your_rank is one of these ids. */
+  ranks: { id: string; label: string; games: number }[]; your_rank: string | null;
   units: Record<string, GlobalUnit>; items: Record<string, Ref>;
 }

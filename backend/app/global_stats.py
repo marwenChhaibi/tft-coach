@@ -22,6 +22,11 @@ SHRINK = 500
 NEXT, ENDS, OTHERS, HOLDERS = 3, 4, 4, 5
 PLACE_SD = 2.2
 LESS_PLAYED_MIN = 3000
+MIN_RANK = 1000                         # boards of a comp at one rank, or its average there is not shown
+# The smallest ranks have too few boards on their own, so they share an entry.
+RANKS = [("BRONZE", "Iron and Bronze", ("IRON", "BRONZE")), ("SILVER", "Silver", ("SILVER",)), ("GOLD", "Gold", ("GOLD",)),
+         ("PLATINUM", "Platinum", ("PLATINUM",)), ("EMERALD", "Emerald", ("EMERALD",)), ("DIAMOND", "Diamond", ("DIAMOND",)),
+         ("MASTER", "Master and up", ("MASTER", "GRANDMASTER", "CHALLENGER"))]
 
 
 def _mean(rows):
@@ -184,6 +189,32 @@ def comps(raw, name):
     return sorted(out, key=lambda c: c["avg"])
 
 
+def rank_group(tier):
+    """The entry of RANKS a tier belongs to; None when unranked."""
+    return next((k for k, _, tiers in RANKS if (tier or "").upper() in tiers), None)
+
+
+def by_rank(raw):
+    """([{id, label, games}], {comp: {rank: {games, share, avg, less_played}}}). A comp is only ever compared with
+    the other comps at the same rank: these counts cover more days than the comp's own `games` and `avg`."""
+    src, ranks, out = raw.get("comps") or {}, [], defaultdict(dict)
+    for key, label, tiers in RANKS:
+        got = {cid: _mean([v for t, v in (c.get("ranks") or {}).items() if t in tiers]) for cid, c in src.items()}
+        got = {cid: v for cid, v in got.items() if v[0]}
+        total = sum(n for n, _ in got.values())
+        if not total:
+            continue
+        ranks.append({"id": key, "label": label, "games": total})
+        median = sorted(n for n, _ in got.values())[len(got) // 2]
+        avgs = sorted(a for n, a in got.values() if n >= MIN_RANK)
+        third = avgs[len(avgs) // 3] if avgs else 0
+        for cid, (n, a) in got.items():
+            enough = n >= MIN_RANK
+            out[cid][key] = {"games": n, "share": round(n / total, 4), "avg": round(a, 2) if enough else None,
+                             "less_played": enough and n < median and a <= third}
+    return ranks, out
+
+
 def _ids(x, units, items):
     """Collects every unit and item id used, so the page gets each name and icon once."""
     if isinstance(x, dict):
@@ -203,13 +234,19 @@ def _ids(x, units, items):
             _ids(v, units, items)
 
 
-def view(raw, name, unit, item):
-    """raw = the job's file; name(id), unit(id) and item(id) = display data. None when there is no file yet."""
+def view(raw, name, unit, item, tier=None):
+    """raw = the job's file; name(id), unit(id) and item(id) = display data; tier = your own rank.
+    None when there is no file yet."""
     if not raw.get("comps"):
         return None
     champs = champions(raw)
     out = {"levels": levels(raw), "champions": champs, "components": components(champs, raw.get("recipes") or {}),
            "comps": comps(raw, name)}
+    ranks, per = by_rank(raw)
+    for c in out["comps"]:
+        c["ranks"] = per.get(c["id"], {})
+    mine = rank_group(tier)
+    out.update(ranks=ranks, your_rank=mine if any(r["id"] == mine for r in ranks) else None)
     units, items = set(), set()
     _ids(out, units, items)
     for c in champs:

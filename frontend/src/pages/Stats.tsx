@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useApi } from "../api/client";
-import type { Board, ChampionStat, Gain, GlobalComp, GlobalStats, Holder, LevelBoards } from "../api/global";
+import type { AtRank, Board, ChampionStat, Gain, GlobalComp, GlobalStats, Holder, LevelBoards } from "../api/global";
 import { Async, Banner, Card, type Column, DataTable, Empty, ItemIcon, ItemRow, Tabs, UnitAvatar, UnitName } from "../components/ui";
 import { fmtDay, fmtPct, fmtPlace, prettyId } from "../format";
 
@@ -44,7 +44,7 @@ export function StatsPage() {
             {tab === "levels" && <Levels d={d} level={Number(params.get("level"))} go={go} />}
             {tab === "components" && <Components d={d} picked={params.get("component")} go={go} />}
             {tab === "champions" && <Champions d={d} picked={params.get("champion")} go={go} />}
-            {tab === "comps" && <CompsTab d={d} picked={params.get("comp")} go={go} />}
+            {tab === "comps" && <CompsTab d={d} picked={params.get("comp")} rank={params.get("rank")} go={go} />}
           </div>
         )}
       </Async>
@@ -341,25 +341,44 @@ export const styleText = (s: string | null) => {
   return roll ? `Roll at level ${roll[1]}` : s ?? "—";
 };
 
-function CompsTab({ d, picked, go }: View & { picked: string | null }) {
+/** The numbers of a comp for one rank, or for everybody. avg is null when that rank has too few boards. */
+const resultAt = (c: GlobalComp, rank: string): AtRank =>
+  rank === "all" ? c : c.ranks[rank] ?? { games: 0, share: 0, avg: null, less_played: false };
+
+function CompsTab({ d, picked, rank: asked, go }: View & { picked: string | null; rank: string | null }) {
   const [filter, setFilter] = useState<"all" | "quiet">("all");
   const [champion, setChampion] = useState("");
-  const rows = d.comps.filter((c) => (filter === "all" || c.less_played) && (!champion || c.units.includes(champion)));
+  const known = asked === "all" || d.ranks.some((r) => r.id === asked);
+  const rank = known ? asked! : d.your_rank ?? "all";
+  const label = d.ranks.find((r) => r.id === rank)?.label;
+  const at = (c: GlobalComp) => resultAt(c, rank);
+  const rows = d.comps.filter((c) => (filter === "all" || at(c).less_played) && (!champion || c.units.includes(champion)));
   const one = d.comps.find((c) => c.id === picked);
   const columns: Column<GlobalComp>[] = [
     { key: "label", label: "Comp", sort: (c) => c.label, render: (c) => (
       <CompLink d={d} id={c.id} go={go}><UnitName {...unitOf(d, c.carry)} name={c.label} /></CompLink>) },
-    { key: "avg", label: "Average place", numeric: true, sort: (c) => c.avg, render: (c) => fmtPlace(c.avg) },
-    { key: "share", label: "Played", numeric: true, title: "Share of all boards", sort: (c) => c.share, render: (c) => fmtPct(c.share, 1) },
+    { key: "avg", label: "Average place", numeric: true, sort: (c) => at(c).avg, render: (c) => at(c).avg == null ? <span className="muted">Too few boards</span> : fmtPlace(at(c).avg) },
+    { key: "share", label: "Played", numeric: true, title: label ? `Share of the boards in ${label}` : "Share of all boards", sort: (c) => at(c).share, render: (c) => fmtPct(at(c).share, 1) },
+    { key: "games", label: "Boards", numeric: true, wide: true, sort: (c) => at(c).games, render: (c) => count(at(c).games) },
     { key: "style", label: "Levelling", wide: true, sort: (c) => c.style, render: (c) => styleText(c.style) },
     { key: "units", label: "Champions", wide: true, render: (c) => (
       <span className="unit-list">{[...c.units].sort(byCost(d)).map((id) => <UnitAvatar key={id} {...unitOf(d, id)} size={26} />)}</span>) },
   ];
   return (
     <>
-      {one && <CompCard d={d} c={one} go={go} />}
-      <Card title="Every comp, best first">
+      {one && <CompCard d={d} c={one} rank={rank} go={go} />}
+      <Card title={label ? `Every comp, best first in ${label}` : "Every comp, best first"}
+        sub={label && "Compare comps with each other here, not with the all ranks numbers: MetaTFT counts more days by rank, so part of it can be older than the last balance change."}>
         <div className="filters">
+          {!!d.ranks.length && (
+            <label className="field">
+              <span>Rank</span>
+              <select value={rank} onChange={(e) => go({ rank: e.target.value })}>
+                <option value="all">All ranks</option>
+                {d.ranks.map((r) => <option key={r.id} value={r.id}>{r.label}{r.id === d.your_rank ? " (yours)" : ""}</option>)}
+              </select>
+            </label>
+          )}
           <Tabs label="Comps" value={filter} onChange={setFilter} options={[{ value: "all", label: "All" }, { value: "quiet", label: "Less played, still strong" }]} />
           <ChampionSelect d={d} label="With" value={champion} ids={d.comps.flatMap((c) => c.units)} onChange={setChampion} />
         </div>
@@ -369,13 +388,31 @@ function CompsTab({ d, picked, go }: View & { picked: string | null }) {
   );
 }
 
-function CompCard({ d, c, go }: View & { c: GlobalComp }) {
+function CompCard({ d, c, rank, go }: View & { c: GlobalComp; rank: string }) {
+  const byRank = d.ranks.filter((r) => c.ranks[r.id]);
   const reach = Object.entries(c.reach).sort(([a], [b]) => Number(a) - Number(b));
+  const otherAvg = (o: { comp: string; avg: number }) => {
+    const other = d.comps.find((x) => x.id === o.comp);
+    return other ? resultAt(other, rank).avg : o.avg;
+  };
+  const others = [...c.others].sort((a, b) => (otherAvg(a) ?? 9) - (otherAvg(b) ?? 9));
   return (
     <Card title={<UnitName {...unitOf(d, c.carry)} name={c.label} />} className="meta-comp"
-      sub={`Average place ${fmtPlace(c.avg)}, ${count(c.games)} boards. ${styleText(c.style)}.`}>
+      sub={`All ranks: average place ${fmtPlace(c.avg)}, ${count(c.games)} boards. ${styleText(c.style)}.`}>
       <Slots d={d} ids={c.units} />
       {!!reach.length && <p className="muted small">Usually reached: {reach.map(([l, r]) => `level ${l} at ${r}`).join(", ")}.</p>}
+      {!!byRank.length && (
+        <section>
+          <h3>By rank</h3>
+          <p className="muted small">Counted over more days than the all ranks line above, so the boards do not add up to it.</p>
+          <DataTable caption="Results by rank" rows={byRank} rowKey={(r) => r.id} columns={[
+            { key: "label", label: "Rank", render: (r) => r.id === d.your_rank ? <strong>{r.label} (yours)</strong> : r.label },
+            { key: "avg", label: "Average place", numeric: true, render: (r) => c.ranks[r.id].avg == null ? <span className="muted">Too few boards</span> : fmtPlace(c.ranks[r.id].avg) },
+            { key: "share", label: "Played", numeric: true, render: (r) => fmtPct(c.ranks[r.id].share, 1) },
+            { key: "games", label: "Boards", numeric: true, render: (r) => count(c.ranks[r.id].games) },
+          ]} />
+        </section>
+      )}
       {!!c.builds.length && (
         <section>
           <h3>Items</h3>
@@ -400,9 +437,9 @@ function CompCard({ d, c, go }: View & { c: GlobalComp }) {
           <h3>Might work as well</h3>
           <p className="muted small">Comps that share champions or main carry components with this one, best average first.</p>
           <ul className="next-list">
-            {c.others.map((o) => (
+            {others.map((o) => (
               <li key={o.comp}>
-                <CompLink d={d} id={o.comp} go={go} /> <span className="muted small tabnum">{fmtPlace(o.avg)}</span>
+                <CompLink d={d} id={o.comp} go={go} /> <span className="muted small tabnum">{fmtPlace(otherAvg(o))}</span>
                 <span className="next-change"><span className="muted">Keep</span> <Units d={d} ids={o.shared} /></span>
                 {o.components >= 4 && <span className="muted small">{o.components} of 6 carry components are the same</span>}
               </li>

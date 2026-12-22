@@ -364,9 +364,11 @@ class State:
         """GET /api/global (app/global_stats.py). {"set": null, ...empty} before the first download."""
         if self._global is None:
             raw = _read_json(Path(self.data_dir) / "global" / "stats.json", {}) or {}
-            out = global_stats.view(raw, self.names, self._unit, lambda i: self.named("item", i)) or {
+            rk = _read_json(Path(self.data_dir) / "profile" / "rank.json", {}) or {}
+            out = global_stats.view(raw, self.names, self._unit, lambda i: self.named("item", i),
+                                    (rk.get("rank") or {}).get("tier")) or {
                 "set": None, "source": "MetaTFT", "games": 0, "levels": [], "champions": [], "components": [],
-                "comps": [], "units": {}, "items": {}}
+                "comps": [], "ranks": [], "your_rank": None, "units": {}, "items": {}}
             self._global = {**out, "fetched_at": _iso(raw.get("fetched_at")), "error": raw.get("error")}
         return self._global
 

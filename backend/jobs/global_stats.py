@@ -6,6 +6,7 @@ has and says why in `error`. Player names, augments and live-game data are never
 
 File: {set, patch_updated, fetched_at, checked_at, error,
        comps: {id: {name: [[id, "unit"|"trait"]], units, traits, games, avg, style, reach: {level: "4-2"},
+                    ranks: {"GOLD": [games, avg]},   (more days than `games`: never compare the two)
                     builds: [[unit, [3 items], games, avg]]}},
        held:  {"4".."7": [[units, games, avg, round win rate, comp id]]}    boards held on the way to a comp
        final: {"7".."10": [[units, games, avg, comp id]]}                   boards the game ended on
@@ -29,6 +30,7 @@ RECHECK = 12 * 3600
 RETRY = 3600
 PAUSE = 1.0
 MAX_MISSING = 0.1                   # share of comps whose detail may fail before the run counts as failed
+TIERS = ("IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER")
 NOT_UNITS = {"DA_TrainingDummy", "DA_3StarPyke_InfernalIdol"}       # on the board, but take no slot
 FORMS = {"DA_SeraphineRisingStar19": "DA_Seraphine19_Indie", "DA_SeraphineSuperstar19": "DA_Seraphine19_Indie"}
 
@@ -105,6 +107,12 @@ def reach_of(levels):
     return {str(x["level"]): f"{x['stage']}-{x['round']}" for x in levels or [] if x.get("stage") and x.get("round")}
 
 
+def ranks_of(rows):
+    """{tier: [games, average place]} for players with a known rank."""
+    return {r["rank"]: [r["count"], round(r["avg"], 4)] for r in rows or []
+            if r.get("rank") in TIERS and r.get("count") and r.get("avg") is not None}
+
+
 def build(data, options, builds, details, recipes):
     """The downloaded answers -> the file's content (see the module's docstring)."""
     comps, held, final, sets = {}, defaultdict(list), defaultdict(list), []
@@ -119,7 +127,8 @@ def build(data, options, builds, details, recipes):
         comps[cid] = {"name": [[FORMS.get(n["name"], n["name"]), n.get("type")] for n in c.get("name") or []],
                       "units": units, "traits": split(c.get("traits_string")), "games": ov["count"],
                       "avg": round(ov["avg"], 4), "style": c.get("levelling") or None,
-                      "reach": reach_of(d.get("levels")), "builds": comp_builds(mine, recipes)}
+                      "reach": reach_of(d.get("levels")), "ranks": ranks_of(d.get("ranks")),
+                      "builds": comp_builds(mine, recipes)}
         sets += [((r["unit"], tuple(sorted(r["buildName"]))), r["count"], r["avg"]) for r in mine
                  if craftable(r.get("buildName") or [], recipes)]
         for lvl, rows in (d.get("early_options") or {}).items():
@@ -158,7 +167,7 @@ def run(data_dir, fetch=_fetch, sleep=time.sleep, now=None, log=print, force=Fal
             sleep(PAUSE)
             try:
                 r = fetch(f"{API}comp_details?comp={cid}&cluster_id={cluster}")["results"]
-                details[cid] = {k: r.get(k) for k in ("early_options", "levels")}
+                details[cid] = {k: r.get(k) for k in ("early_options", "levels", "ranks")}
             except Exception as e:  # noqa: BLE001 - one comp without its openers is fine, many are not
                 log(f"global stats: comp {cid} failed ({type(e).__name__})")
                 if len(ids) and (ids.index(cid) + 1 - len(details)) > max(1, MAX_MISSING * len(ids)):

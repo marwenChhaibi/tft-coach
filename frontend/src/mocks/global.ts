@@ -13,13 +13,19 @@ export function globalStats(): GlobalStats {
   const comps = [0, 3, 6, 9].map((from, i) => ({
     id: String(i + 1), label: `${names[from]} comp`, carry: names[from], units: pick(from, 8), games: 40000 - i * 9000, share: 0.25,
     avg: 4.1 + i * 0.1, style: i % 2 ? "Fast 8" : "lvl 6", reach: { "6": "3-2", "7": "4-5", "8": "5-5" }, less_played: i === 3,
+    ranks: {
+      GOLD: { games: 90000 - i * 20000, share: 0.25, avg: 4 + i * 0.1, less_played: i === 3 },
+      PLATINUM: { games: 50000 - i * 10000, share: 0.25, avg: 4.4 - i * 0.1, less_played: i === 2 },
+      MASTER: { games: 2000 - i * 400, share: 0.25, avg: i === 3 ? null : 4.5, less_played: false },
+    },
     openers: [4, 5, 6, 7].map((level) => ({ level, units: pick(from, level), games: 5000, avg: 4.2, win: 0.6 })),
     builds: [{ unit: names[from], items: ITEMS.slice(i, i + 3), games: 3000, avg: 4 }],
     others: [0, 3, 6, 9].flatMap((_, j) => (j === i ? [] : [{ comp: String(j + 1), shared: pick(from, 4), add: pick(from + 8, 2), components: 4, avg: 4.1 + j * 0.1 }])).slice(0, 2),
   }));
   const holder = (i: number, gain: number) => ({ unit: names[i % names.length], gain, games: 1500 });
   return {
-    set: 19, source: "MetaTFT", games: 112000, fetched_at: "2026-12-22T08:00:00+00:00", error: null, comps,
+    set: 19, source: "MetaTFT", games: 112000, fetched_at: "2026-12-22T08:00:00+00:00", error: null, comps, your_rank: "PLATINUM",
+    ranks: [{ id: "GOLD", label: "Gold", games: 240000 }, { id: "PLATINUM", label: "Platinum", games: 140000 }, { id: "MASTER", label: "Master and up", games: 5600 }],
     levels: [4, 5, 6, 7, 8, 9, 10].map((level) => {
       const held = level < 8;
       const next = held && level < 7 ? 0.62 : null;

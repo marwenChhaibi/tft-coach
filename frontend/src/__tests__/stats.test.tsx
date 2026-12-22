@@ -70,6 +70,24 @@ describe("stats page", () => {
     expect(await rows()).toBe(1);
   });
 
+  it("comps by rank: opens on yours, keeps the choice in the address, leaves small samples unranked", async () => {
+    renderAt("/stats?tab=comps&comp=1");
+    const first = async () => within(await screen.findByRole("table", { name: "Comps" })).getAllByRole("row")[1].textContent;
+    expect(await screen.findByLabelText("Rank")).toHaveValue("PLATINUM");
+    expect(await first()).toContain("4.10"); // comp 4 is the best in Platinum, the worst in Gold
+    const table = screen.getByRole("table", { name: "Results by rank" });
+    expect(within(table).getByText("Platinum (yours)")).toBeInTheDocument();
+    expect(within(table).getAllByRole("row")).toHaveLength(4);
+    fireEvent.change(screen.getByLabelText("Rank"), { target: { value: "GOLD" } });
+    await waitFor(() => expect(where()).toContain("rank=GOLD"));
+    expect(await first()).toContain("4.00");
+    fireEvent.change(screen.getByLabelText("Rank"), { target: { value: "MASTER" } });
+    const comps = screen.getByRole("table", { name: "Comps" });
+    expect(within(within(comps).getAllByRole("row")[4]).getByText("Too few boards")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Rank"), { target: { value: "all" } });
+    expect(await screen.findByText("Every comp, best first")).toBeInTheDocument();
+  });
+
   it("wording", () => {
     expect([fmtGain(0.254), fmtGain(-0.1), fmtGain(0.001)]).toEqual(["+0.25", "−0.10", "0.00"]);
     expect([styleText("lvl 6"), styleText("Fast 8"), styleText(null)]).toEqual(["Roll at level 6", "Fast 8", "—"]);

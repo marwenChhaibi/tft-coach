@@ -23,7 +23,7 @@ const NAV: Record<Side, { to: string; label: string; hint: string; end?: boolean
     { to: "/", label: "Home", hint: "Where you stand, what to work on", end: true },
     { to: "/games", label: "Games", hint: "Every game and your trends" },
     { to: "/mine", label: "My comps & units", hint: "What works for you" },
-    { to: "/improve", label: "Improve", hint: "Plan, habits, quiz" },
+    { to: "/improve", label: "Improve", hint: "Strategy, plan, habits, quiz" },
   ],
   meta: [
     { to: "/meta", label: "Comps", hint: "What to play now", end: true },

@@ -34,7 +34,7 @@ export function ProfileView({ p, recent, next }: { p: Profile; recent?: React.Re
       <div className="grid-2">
         <Card title="Last games" actions={<QLink className="more-link" to="/games">All games →</QLink>}>{recent}</Card>
         <div className="stack-cards">
-          <Card title="Work on this" actions={<QLink className="more-link" to="/improve">Your plan →</QLink>}>
+          <Card title="Work on this" actions={<QLink className="more-link" to="/improve?tab=plan">Your plan →</QLink>}>
             {first ? (
               <>
                 <ol className="advice-list"><AdviceItem a={first} n={1} /></ol>

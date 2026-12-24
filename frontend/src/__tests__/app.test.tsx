@@ -121,6 +121,7 @@ describe("app on sample data", () => {
       ["/prepare", "Three things for the next game"],
       ["/prepare?tab=habits", "Your habits"],
       ["/improve", "Draven / Kai'Sa reroll"],
+      ["/improve?tab=strategy", "Virtuosos Jhin, level 8 then 9"],
       ["/improve?tab=tempo", "Rules for the next game"],
     ] as const) {
       const { unmount } = renderAt(url);

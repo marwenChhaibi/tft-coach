@@ -1,5 +1,5 @@
 import { useApi } from "../api/client";
-import type { Tempo } from "../api/types";
+import type { GameRow, Tempo } from "../api/types";
 import { Card, DataTable, ItemRow, StatTile, UnitAvatar } from "../components/ui";
 import { fmtPct, fmtPlace } from "../format";
 import { QLink, useSet } from "../state/set";
@@ -67,6 +67,26 @@ const PICKS: Pick[] = [
     watch: "It needs level 9: final boards at 9 average 3.70, at 8 they average 5.81. Part of that is simply living longer.",
   },
   {
+    key: "virtuosos", role: "When the game gives it to you", name: "Virtuosos Jhin, level 8 then 9", icon: u("Jhin"),
+    places: [["Platinum", 4.13], ["Emerald", 4.24], ["Diamond", 4.38]],
+    when: "Renata Glasc, Katarina and Nasus come early, or you get a Virtuosos emblem. It is a common comp, so look for rivals before you commit. It gets weaker at higher ranks.",
+    start: [u("Renata Glasc", "RenataGlasc"), u("Katarina"), u("Nasus"), u("Samira")],
+    board: [u("Jhin"), u("Thresh"), u("Mel"), u("Vladimir"), u("K'Sante", "KSante"), u("Galio"), u("Nasus"), u("Lucian"), u("Smeech")],
+    stages: [
+      ["2-5", "Level 5. Add K'Sante."],
+      ["3-2", "Level 6. Thresh and Galio come in when you find them. Thresh takes the tank items."],
+      ["3-6 to 3-7", "Level 7."],
+      ["4-2", "Level 8. Roll for Jhin, Mel and 2-star Thresh."],
+      ["5-3 to 5-5", "Level 9 for Vladimir and Smeech."],
+    ],
+    items: [
+      ["Jhin", [it("Deathblade", "Deathblade"), it("Infinity Edge", "InfinityEdge"), it("Last Whisper", "LastWhisper")]],
+      ["Thresh", [it("Crownguard", "Crownguard"), it("Gargoyle Stoneplate", "GargoyleStoneplate"), it("Spirit Visage", "SpiritVisage")]],
+      ["Vladimir", [it("Morellonomicon", "Morellonomicon"), it("Blue Buff", "BlueBuff")]],
+    ],
+    watch: "Counting the boards that never got finished, it averages 4.27 in Platinum. It needs health: if you are low at 4-1, spend at level 8 to stay alive instead of saving for level 9.",
+  },
+  {
     key: "qiyana", role: "Learn in normals", name: "Qiyana reroll", icon: u("Qiyana"),
     places: [["Platinum", 4.24], ["Emerald", 4.18], ["Diamond", 4.10]],
     when: "Its own units come early and nobody else is on it. One rival costs about 0.7 places. It does better at higher ranks.",
@@ -86,10 +106,10 @@ const PICKS: Pick[] = [
 ];
 
 const RULES: [string, string][] = [
-  ["Play two comps only", "Draven/Kai'Sa or Kayle, for the next 10 ranked games."],
+  ["Play two comps, plus one", "Draven/Kai'Sa or Kayle. Virtuosos when its units or an emblem come early."],
   ["Level 6 at 3-2, level 7 by 3-7", "If you can afford the level, buy it, even if that takes you below 50 gold."],
   ["Commit at 3-2", "By level 6 most boards lead to one comp only."],
-  ["Kayle: level 8 at 4-2", "Buy it when you can afford it, then roll. Draven stays level 7."],
+  ["Kayle and Virtuosos: level 8 at 4-2", "Buy it when you can afford it, then roll. Draven stays level 7."],
   ["Losing with a 1-star carry: spend", "Interest stops growing at 50 gold, so gold above that earns nothing."],
   ["Place your units", "Tanks in front, carries in a back corner."],
 ];
@@ -104,6 +124,8 @@ const Units = ({ list }: { list: Named[] }) => (
 export function StrategyTab() {
   const { path } = useSet();
   const t = useApi<Tempo>(path("/api/tempo")).data;
+  const virtuosos = (useApi<GameRow[]>(path("/api/games")).data ?? [])
+    .filter((g) => g.traits.some((x) => x.id === `DA_Virtuosos${SET}` && (x.units ?? 0) >= 4));
   const seven = t?.steps.find((s) => s.level === 7 && s.round === "3-7");
   const late = t?.checks.find((c) => c.key === "level7");
   return (
@@ -111,7 +133,7 @@ export function StrategyTab() {
       <p className="scope-note" role="note">
         <span aria-hidden>ⓘ</span> Written for Set {SET}, patch 19.2b, on 24 Dec 2026. Check it again after the next patch, planned for 6 January.
       </p>
-      <Card title="The strategy" sub="Two comps, and levels on time">
+      <Card title="The strategy" sub="Two comps plus one, and levels on time">
         <ol className="rules">{RULES.map(([k, v]) => <li key={k}><strong>{k}.</strong> {v}</li>)}</ol>
       </Card>
       {(seven || late) && (
@@ -133,6 +155,9 @@ export function StrategyTab() {
             <dl className="kv">
               {p.places.map(([rank, v]) => <div key={rank}><dt>{rank}</dt><dd title="Average place, MetaTFT">{fmtPlace(v)}</dd></div>)}
             </dl>
+            {p.key === "virtuosos" && virtuosos.length > 0 && (
+              <p><strong>Your games:</strong> {fmtPlace(virtuosos.reduce((a, g) => a + g.placement, 0) / virtuosos.length)} average place in {virtuosos.length}, {virtuosos.filter((g) => g.placement === 1).length} won.</p>
+            )}
             <h3>Play it when</h3>
             <p>{p.when}</p>
             <h3>Start with</h3>
@@ -168,7 +193,7 @@ export function StrategyTab() {
         </p>
       </Card>
       <p className="muted small">
-        Average places by rank come from MetaTFT, places against rivals from tftcodex. A lower place is better. Items, level timing and
+        Average places by rank come from MetaTFT, places against rivals from tftcodex (none for Virtuosos). A lower place is better. Items, level timing and
         places against rivals are from Emerald and above. Stop points and gold floors are guide opinion, not measured. Averages do not
         prove that switching comp gains as much, and your own level numbers are a pattern, not proof.
       </p>

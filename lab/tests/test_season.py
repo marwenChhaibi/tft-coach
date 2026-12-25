@@ -157,6 +157,15 @@ class Games(unittest.TestCase):
             s = season.Season(w, {**start([[UNITS[0], 1, []]]), "id": "g3"}, plan(), seed)
             self.assertNotIn("g3", [d.id for d in s.rivals] + [s.luck.id])
 
+    def test_loot_goes_on_when_the_game_it_came_from_is_over(self):
+        w = season.World([game(i, last=8 if i < 6 else len(LABELS)) for i in range(12)], PRICE, season.Eye(model(), {}))
+        for seed in range(20):
+            s = season.Season(w, start([[UNITS[0], 1, []]]), plan(), seed)
+            s.luck = next(d for d in w.donors if d.id == "g1")
+            s.shop_phase("3-3", True)
+            self.assertIn(s.luck.id, {f"g{i}" for i in range(6, 12)})
+            s.shop_phase("9-1", True)                                       # nobody got that far: no loot, no error
+
     def test_a_lobby_needs_seven_rivals(self):
         self.assertRaises(ValueError, world, 6)
 

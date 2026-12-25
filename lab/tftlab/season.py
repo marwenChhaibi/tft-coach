@@ -198,7 +198,7 @@ class Season:
         self.own = copies(r["me"] + r["bench"], world.price)
         self.other = [u for u in r["me"] if u[0] not in world.price]        # what no shop sells stays where it is
         self.held = whole([i for u in r["me"] for i in u[2]])
-        others = [d for d in world.donors if d.id != start.get("id") and r["r"] in d.board]
+        self.others = others = [d for d in world.donors if d.id != start.get("id") and r["r"] in d.board]
         self.rivals = self.rnd.sample(others, 7)
         self.luck = self.rnd.choice(others)                                 # one game's loot, so it hangs together
         self.phase = strength.phase(self.label)
@@ -281,6 +281,8 @@ class Season:
 
     def shop_phase(self, label, won):
         was, self.phase = fought(self.label), strength.phase(label)
+        if label not in self.luck.board:                                    # that game is over: go on with one that is not
+            self.luck = self.rnd.choice([d for d in self.others if label in d.board] or [self.luck])
         self.gold = paid(self.gold, self.streak, was, won) + round(self.luck.extra.get(label, 0))
         self.gold = max(0, self.gold)
         self.level, self.xp = experience(self.level, self.xp, shop.FREE_XP)

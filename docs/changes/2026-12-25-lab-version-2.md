@@ -43,3 +43,6 @@ no new fights yet.
 **Limits:** it knows nothing about positions or augments. A fight with a unit nobody has a price for is left out. The games
 to be judged are inside the lock, so the judging needs the lead's written yes, opens only the listed games and logs it. The
 wait may not be reached if few new recordings come in.
+
+**Frozen on 25 December 2026:** `data/lab/stage1b/frozen.json`, learned from 8816 whole-board fights in 1099 open games. Its sha256
+stands in `stage1b.py`; the judging takes no other file.

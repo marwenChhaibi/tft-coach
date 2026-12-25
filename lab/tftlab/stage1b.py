@@ -42,7 +42,7 @@ from .strength import Strength
 
 WAIT = 6000
 SETTING = 0.2                           # how freely it learns (version 1: 0.05); its stated chances fit open games best
-FROZEN = ""                             # sha256 of frozen.json; the judging takes no other file
+FROZEN = "799a0f313f967d1086897516ce6744bf8a39a3d1c3aafccbff7913c03a871de4"                             # sha256 of frozen.json; the judging takes no other file
 WHY = "stage 1b, the single judging of version 2"
 STORES = ("mine", "challengers")
 

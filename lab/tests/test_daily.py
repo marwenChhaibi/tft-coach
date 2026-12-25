@@ -155,6 +155,38 @@ class Daily(unittest.TestCase):
         self.assertEqual(self.run_(), 3)
         self.assertEqual((len(self.asked), self.why()), (4, "rate limit"))
 
+    def test_the_control_request_keeps_the_pause_and_the_stops(self):
+        self.run_()
+        self.urls(11)
+        for days, control, asked, why in ((1, None, 2, "complete"), (2, refused(403), 2, "refused")):
+            def get(u, sleep):
+                if u.endswith("/10"):
+                    raise OSError("timed out")
+                if control:
+                    raise control
+                return recording()
+            self.get = get
+            t = utc(2026, 12, 26 + days) + NOON
+            self.listed(t - 600)
+            self.assertEqual(self.run_(t), 0)
+            self.assertEqual((len(self.asked), self.slept, self.why()), (asked, [fights.PAUSE] * 2, why))
+        self.assertTrue((self.d / "lab" / "daily-stopped.json").exists())
+
+    def test_the_control_request_has_no_second_wait(self):
+        self.run_()
+        self.urls(11)
+        def get(u, sleep):
+            if u.endswith("/10"):
+                raise OSError("timed out")
+            sleep(60)
+            sleep(60)
+        self.get = get
+        t = self.t + DAY
+        self.listed(t - 600)
+        self.run_(t)
+        self.assertEqual((self.slept.count(60), self.why()), (1, "rate limit"))
+        self.assertTrue((self.d / "lab" / "daily-stopped.json").exists())
+
     def test_a_game_stops_it_before_the_next_request(self):
         self.stop = lambda: "stopped for a game" if len(self.asked) >= 3 else ""
         self.assertEqual(self.run_(), 3)

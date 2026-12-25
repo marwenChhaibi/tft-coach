@@ -11,7 +11,7 @@ docker run --rm --network none -v "${PWD}/data:/data" tft-lab python -m tftlab.t
 
 | Module | Job |
 |---|---|
-| `fights.py` | One line per recorded game with both boards of each fight. `fetch` downloads, slowly, and stops when told no |
+| `fights.py` | One line per recorded game with both boards of each fight. `fetch` downloads, slowly, and stops when told no. If nothing answers, it asks once more for a recording we already have: an answer means the failures count, silence means we were offline |
 | `names.py` | Player names become keyed hashes |
 | `patches.py` | The dated patch table, and the stamp: patch, period, or uncertain |
 | `stamps.py` | A stamp for every stored game, in `data/lab/stamps.db` |

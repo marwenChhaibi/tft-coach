@@ -204,6 +204,85 @@ class Fetch(unittest.TestCase):
         self.assertEqual(len(self.asked), fights.MAX_FAILS)
 
 
+class Control(unittest.TestCase):
+    """A run of nothing but timeouts asks for one recording that is already here, to learn if it was offline."""
+    urls, fetch, record, why = Fetch.urls, Fetch.fetch, Fetch.record, Fetch.why
+
+    def setUp(self):
+        Fetch.setUp(self)
+        self.urls(1)
+        fights.fetch(self.d, get=lambda u: recording(), sleep=lambda s: None, log=lambda *_: None, now=lambda: NOW - 86400)
+        self.urls(2)                                 # g0 is here, g1 is still to come
+        self.raw = fights.raw_path(self.d, "g0").read_bytes()
+
+    def site(self, control):
+        """g1 always times out; asking for g0 again gives `control`."""
+        def get(u):
+            if u.endswith("/1"):
+                raise OSError("timed out")
+            if isinstance(control, Exception):
+                raise control
+            return control
+        return get
+
+    def days(self):
+        return {i: len(d) for i, (d, _) in fights.failures(challengers.read_record(self.d)).items()}
+
+    def test_an_answer_makes_the_day_count(self):
+        new = self.fetch(self.site(recording()))
+        self.assertEqual((self.asked, self.why(), self.days()), (["http://x/1", "http://x/0"], "complete", {"g1": 1}))
+        self.assertEqual([e["id"] for e in self.record("control")], ["g0"])
+        self.assertTrue(self.record("finish")[-1]["answered"])
+        self.assertEqual((new, len(self.record("got")), len(fights.read_all(self.d, "challengers"))), (0, 1, 1), "not counted twice")
+        self.assertEqual(fights.raw_path(self.d, "g0").read_bytes(), self.raw, "not saved again")
+
+    def test_silence_does_not(self):
+        self.fetch(self.site(OSError("timed out")))
+        self.assertEqual((len(self.asked), self.why(), self.days()), (2, "offline", {}))
+        self.assertEqual([e["id"] for e in self.record("failed")], ["g1"], "the control is no failed game")
+
+    def test_an_error_page_is_an_answer(self):
+        self.fetch(self.site(refused(404)))
+        self.assertEqual((self.why(), self.days()), ("complete", {"g1": 1}))
+
+    def test_a_refusal_or_a_rate_limit_still_stops(self):
+        for no, why in ((refused(403), "refused"), (challengers.RateLimited("u", 900), "rate limit")):
+            self.fetch(self.site(no))
+            self.assertEqual((len(self.asked), self.why()), (2, why))
+
+    def test_none_after_a_refusal_an_answer_or_a_stop(self):
+        for exc in (refused(403), challengers.RateLimited("u", 900), refused(500)):
+            def get(u):
+                raise exc
+            self.fetch(get)
+            self.assertEqual(self.asked, ["http://x/1"])
+        self.asked = []
+        fights.fetch(self.d, pause=0, get=lambda u: self.asked.append(u) or self.site(None)(u), sleep=lambda s: None,
+                     log=lambda *_: None, now=lambda: NOW, stop=lambda: "stopped for a game" if self.asked else "")
+        self.assertEqual((self.asked, self.record("control")), (["http://x/1"], []))
+
+    def test_none_when_nothing_failed(self):
+        self.fetch(lambda u: recording())
+        self.fetch(lambda u: self.fail("asked"))
+        self.assertEqual(self.record("control"), [])
+
+    def test_five_failures_in_a_row_ask_too(self):
+        self.urls(20)
+        def get(u):
+            if u.endswith("/0"):
+                return recording()
+            raise OSError("timed out")
+        self.fetch(get)
+        self.assertEqual((len(self.asked), self.why(), len(self.days())), (fights.MAX_FAILS + 1, "failures in a row", fights.MAX_FAILS))
+
+    def test_three_such_days_make_the_game_permanently_missing(self):
+        for n in (0, 0, 1, 2):
+            self.assertEqual(fights.lost(challengers.read_record(self.d)), set())
+            fights.fetch(self.d, pause=0, get=self.site(recording()), sleep=lambda s: None, log=lambda *_: None,
+                         now=lambda: NOW + n * 86400)
+        self.assertEqual(fights.lost(challengers.read_record(self.d)), {"g1"})
+
+
 class LeftOver(unittest.TestCase):
     """MetaTFT leaves the last fight's win chance and traits standing in rounds it did not judge."""
     KINDS = ["PVP", "PVE", "PVP", "PVP", "PVP", "PVE", "PVP", "PVP", "PVP", "PVP", "PVP"]

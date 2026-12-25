@@ -131,6 +131,7 @@ class Record:
       got      downloaded and usable: id, ended (s, null when unreadable)
       unusable downloaded, but not ranked or too little recorded: id
       failed   not downloaded, or no address found: id, code (the site's answer, null without one)
+      control  no request was answered, so one more went out for a recording that is already here: id
       finish   why ("complete", or what cut the run short), answered (false: no request got an answer, so its failures
                are the connection's), and counts
     A run without a finish line crashed.

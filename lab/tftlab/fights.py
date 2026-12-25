@@ -223,6 +223,34 @@ def private(raw):
     return any(raw.get(k) for k in ("private", "is_private", "isPrivate"))
 
 
+def _control(data_dir, rec, get, urls, events, log):
+    """Every request of this run failed without an answer: was it offline, or do only these files time out?
+
+    Asks once more for a recording that is already here. Any answer makes the run an online one (rec.answered), so its
+    failures count. What comes back is thrown away. Returns why the run must stop, or "".
+    """
+    ids = [e["id"] for e in reversed(events) if e["what"] == "got"] + list(urls)
+    uid = next((u for u in ids if u in urls and raw_path(data_dir, u).exists()), None)
+    if uid is None:
+        log("fights: no answer at all, and no recording here to compare with")
+        return ""
+    rec.add("control", id=uid)
+    try:
+        rec.ask(get, urls[uid])
+    except Halted:
+        return "stopped"
+    except challengers.RateLimited as exc:
+        log(f"fights: MetaTFT rate limit ({exc.wait} s); stopping")
+        return "rate limit"
+    except Exception as exc:
+        log(f"fights: control {uid}: {exc!r}")
+        if getattr(exc, "code", None) in REFUSED:
+            log(f"fights: MetaTFT refused ({exc.code}); stopping")
+            return "refused"
+    log(f"fights: a recording we already have {'was answered: online' if rec.answered else 'got no answer either: offline'}")
+    return ""
+
+
 def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.sleep, log=print, now=time.time,
           only=None, stop=lambda: ""):
     """Download the challenger games whose address is known and that are not here yet. Returns the number added.
@@ -231,6 +259,7 @@ def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.
     a row, or when stop() gives a reason. only: ask for no other games. Safe to stop and start again: a file already kept
     is read from disk, not asked for again.
     Games that count as lost are asked for once more after all the others; whatever happens there, the run is complete.
+    A run with failures and no answer at all ends with one control request (_control).
     Start, end and every failure go to the lasting record (challengers.Record, job "fights").
     """
     try:
@@ -252,14 +281,19 @@ def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.
     log(f"fights: {len(have)} games here, {len(want)} to download")
     rec = challengers.Record(data_dir, "fights", now(), log)
     new = fails = bad = open_ = 0
+
+    def blocked():
+        """Wait while the other download runs; then the reason to ask for nothing more, or ""."""
+        while not stop() and now() - ((challengers.load(data_dir).get("_meta") or {}).get("running", 0)) < challengers.RUNNING_H * 3600:
+            log("fights: the challenger download is running; waiting")
+            sleep(60)
+        return stop()
+
     why = "complete" if max_new is None else "only a part was asked for"
     try:
         for i, uid in enumerate(want):
             g, asked, again = _read_raw(data_dir, uid), False, i >= len(first)
-            while g is None and not stop() and now() - ((challengers.load(data_dir).get("_meta") or {}).get("running", 0)) < challengers.RUNNING_H * 3600:
-                log("fights: the challenger download is running; waiting")
-                sleep(60)
-            if g is None and (halt := stop()):
+            if g is None and (halt := blocked()):
                 log(f"fights: {halt}")
                 why = why if again else halt
                 break
@@ -284,11 +318,11 @@ def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.
                         log(f"fights: MetaTFT refused ({exc.code}); stopping")
                         why = why if again else "refused"
                         break
+                    sleep(pause)
                     if fails >= MAX_FAILS and not again:
                         log(f"fights: {fails} failures in a row; stopping")
-                        why = "failures in a row" if rec.answered else "offline"
+                        why = "failures in a row"
                         break
-                    sleep(pause)
                     continue
                 if private(g):
                     log(f"  {uid}: private; not kept")
@@ -316,6 +350,9 @@ def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.
                 log(f"fights: {i + 1}/{len(want)}")
             if asked:
                 sleep(pause)
+        if bad and not rec.answered and not blocked():
+            stopped = _control(data_dir, rec, get, urls, events, log)
+            why = stopped if stopped and open_ else why
         if open_ and not rec.answered:          # a lost game alone, timing out once more, leaves nothing open
             why = "offline"
     finally:

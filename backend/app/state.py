@@ -21,7 +21,7 @@ from tftcoach import academy, challengers, debrief, habits, lobby, patchdata, pl
 from tftcoach.db import DB
 from tftcoach.riot import RANKED_TFT_QUEUE as RANKED
 
-from . import global_stats, loader, meta, rank_stats, stats
+from . import global_stats, loader, meta, rank_stats, recent, stats
 from .icons import Icons
 from .traits import TraitModel, from_riot
 
@@ -53,27 +53,46 @@ def _read_json(p, default=None):
         return default
 
 
+COPY_WAIT_S = 60
+
+
+def _copy_whole(src, to):
+    """Copies the database when no job is in the middle of a write: a copy taken then can be half old, half new, and
+    SQLite calls it malformed. Tries again until the file stood still during the copy, for a minute at most."""
+    def stamp():
+        return refresh.fingerprint([src]), src.with_name(src.name + "-journal").exists()
+
+    end = time.monotonic() + COPY_WAIT_S
+    while True:
+        before = stamp()
+        if not before[1] or time.monotonic() > end:
+            for suffix in ("", "-wal", "-shm"):
+                f, copy = src.with_name(src.name + suffix), to / (src.name + suffix)
+                copy.unlink(missing_ok=True)
+                if f.exists():
+                    shutil.copyfile(f, copy)
+            if stamp() == before or time.monotonic() > end:
+                return
+        time.sleep(0.2)
+
+
 def open_db(path):
     """A tftcoach DB on a temporary copy of tft.db (None when there is none). Returns (db, tempdir)."""
     src = Path(path)
     if not src.exists():
         return None, None
     tmp = tempfile.TemporaryDirectory(prefix="tftdb-")
-    for suffix in ("", "-wal", "-shm"):
-        f = src.with_name(src.name + suffix)
-        if f.exists():
-            shutil.copyfile(f, Path(tmp.name) / (src.name + suffix))
+    _copy_whole(src, Path(tmp.name))
     db = DB.__new__(DB)
     db.conn = sqlite3.connect(Path(tmp.name) / src.name, check_same_thread=False)
     db.conn.row_factory = sqlite3.Row
     return db, tmp
 
 
-def _riot_lobby(db, votes, placements):
-    """Lobby games (tftcoach.lobby) from tft.db for the matches you played in. Your puuid is the one
+def _riot_lobby(db, votes, me):
+    """Lobby games (tftcoach.lobby) from tft.db for the matches you played in. `me` is your puuid, the one
     whose placement matches your recorded games; the elite-only matches and the unranked
     games (normal, Hyper Roll, Double Up) are left out."""
-    me = lobby.find_me(votes, placements)
     if not me:
         return {}
     out = {}
@@ -116,8 +135,9 @@ class State:
         self.data_dir = str(data_dir)
         self.names = patchdata.load(self.data_dir, refresh=False, log=lambda *a: None)
         self.icon = Icons(self.data_dir)
+        timelines, normal = recent.split(timelines)          # every number is made from `timelines` only
         self.timelines = timelines
-        self.by_id = {t["match_id"]: t for t in timelines}
+        self.by_id = {t["match_id"]: t for t in timelines + normal}
         self.ref = academy.benchmark(timelines) if timelines else {}
         self.store = store if store is not None else challengers.load(self.data_dir)
         self.boards = (_read_json(Path(self.data_dir) / "challengers" / "boards.json", {}) or {}).get("games") or {}
@@ -126,7 +146,7 @@ class State:
         rarity = {}              # unit -> Riot rarity, prices the lobby units your boards never had
 
         riot_rows, boards_by_set = {}, defaultdict(list)
-        votes = []
+        votes, mine = [], []
         self.plan, self.plan_error = None, None
         if db is not None and _has_table(db, "boards"):
             ids = set(self.by_id)
@@ -138,7 +158,9 @@ class State:
                 if r["match_id"] in ids:
                     riot_rows[(r["match_id"], r["placement"])] = {
                         "traits": traits, "augments": json.loads(r["augments"] or "[]")}
-            self.riot_lobby = _riot_lobby(db, votes, {m: t.get("placement") for m, t in self.by_id.items()})
+            me = lobby.find_me(votes, {m: t.get("placement") for m, t in self.by_id.items()})
+            self.riot_lobby = _riot_lobby(db, votes, me)
+            mine = recent.riot_only(db.conn.execute("SELECT * FROM boards WHERE puuid=?", (me,)), timelines + normal)
             rarity = _riot_rarity(db)
             try:
                 self.plan = plan.build(db, _read_json(Path(data_dir) / "reports" / "across.json"),
@@ -158,9 +180,15 @@ class State:
                     costs[u["id"]][u["cost"]] += 1
         self.costs = {u: c.most_common(1)[0][0] for u, c in costs.items()}
         self.costs.update(lobby.costs_from_rarity(rarity, self.costs))
+        for t in normal:
+            for u in t.get("final_board") or []:
+                if u.get("cost"):
+                    self.costs.setdefault(u["id"], u["cost"])
 
         self.games = [self._game(t, riot_rows) for t in timelines]
-        self.games_by_id = {g["match_id"]: g for g in self.games}
+        self.by_id.update((t["match_id"], t) for t in mine)
+        self.shown = self.games + [self._game(t, riot_rows) for t in normal + mine]      # shown, never counted
+        self.games_by_id = {g["match_id"]: g for g in self.shown}
         self.sets = sorted({g["set"] for g in self.games if g["set"]}, reverse=True)
         self._habits = {}
         self._tempo = {}
@@ -213,10 +241,10 @@ class State:
             tr["icon"] = self.icon("trait", tr["id"])
         augs = [a for a in (t.get("augments") or []) if a] or (riot or {}).get("augments") or []
 
-        carry = challengers.main_carry(t)
+        carry = challengers.main_carry(t) if t.get("rounds") else recent.carry(t.get("final_board"))
         carry = norm(carry) if carry else None
         try:
-            analysis = rounds.analyze(t, self.ref, self.names)
+            analysis = rounds.analyze(t, self.ref, self.names) if t.get("rounds") else {"findings": []}
         except Exception:  # noqa: BLE001 - a broken recording loses its findings, not the API
             log.exception("analyze failed for %s", t["match_id"])
             analysis = {"findings": []}
@@ -224,7 +252,7 @@ class State:
                      "key": f.get("key"), "rounds": f.get("rounds")} for f in analysis.get("findings") or []]
         cost = lambda u: self.costs.get(norm(u))  # noqa: E731
         try:
-            timing = tempo.review(t, cost, lambda u: self.names(norm(u)))
+            timing = tempo.review(t, cost, lambda u: self.names(norm(u))) if t.get("rounds") else None
         except Exception:  # noqa: BLE001 - same: the game stays, without this part
             log.exception("tempo review failed for %s", t["match_id"])
             timing = None
@@ -233,7 +261,9 @@ class State:
              "placement": t.get("placement"), "set": n, "set_label": set_label(n), "set_from": t.get("set_from"),
              "source": t.get("source") or "academy", "carry": carry,
              "carry_name": self.names(carry) if carry else None, "carry_icon": self.icon("unit", carry),
-             "level_end": max(levels, default=None),
+             "queue": recent.QUEUES.get(str(t.get("queue_type")), "ranked"), "recorded": t.get("recorded", True),
+             "level_end": max(levels, default=t.get("level")),
+             "last_round": t["rounds"][-1]["round"] if t.get("rounds") else t.get("last_round"),
              "traits": traits, "traits_from": traits_from, "augments": [self.names(a) for a in augs],
              "augment_ids": augs, "augment_list": [self.named("augment", a) for a in augs], "board": board,
              "top_finding": findings[0]["title"] if findings else None, "findings": findings,
@@ -242,12 +272,16 @@ class State:
         return g
 
     # --- views --------------------------------------------------------------
-    def newest_set(self):
+    def newest_set(self, shown=False):
+        if shown:
+            return max((g["set"] for g in self.shown if g["set"]), default=None)
         return self.sets[0] if self.sets else None
 
-    def games_of(self, set_n):
-        """set_n: a set number, or 'all'."""
-        gs = self.games if set_n == "all" else [g for g in self.games if g["set"] == set_n]
+    def games_of(self, set_n, shown=False):
+        """set_n: a set number, or 'all'. Ranked, recorded games, newest first: what every number counts.
+        shown=True adds normal games and Riot-only ones (recent.py), for a list or the last game, never for a number."""
+        games = self.shown if shown else self.games
+        gs = games if set_n == "all" else [g for g in games if g["set"] == set_n]
         return sorted(gs, key=lambda g: g["ended_ts"] or 0, reverse=True)
 
     def sets_view(self):
@@ -568,7 +602,7 @@ _MODELS = {}     # trait models by tft.db fingerprint: learning them takes a few
 
 def build(paths: Paths, timelines=None):
     if timelines is None:
-        timelines, found = loader.load_games(paths.academy, paths.metatft)
+        timelines, found = loader.load_games(paths.academy, paths.metatft, tuple(recent.QUEUES))
         log.info("loaded %d games from %s", len(timelines), ", ".join(found) or "no recorder")
     db_path = Path(paths.data) / "tft.db"
     key = refresh.fingerprint([db_path])

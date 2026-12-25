@@ -132,7 +132,7 @@ def load_metatft(path, queues=(metatft.RANKED,)):
     return out
 
 
-def load_games(academy_db=None, metatft_dir=None):
+def load_games(academy_db=None, metatft_dir=None, queues=(metatft.RANKED,)):
     """Every game from every recorder found (as `_round_games` in tftcoach/__main__.py), oldest first,
     each with a set number. Returns (games, sources found)."""
     games, found = [], []
@@ -141,7 +141,7 @@ def load_games(academy_db=None, metatft_dir=None):
         found.append("TFTAcademy")
     if metatft_dir and Path(metatft_dir).is_dir():
         seen = {t["match_id"] for t in games}
-        games += [t for t in load_metatft(metatft_dir) if t["match_id"] not in seen]
+        games += [t for t in load_metatft(metatft_dir, queues) if t["match_id"] not in seen]
         found.append("MetaTFT")
     for t in games:
         if len(t.get("final") or {}) < 8:

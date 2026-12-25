@@ -108,10 +108,11 @@ def _round(r, me, cost):
             "won": {"victory": True, "defeat": False}.get(r.get("outcome"))}
 
 
-def last_game(s, now=None):
+def last_game(s, now=None, every=False):
+    """every=True (?queues=all): normal games and games only Riot has too. One without a recording has no rounds."""
     now = now or time.time()
-    set_n = s.newest_set()
-    games = s.games_of(set_n)[:1]                 # the first row of /api/games
+    set_n = s.newest_set(every)
+    games = s.games_of(set_n, every)[:1]          # the first row of /api/games
     if not games:
         return _off(_envelope(periods.at(set_n, now), "review", [], now, None), "no finished game yet")
     g = games[0]
@@ -121,7 +122,9 @@ def last_game(s, now=None):
         return _off(out, p["why"])
     t, cost = s.by_id[g["match_id"]], _cost(s, set_n)
     out["payload"] = {
-        "match_id": g["match_id"], "place": g["placement"],
+        "match_id": g["match_id"], "place": g["placement"], "queue": g["queue"], "recorded": g["recorded"],
+        "level_end": g["level_end"], "last_round": g["last_round"],
+        "board": [{k: u[k] for k in ("unit", "name", "stars", "cost", "items", "item_names")} for u in g["board"]],
         "rounds": [_round(r, t.get("me"), cost) for r in t.get("rounds") or []
                    if r.get("hp_end") is not None and (r.get("fight_level") or r.get("level_start"))],
         "moments": [],                            # only from tested rules, and there are none yet
@@ -134,7 +137,7 @@ def progress(s, now=None):
     now = now or time.time()
     set_n = s.newest_set()
     p = periods.at(set_n, now)
-    games = s.games_of(set_n)[::-1]               # oldest first
+    games = s.games_of(set_n, True)[::-1]         # oldest first; normal and unrecorded games only fill `left_out`
     # the agreed payload has no field for this warning, so the name carries it
     out = _envelope(p, "habit rate, not a skill score or a rank", games, now, None)
     if p["why"] or not games:

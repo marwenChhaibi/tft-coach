@@ -46,10 +46,10 @@ def create_app(holder: Holder | None = None, watch=True):
     def st(request: Request):
         return request.app.state.holder.state
 
-    def pick_set(s, value):
+    def pick_set(s, value, shown=False):
         """None -> newest set; 'all' -> every game; 'unknown' -> games with no set; '19', 'TFTSet19', 'Set 19' -> 19."""
         if value is None or value == "":
-            return s.newest_set()
+            return s.newest_set(shown)
         if value.lower() == "all":
             return "all"
         if value.lower() in ("unknown", "none", "null"):
@@ -79,9 +79,12 @@ def create_app(holder: Holder | None = None, watch=True):
         return {"set": n, "label": "All sets" if n == "all" else set_label(n), **stats.summary(s.games_of(n))}
 
     @app.get("/api/games")
-    def games(request: Request, set: str | None = Query(None), limit: int | None = Query(None, ge=1)):
+    def games(request: Request, set: str | None = Query(None), limit: int | None = Query(None, ge=1),
+              queues: str | None = Query(None, pattern="^all$")):
+        """queues=all: also normal games and games only Riot has (app/recent.py). They count in no number."""
         s = st(request)
-        rows = [s.game_row(g) for g in s.games_of(pick_set(s, set))]
+        every = queues == "all"
+        rows = [s.game_row(g) for g in s.games_of(pick_set(s, set, every), every)]
         return rows[:limit] if limit else rows
 
     @app.get("/api/games/{match_id}")
@@ -124,8 +127,8 @@ def create_app(holder: Holder | None = None, watch=True):
         return card.plan(st(request))
 
     @app.get("/api/card/last-game")
-    def card_last_game(request: Request):
-        return card.last_game(st(request))
+    def card_last_game(request: Request, queues: str | None = Query(None, pattern="^all$")):
+        return card.last_game(st(request), every=queues == "all")
 
     @app.get("/api/card/progress")
     def card_progress(request: Request):

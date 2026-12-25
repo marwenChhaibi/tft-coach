@@ -1,0 +1,229 @@
+# Runs heavy lab work in Docker only while the PC is free, and stops it when a game starts or somebody comes back.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\idle.ps1            (start it hidden)
+#   ... -Check          tries the rules below on made-up readings, starts nothing
+#   ... -Look           says what it sees now, starts nothing
+#
+# Work starts after 10 quiet minutes: no game, and no keyboard or mouse. With the file data\lab\idle\while-working.txt
+# only games count, not the keyboard and mouse. It looks every 4 seconds; when a game starts it ends its own container.
+# While it runs it writes to data\lab\idle\signal\alive; work that no longer sees a change ends itself (tftlab.blocks).
+#
+# Jobs: data\lab\idle\jobs\NAME.json, done in the order of their names:
+#   {"image": "tft-lab", "command": ["python", ...], "mounts": [["C:/folder", "/inside"]], "memory_gb": 4}
+# Every mount is read-only. The job writes in /out = data\lab\idle\NAME. Exit code 0: done, 3: stopped, go on later,
+# anything else: failed, not tried again until NAME\failed.txt is removed. This script ends when no job is left.
+param([switch]$Check, [switch]$Look, [string]$Folder = '', [int]$QuietSeconds = 600, [int]$Threads = 0,
+      [switch]$WhileWorking, [int]$Minutes = 0)
+$ErrorActionPreference = 'Stop'
+
+$EVERY = 4               # seconds between two looks
+$KEEP_GB = 4             # memory left free for the PC when work starts
+$LOW_GB = 2.5            # work ends when less than this is free
+$KEEP_THREADS = 2
+
+# Games by the name of their program. 'League of Legends' is the game itself; the client and the launchers are not here.
+$GAMES = 'League of Legends', 'TFTClient', 'Wow', 'WowT', 'WowB', 'WowClassic', 'hoi4'
+# Any program inside these folders is a game, unless its name says it is a helper.
+$FOLDERS = '\\steamapps\\common\\(?!Steamworks Shared\\)', '\\XboxGames\\', '\\Epic Games\\(?!Launcher\\)', '\\GOG Galaxy\\Games\\'
+$HELPERS = 'launcher|crash|helper|report|install|setup|redist|dowser|browser|overlay|service|updat'
+# Full-screen windows that are not a game: the desktop, the lock screen, the sign-in screen.
+$DESK = 'explorer', 'LockApp', 'LogonUI', 'SearchHost', 'StartMenuExperienceHost', 'ShellExperienceHost'
+
+function Test-Game($name, $path) {
+    if ($GAMES -contains $name) { return $true }
+    if ($path -and $name -notmatch $HELPERS) { foreach ($f in $FOLDERS) { if ($path -match $f) { return $true } } }
+    return $false
+}
+
+# A window as large as its whole screen, or Windows saying that a full-screen program runs (2, 3, 4).
+function Test-Full($name, $covers, $state) {
+    if (-not $name -or $DESK -contains $name -or $name -like '*.scr') { return $false }
+    return ($covers -or $state -in 2, 3, 4)
+}
+
+# The one rule. $last: when a game was last seen. Gives why work may not run now, or ''.
+function Get-Block($now, $last, $game, $away, $free, $running, $quiet, $working) {
+    if ($game) { return "game: $game" }
+    if (-not $working -and $away -lt $quiet) { return 'somebody is at the PC' }
+    if (($now - $last) -lt $quiet) { return 'a game ran less than the quiet time ago' }
+    if ($running) { if ($free -lt $LOW_GB) { return 'little memory left' } }
+    elseif ($free -lt $KEEP_GB + 2) { return 'little memory left' }
+    return ''
+}
+
+if ($Check) {
+    $script:bad = 0
+    function Assert-Same($what, $got, $want) { if ("$got" -ne "$want") { $script:bad++; "WRONG $what`: got '$got', want '$want'" } }
+    $steam = 'C:\Program Files (x86)\Steam'
+    Assert-Same 'league' (Test-Game 'League of Legends' $null) $true
+    Assert-Same 'tft' (Test-Game 'TFTClient' $null) $true
+    Assert-Same 'wow' (Test-Game 'wow' 'C:\Program Files (x86)\World of Warcraft\_retail_\Wow.exe') $true
+    Assert-Same 'unknown steam game' (Test-Game 'abc' "$steam\steamapps\common\Some Game\bin\abc.exe") $true
+    foreach ($n in 'steam', 'steamwebhelper', 'Battle.net', 'Agent', 'Riot Client', 'RiotClientServices', 'LeagueClient',
+                   'LeagueClientUx', 'vgtray', 'Overwolf', 'Discord', 'chrome') { Assert-Same $n (Test-Game $n "$steam\$n.exe") $false }
+    Assert-Same 'steam tools' (Test-Game 'x' "$steam\steamapps\common\Steamworks Shared\x.exe") $false
+    Assert-Same 'game launcher' (Test-Game 'dowser' "$steam\steamapps\common\Hearts of Iron IV\dowser.exe") $false
+    Assert-Same 'unknown full screen' (Test-Full 'abc' $true 5) $true
+    Assert-Same 'exclusive full screen' (Test-Full 'abc' $false 3) $true
+    Assert-Same 'window' (Test-Full 'abc' $false 5) $false
+    Assert-Same 'desktop' (Test-Full 'explorer' $true 5) $false
+    Assert-Same 'lock screen' (Test-Full 'LockApp' $true 2) $false
+    Assert-Same 'free pc' (Get-Block 10000 0 '' 700 12 $false 600 $false) ''
+    Assert-Same 'game starts' (Get-Block 10000 0 'Wow' 700 12 $true 600 $false) 'game: Wow'
+    Assert-Same 'game while working allowed' (Get-Block 10000 0 'Wow' 700 12 $true 600 $true) 'game: Wow'
+    Assert-Same '9 minutes after a game' (Get-Block 10000 9460 '' 5000 12 $false 600 $true) 'a game ran less than the quiet time ago'
+    Assert-Same '10 minutes after a game' (Get-Block 10000 9400 '' 5000 12 $false 600 $true) ''
+    Assert-Same 'mouse moved' (Get-Block 10000 0 '' 1 12 $true 600 $false) 'somebody is at the PC'
+    Assert-Same 'mouse moved, allowed' (Get-Block 10000 0 '' 1 12 $true 600 $true) ''
+    Assert-Same 'no memory to start' (Get-Block 10000 0 '' 700 5 $false 600 $false) 'little memory left'
+    Assert-Same 'memory goes on' (Get-Block 10000 0 '' 700 5 $true 600 $false) ''
+    Assert-Same 'memory runs out' (Get-Block 10000 0 '' 700 2 $true 600 $false) 'little memory left'
+    if ($script:bad) { exit 1 }
+    'all rules as expected'; exit 0
+}
+
+Add-Type -Namespace Lab -name Pc -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct Input { public uint size; public uint time; }
+[StructLayout(LayoutKind.Sequential)] public struct Box { public int l, t, r, b; }
+[StructLayout(LayoutKind.Sequential)] public struct Screen { public int size; public Box all; public Box work; public uint flags; }
+[DllImport("user32.dll")] static extern bool GetLastInputInfo(ref Input i);
+[DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint id);
+[DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Box b);
+[DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w, uint f);
+[DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref Screen s);
+[DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+[DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int s);
+public static void Ready() { SetProcessDPIAware(); }
+public static double Away() { var i = new Input(); i.size = 8; if (!GetLastInputInfo(ref i)) return 0; return unchecked((uint)Environment.TickCount - i.time) / 1000.0; }
+public static int State() { int s; return SHQueryUserNotificationState(out s) == 0 ? s : 0; }
+public static uint Front() { uint id; var w = GetForegroundWindow(); if (w == IntPtr.Zero) return 0; GetWindowThreadProcessId(w, out id); return id; }
+public static bool Covers() {
+  var w = GetForegroundWindow(); Box b; var s = new Screen(); s.size = 40;
+  if (w == IntPtr.Zero || !GetWindowRect(w, out b) || !GetMonitorInfo(MonitorFromWindow(w, 2), ref s)) return false;
+  return b.l <= s.all.l && b.t <= s.all.t && b.r >= s.all.r && b.b >= s.all.b; }
+'@
+[Lab.Pc]::Ready()
+
+function Find-Game {
+    $all = [Diagnostics.Process]::GetProcesses()
+    foreach ($p in $all) {
+        $path = $null
+        if ($GAMES -notcontains $p.ProcessName) { try { $path = $p.MainModule.FileName } catch {} }
+        if (Test-Game $p.ProcessName $path) { return $p.ProcessName }
+    }
+    $front = [Lab.Pc]::Front()
+    $name = ($all | Where-Object { $_.Id -eq $front } | Select-Object -First 1).ProcessName
+    if (Test-Full $name ([Lab.Pc]::Covers()) ([Lab.Pc]::State())) { return "$name (full screen)" }
+    return ''
+}
+function Get-Free { (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB }
+function Get-Now { [Diagnostics.Stopwatch]::GetTimestamp() / [Diagnostics.Stopwatch]::Frequency }
+
+if ($Look) {
+    $t = Get-Now; $g = Find-Game; $t = (Get-Now) - $t
+    "game: '$g', no input for {0:n0} s, free {1:n1} GB, full screen {2}, state {3}, looked in {4:n2} s" -f `
+        [Lab.Pc]::Away(), (Get-Free), [Lab.Pc]::Covers(), [Lab.Pc]::State(), $t
+    exit 0
+}
+
+$repo = Split-Path (Split-Path $MyInvocation.MyCommand.Path)
+if (-not $Folder) { $Folder = "$repo\data\lab\idle" }
+foreach ($d in 'jobs', 'signal') { new-item -ItemType Directory -Force "$Folder\$d" | Out-Null }
+$alive = "$Folder\signal\alive"
+$docker = "$env:ProgramFiles\Docker\Docker\resources\bin\docker.exe"
+if (-not (Test-Path $docker)) { $docker = 'docker.exe' }
+if ($Threads -lt 1) { $Threads = [Math]::max(1, [Environment]::ProcessorCount - $KEEP_THREADS) }
+$mutex = new-object Threading.Mutex($false, 'tft-lab-idle')
+try { $mine = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $mine = $true }
+if (-not $mine) { 'one is running already'; exit 0 }
+
+function Write-Log($text) {
+    $line = "{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $text
+    $line; [IO.File]::AppendAllText("$Folder\log.txt", "$line`r`n")
+}
+function Format-Arg($a) {
+    if ("$a" -match '"' -or "$a" -match '\\$') { throw "not allowed in a job: $a" }
+    '"' + $a + '"'
+}
+function Get-Job {
+    foreach ($f in Get-ChildItem "$Folder\jobs" -Filter *.json | Sort-Object name) {
+        $to = "$Folder\$($f.BaseName)"
+        if (-not (Test-Path "$to\done.txt") -and -not (Test-Path "$to\failed.txt")) { return $f }
+    }
+}
+function Start-Job1($file, $free) {
+    $job = Get-Content $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    $to = "$Folder\$($file.BaseName)"
+    new-item -ItemType Directory -Force $to | Out-Null
+    $cid = "$to\container.txt"
+    if (Test-Path $cid) { Remove-Item $cid }
+    $gb = [Math]::Floor([Math]::Min([double]$job.memory_gb, $free - $KEEP_GB))
+    $list = 'run', '--rm', '--pull', 'never', '--network', 'none', '--cidfile', $cid, '--cpus', $Threads, '--cpu-shares', 64,
+            '--memory', "${gb}g", '--memory-swap', "${gb}g", '-e', "PROCESSES=$Threads", '-e', 'OPENBLAS_NUM_THREADS=1',
+            '-v', "${to}:/out", '-v', "$Folder\signal:/signal:ro"
+    foreach ($m in $job.mounts) { $list += '-v', "$($m[0]):$($m[1]):ro" }
+    $list += $job.image
+    $list += $job.command
+    [IO.File]::WriteAllText($alive, '0')
+    $p = Start-Process $docker -ArgumentList (($list | ForEach-Object { Format-Arg $_ }) -join ' ') -NoNewWindow -PassThru `
+        -RedirectStandardOutput "$to\last.log" -RedirectStandardError "$to\last-errors.log"
+    $null = $p.Handle                              # without this the exit code is lost
+    @{ name = $file.BaseName; to = $to; cid = $cid; p = $p; gb = $gb }
+}
+# Ends the one container this script started, by its id. The missing file `alive` ends the work inside by itself too.
+function Stop-Job1($job) {
+    if (Test-Path $alive) { Remove-Item $alive }
+    for ($n = 0; $n -lt 30 -and -not $job.p.HasExited; $n++) {
+        $id = if (Test-Path $job.cid) { "$(Get-Content $job.cid -Raw)".Trim() }
+        if ($id -match '^[0-9a-f]{64}$') {
+            $k = Start-Process $docker -ArgumentList "kill $id" -NoNewWindow -PassThru `
+                -RedirectStandardOutput "$($job.to)\stop.log" -RedirectStandardError "$($job.to)\stop-errors.log"
+            $null = $k.WaitForExit(3000)
+        }
+        $null = $job.p.WaitForExit(1000)
+    }
+    return $job.p.HasExited
+}
+
+$last = Get-Now                                    # a game may have ended just before: wait the quiet time first
+$began = Get-Now
+$job = $null; $said = ''; $n = 0
+Write-Log "started: $Threads threads, quiet time $QuietSeconds s"
+try {
+    while ($true) {
+        $now = Get-Now
+        $game = Find-Game
+        if ($game) { $last = $now }
+        $working = $WhileWorking -or (Test-Path "$Folder\while-working.txt")
+        $free = Get-Free
+        $why = Get-Block $now $last $game ([Lab.Pc]::Away()) $free ($null -ne $job) $QuietSeconds $working
+        if (-not $why -and $Minutes -and ($now - $began) -gt 60 * $Minutes) { $why = 'time is up' }
+        if ($job -and $job.p.HasExited) {
+            $code = $job.p.ExitCode
+            if ($code -eq 0) { [IO.File]::WriteAllText("$($job.to)\done.txt", (Get-Date -Format s)) }
+            elseif ($code -ne 3) { [IO.File]::WriteAllText("$($job.to)\failed.txt", "exit code $code") }
+            Write-Log "$($job.name): ended with exit code $code"
+            $job = $null; continue
+        }
+        if ($job -and $why) {
+            $ok = Stop-Job1 $job
+            Write-Log ("$($job.name): stopped, $why; {0:n1} s after it was seen{1}" -f ((Get-Now) - $now), $(if (-not $ok) { ', NOT ENDED' }))
+            if (-not $ok) { throw 'the container did not end' }
+            $job = $null
+        } elseif ($job) {
+            $n++; [IO.File]::WriteAllText($alive, "$n")
+        } else {
+            $next = Get-Job
+            if (-not $next) { Write-Log 'no job left'; break }
+            if ($why -eq 'time is up') { break }
+            if (-not $why) { $job = Start-Job1 $next $free; Write-Log "$($job.name): started, $($job.gb) GB"; $said = '' }
+            elseif ($why -ne $said) { Write-Log "waiting: $why"; $said = $why }
+        }
+        Start-Sleep -Seconds $EVERY
+    }
+} finally {
+    if ($job) { $null = Stop-Job1 $job }
+    if (Test-Path $alive) { Remove-Item $alive }
+    $mutex.ReleaseMutex()
+}

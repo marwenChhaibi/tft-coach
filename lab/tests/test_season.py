@@ -157,6 +157,16 @@ class Shop(unittest.TestCase):
                           ((3, 5, 0, 0), {"fixed": []}), ((0, 1, 0, 0), {"fixed": []})):
             self.assertEqual(self.settled(own, **more), kept)
 
+    def test_a_finished_plan_unit_off_the_board_is_sold_unless_it_is_a_main_unit(self):
+        weak, strong = "DA_U1a19", "DA_U5a19"
+        for copies, stars, fixed, sold in ((3, 2, [], True), (3, 2, [weak], False), (2, 2, [], False), (3, 3, [], False)):
+            w = world()
+            w.bench["2-6"] = 99                                              # room on the bench: only the rule decides
+            s = season.Season(w, start([[strong, 2, []]], lvl=1), plan({weak: [stars, []]}, fixed=fixed), 1)
+            s.own[weak], gold = copies, s.gold
+            s.sell("2-6")
+            self.assertEqual((s.own[weak], weak in s.want, s.gold), (0, False, gold + 3) if sold else (copies, True, gold))
+
     def test_level_is_bought_when_there_is_gold(self):
         for gold, level in ((200, 7), (0, 5)):
             s = season.Season(world(), start([[UNITS[0], 1, []]], gold=gold), plan(level={"2-6": 7}), 1)

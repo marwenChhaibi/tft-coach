@@ -281,17 +281,21 @@ class Season:
 
     def sell(self, label):
         """Sold: what would not make the board even with a second star, then the least gold in copies, down to the bench
-        players hold."""
+        players hold. A unit of the plan with all its stars that is not on the board is sold too and leaves the plan, unless it
+        is a main unit."""
         on = self.fielded()
         c = self.w.price
         off = sorted((u for u, n in self.own.items() if n and u not in on), key=lambda u: (u in self.want, c[u] * self.own[u], u))
         held = sum(c[u] * self.own[u] for u in off)
         for u in off:
             n = self.own[u]
-            if held > self.w.bench.get(label, 0) or u not in self.want and (n >= 3 or not self.useful(u, on)):
+            done = u in self.want and u not in self.fixed and n >= 3 and self.missing(u) <= 0
+            if held > self.w.bench.get(label, 0) or done or u not in self.want and (n >= 3 or not self.useful(u, on)):
                 self.gold += c[u] * n - (n >= 3 and c[u] > 1)
                 held -= c[u] * n
                 del self.own[u]
+                if done:
+                    del self.want[u]
 
     # ---------- a round ----------
 

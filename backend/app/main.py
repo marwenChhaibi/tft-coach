@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 
 from tftcoach.plan import _rule as plan_rule
 
+from . import card
 from .icons import asset_path
 from .state import Holder, Paths, set_label
 
@@ -117,6 +118,14 @@ def create_app(holder: Holder | None = None, watch=True):
     def items(request: Request, set: str | None = Query(None)):
         s = st(request)
         return s.with_icons(stats.items(s.games_of(pick_set(s, set)), s.names), "item")
+
+    @app.get("/api/card/plan")
+    def card_plan(request: Request):
+        return card.plan(st(request))
+
+    @app.get("/api/card/last-game")
+    def card_last_game(request: Request):
+        return card.last_game(st(request))
 
     @app.get("/api/profile")
     def profile(request: Request, set: str | None = Query(None)):

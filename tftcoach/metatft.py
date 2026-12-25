@@ -314,7 +314,7 @@ def to_timeline(g):
         boards = _matchup_boards(stages, me)
 
     augs, picked = _augments(stages)
-    rounds, prev_xp, prev_gold, hp = [], None, None, 100
+    rounds, prev_xp, prev_gold, hp, last_odds = [], None, None, 100, None
     for s in stages:
         mi = s.get("match_info") or {}
         rt = mi.get("round_type") or {}
@@ -359,6 +359,13 @@ def to_timeline(g):
         bench_items = None if mine_items is None else [
             (b.get("name"), _int(b.get("count"), 1)) for b in mine_items.get("bench_items") or [] if isinstance(b, dict)]
         act = s.get("actions") if isinstance(s.get("actions"), dict) else {}
+        odds = s.get("winrate_info") if isinstance(s.get("winrate_info"), dict) else {}
+        odds = odds.get("model_data") if isinstance(odds.get("model_data"), dict) else {}
+        # MetaTFT's own chance, 0 to 1, that you win this fight. It leaves the last fight's number in place in rounds it
+        # did not judge (every monster round, some fights), so a repeated number says nothing about this one.
+        odds = _num(odds.get("prediction"))
+        chance = odds if rt.get("type") == "PVP" and odds != last_odds else None
+        last_odds = last_odds if odds is None else odds
         clicks = (_int(act.get("mouse_actions"), 0) + _int(act.get("keyboard_actions"), 0)) if act else None
         rounds.append({
             "round": lab, "kind": rt.get("type"), "type": rt.get("name"),
@@ -366,6 +373,7 @@ def to_timeline(g):
             "fight_gold": gold, "fight_level": level, "units": len(board), "board": board,
             "xp": _int(xp.get("current_xp")), "xp_max": _int(xp.get("xp_max")), "bench": bench,
             "hp_end": hp_end, "outcome": outcome, "opponent": (mi.get("opponent") or {}).get("name"),
+            "win_chance": chance,
             # the counter includes the free shop refresh every round
             "rolls": max(0, (_int(s.get("rerolls"), 0)) - 1), "xp_buys": buys, "gold_low": gold,
             "augment_offers": [], "augment_pick": None, "item_offers": [], "item_picks": [],

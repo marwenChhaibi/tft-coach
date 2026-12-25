@@ -96,6 +96,18 @@ def game(gid=8083286752, place=3, ts=1766313660000.0, stages=None, queue="1100")
 
 
 class Snappy(unittest.TestCase):
+    def test_win_chance_of_the_fight(self):
+        g = game()
+        g["stage_data"][0]["winrate_info"] = {"model_data": {"prediction": 0.61}}
+        g["stage_data"][1]["winrate_info"] = None
+        g["stage_data"][2]["winrate_info"] = {"model_data": {"prediction": 0.61}}       # left over from 2-1
+        t = metatft.to_timeline(g)
+        self.assertEqual([r["win_chance"] for r in t["rounds"][:3]], [0.61, None, None])
+        g["stage_data"][0]["match_info"]["round_type"]["type"] = "PVE"
+        g["stage_data"][2]["winrate_info"] = {"model_data": {"prediction": 0.3}}
+        t = metatft.to_timeline(g)
+        self.assertEqual([r["win_chance"] for r in t["rounds"][:3]], [None, None, 0.3])
+
     def test_literal_and_overlapping_copy(self):
         # "abc" then copy len 6 from 3 back -> abcabcabc
         self.assertEqual(metatft.unsnappy(bytes([9, 0x08]) + b"abc" + bytes([0x09, 3])), b"abcabcabc")

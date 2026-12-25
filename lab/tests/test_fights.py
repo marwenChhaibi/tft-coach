@@ -360,5 +360,113 @@ class Hashing(unittest.TestCase):
         self.assertEqual(fights.mine(self.d, self.d / "empty", log=lambda *_: None), [g])
 
 
+class Seen(unittest.TestCase):
+    """How many units MetaTFT's damage list names, beside the recorded boards."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+        self.who = names.Hasher(self.d)
+
+    def tracker(self, own, foe):
+        return [{"team": t, "units": [{"name": n, "damage": 98765} for n in side]} for t, side in enumerate((own, foe))]
+
+    def recording(self, **by_round):
+        """by_round: r2_1=(own names, opponent names) or None."""
+        g = recording()
+        stages = json.loads(g["stage_data"])
+        for i, s in enumerate(stages):
+            label = s["match_info"]["round_type"]["stage"]
+            t = by_round.get("r" + label.replace("-", "_"), (["TFT19_A"], ["TFT19_A", f"x{i}"]))
+            if t is not None:
+                s["damage_tracker"] = self.tracker(*t)
+        return dict(g, stage_data=stages)
+
+    def rounds(self, **by_round):
+        return {r["r"]: r for r in fights.compact(self.recording(**by_round), "challengers", self.who, "g")["rounds"]}
+
+    def test_the_four_states(self):
+        r = self.rounds(r2_1=(["TFT19_A"], ["TFT19_A"]), r2_2=(["TFT19_A"], ["TFT19_A", "TFT19_B"]),
+                        r2_3=(["TFT19_A", "TFT19_B"], ["TFT19_A"]), r2_5=None, r2_6=(["TFT19_A"], []))
+        self.assertEqual([(r[k]["seen"], fights.boards(r[k])) for k in ("2-1", "2-2", "2-3", "2-5", "2-6")],
+                         [([1, 1], "complete"), ([1, 2], "short"), ([2, 1], "short"), (None, "no tracker"), (None, "no tracker")])
+        old = dict(r["2-1"])
+        del old["seen"]
+        self.assertEqual(fights.boards(old), "not read")
+
+    def test_things_that_are_never_on_a_board_do_not_count(self):
+        r = self.rounds(r2_1=(["TFT19_A", "DA_Pentakill19", "DA_KDA19"], ["TFT19_A", "DA_TheDrop", "DA_TheDropGold", "DA_VoidSpawn"]))
+        self.assertEqual((r["2-1"]["seen"], fights.boards(r["2-1"])), ([1, 1], "complete"))
+        r["2-1"]["seen"], r["2-1"]["op"] = [1, 2], [["TFT19_A", 1, []], ["DA_VoidSpawn", 1, []]]
+        self.assertEqual(fights.boards(r["2-1"]), "short", "a summon on the board does not stand in for a unit")
+
+    def test_a_list_left_from_the_round_before_is_no_tracker(self):
+        same = ["TFT19_A"], ["TFT19_A", "TFT19_B"]
+        r = self.rounds(r2_1=same, r2_2=same, r2_3=None, r2_5=same, r2_6=(["TFT19_A"], ["TFT19_A"]))
+        self.assertEqual([r[k]["seen"] for k in ("2-1", "2-2", "2-3", "2-5", "2-6")], [[1, 2], None, None, None, [1, 1]])
+
+    def test_only_fights_between_players_and_no_damage_numbers(self):
+        g = self.recording()
+        g["stage_data"][3]["match_info"]["round_type"]["type"] = "PVE"
+        c = fights.compact(g, "challengers", self.who, "g")
+        self.assertIsNone(c["rounds"][3]["seen"])
+        self.assertNotIn("98765", json.dumps(c))
+
+    def test_a_list_kept_as_text_is_read_too(self):
+        g = self.recording()
+        for s in g["stage_data"]:
+            s["damage_tracker"] = json.dumps(s["damage_tracker"])
+        self.assertEqual(fights.compact(g, "challengers", self.who, "g"), fights.compact(self.recording(), "challengers", self.who, "g"))
+
+    def store(self, *ids):
+        rows = []
+        for i in ids:
+            fights._keep_raw(self.d, i, self.recording())
+            g = fights._unmarked(fights.compact(self.recording(), "challengers", self.who, i))
+            rows.append({k: g[k] for k in reversed(g)})      # older rows have another order of fields
+        return rows
+
+    def mark(self, **more):
+        return fights.mark(self.d, log=lambda *_: None, today=lambda: "day", **more)["challengers"]
+
+    def test_marking_adds_the_counts_and_nothing_else(self):
+        rows = self.store("a", "b", "c")
+        rows[1]["rounds"][4]["hp0"] = 1                      # the file now reads differently: leave the row alone
+        fights.raw_path(self.d, "c").unlink()
+        fights.write(self.d, "challengers", rows)
+        before = fights.path(self.d, "challengers").read_bytes()
+        self.assertEqual(self.mark(), {"marked": 1, "different": 1, "no file": 1})
+        got = fights.read_all(self.d, "challengers")
+        self.assertEqual([json.dumps(fights._unmarked(g)) for g in got], [json.dumps(g) for g in rows], "not even the order")
+        self.assertEqual(got[1:], rows[1:])
+        self.assertTrue(all("seen" in r for r in got[0]["rounds"]))
+        self.assertEqual((self.d / "lab" / "before-seen-day" / "challengers.jsonl.gz").read_bytes(), before)
+
+    def test_a_second_marking_never_replaces_the_copy(self):
+        rows = self.store("a", "b")
+        raw = fights.raw_path(self.d, "b").read_bytes()
+        fights.raw_path(self.d, "b").unlink()
+        fights.write(self.d, "challengers", rows)
+        self.mark()
+        copy = (self.d / "lab" / "before-seen-day" / "challengers.jsonl.gz").read_bytes()
+        self.assertEqual(self.mark(), {"marked": 0, "different": 0, "no file": 1})
+        fights.raw_path(self.d, "b").write_bytes(raw)
+        with self.assertRaises(FileExistsError):
+            self.mark()
+        self.assertEqual((self.d / "lab" / "before-seen-day" / "challengers.jsonl.gz").read_bytes(), copy)
+        self.assertEqual(fights.read_all(self.d, "challengers")[1], rows[1])
+
+    def test_your_own_games_are_marked_from_the_local_store(self):
+        row = fights.compact(self.recording(), "mine", self.who)
+        fights.write(self.d, "mine", [fights._unmarked(row)])
+        store = self.d / "store"
+        store.mkdir()
+        (store / "x").write_text(json.dumps(self.recording()), encoding="utf-8")
+        with mock.patch.object(metatft, "decode", lambda b: json.loads(b)):
+            self.assertEqual(fights.mark(self.d, store, lambda *_: None)["mine"], {"marked": 1, "different": 0, "no file": 0})
+        self.assertEqual(fights.read_all(self.d, "mine"), json.loads(json.dumps([row])))
+
+
 if __name__ == "__main__":
     unittest.main()

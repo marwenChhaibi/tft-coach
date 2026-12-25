@@ -8,15 +8,19 @@ again, once per game, and keeps one compact line per game. No names: `player` is
   yours:       python -m tftlab.fights mine   [--data /data] [--metatft /metatft]   (local files, no network)
   old files:   python -m tftlab.fights hash   [--data /data]                 (names -> hashes, once)
                python -m tftlab.fights clean  [--data /data]                 (drops the left-over values, once)
+               python -m tftlab.fights mark   [--data /data] [--metatft /metatft]   (adds `seen` to older rows, once)
 
 Each downloaded file is also kept as MetaTFT served it, in data/raw/challengers/<id>.json.gz, so a better reader never
 needs a second download. Those files DO hold player names; the data folder is git-ignored.
 To look at games for a rule or a model, use lock.games, not read_all: it leaves out the locked 20%.
 
 A line: {id, src, player, place, ended, set, rounds: [{r, kind, won, hp0, hp1, lvl, gold, xp, xpm, rolls,
-me: [[unit, stars, [items]]], op: [...], op_lvl, op_hp, others: [[hp, level]], bench, spare, tr, op_tr, mt}]}
+me: [[unit, stars, [items]]], op: [...], op_lvl, op_hp, others: [[hp, level]], bench, spare, tr, op_tr, mt, seen}]}
 `mt` is MetaTFT's own win chance for that fight; `tr` and `op_tr` are the traits it judged. In rounds it did not judge,
 MetaTFT leaves all three standing from an earlier fight: such values are dropped here (own_values).
+`seen` is [own, opponent], how many units MetaTFT's damage list names on each side of a fight between players: the recorded
+boards miss about one opponent unit in five. Read it through `boards`, which says complete, short, no tracker or not read.
+Only the counts are kept, no damage numbers.
 """
 from __future__ import annotations
 
@@ -112,6 +116,28 @@ def _units(board):
             for u in board or [] if isinstance(u, dict) and u.get("unit")]
 
 
+def tracked(s):
+    """{side: names of the units in MetaTFT's damage list of that round}; side 0 is the recording player."""
+    sides = _json(s.get("damage_tracker"))
+    return {x.get("team"): sorted(u["name"] for u in x.get("units") or [] if isinstance(u, dict) and u.get("name")
+                                  and u["name"] not in costs.NOT_UNITS)
+            for x in sides if isinstance(x, dict)} if isinstance(sides, list) else {}
+
+
+def boards(r):
+    """Are both recorded boards of a fight whole? "complete", "short" (a side misses units), "no tracker" (MetaTFT listed no
+    units for this fight, or left the list of the round before) or "not read" (a row from before `seen`, no file to re-read).
+
+    The recording player won only 29% of the fights without a tracker: never give a model that state, nor count it as short.
+    """
+    if "seen" not in r:
+        return "not read"
+    if r["seen"] is None:
+        return "no tracker"
+    have = [sum(u[0] not in costs.NOT_UNITS for u in r[side]) for side in ("me", "op")]
+    return "complete" if have[0] >= r["seen"][0] and have[1] >= r["seen"][1] else "short"
+
+
 def own_values(rounds):
     """Drop what MetaTFT left standing from an earlier fight, in place. The same test as metatft.to_timeline: a win
     chance counts only in a fight against a player, and only when it differs from the last one seen in any round.
@@ -157,9 +183,12 @@ def compact(g, src, who, uid=None):
     for s in stages:
         lab = ((s.get("match_info") or {}).get("round_type") or {}).get("stage")
         raw.setdefault(lab, s)
-    rounds = []
+    rounds, last = [], None
     for r in t["rounds"]:
         s = raw.get(r["round"]) or {}
+        sides = tracked(s)
+        fresh = r["kind"] == "PVP" and sides.get(0) and sides.get(1) and sides != last
+        last = sides or last
         mb = s.get("matchup_boards") if isinstance(s.get("matchup_boards"), dict) else {}
         md = (s.get("winrate_info") or {}).get("model_data") or {} if isinstance(s.get("winrate_info"), dict) else {}
         me = _units(mb.get("player_board")) or [[u["name"], u["stars"] or 1, u["items"]] for u in r["board"] if u["name"]]
@@ -175,7 +204,8 @@ def compact(g, src, who, uid=None):
             "spare": [list(x) for x in r["bench_items"] or []],
             "tr": (md.get("player") or {}).get("sum_traits") or {},
             "op_tr": (md.get("opponent") or {}).get("sum_traits") or {},
-            "mt": metatft._num(md.get("prediction"))})
+            "mt": metatft._num(md.get("prediction")),
+            "seen": [len(sides[0]), len(sides[1])] if fresh else None})
     own_values(rounds)
     return {"id": uid or t["match_id"], "src": src, "player": who(t["me"]), "place": t["placement"],
             "ended": t["ended_at"], "set": t["set"], "own": 1, "rounds": rounds}
@@ -198,6 +228,57 @@ def failures(events):
 def lost(events):
     """The games that count as permanently missing, unless their file is here after all."""
     return {i for i, (days, gone) in failures(events).items() if gone or len(days) >= LOST_DAYS}
+
+
+def _unmarked(g):
+    """The row without `seen`, as it reads back from the file."""
+    return json.loads(json.dumps(dict(g, rounds=[{k: v for k, v in r.items() if k != "seen"} for r in g["rounds"]])))
+
+
+def mark(data_dir, root=None, log=print, today=lambda: time.strftime("%Y-%m-%d", time.gmtime())):
+    """Add `seen` to rows written before it existed, from the raw files. No network.
+
+    A row changes only when reading its file again gives exactly the same values for everything else; if not, it stays as it
+    was and is counted. The old file is copied to data/lab/before-seen-<day>/ first, and compared again afterwards.
+    """
+    who, out = names.Hasher(data_dir), {}
+    for src in ("mine", "challengers"):
+        games = read_all(data_dir, src)
+        old = {g["id"]: i for i, g in enumerate(games) if any("seen" not in r for r in g["rounds"])}
+        found, same = set(), set()
+
+        def offer(c):
+            if c and c["id"] in old:
+                found.add(c["id"])
+                if c["id"] not in same and _unmarked(c) == _unmarked(games[old[c["id"]]]):
+                    same.add(c["id"])
+                    for r, new in zip(games[old[c["id"]]]["rounds"], c["rounds"]):
+                        r["seen"] = new["seen"]
+
+        if src == "challengers":
+            for uid in list(old):
+                g = _read_raw(data_dir, uid)
+                offer(g and compact(g, src, who, uid))
+        elif root:
+            for f in sorted(p for p in Path(root).rglob("*") if p.is_file()):
+                try:
+                    g = metatft.decode(f.read_bytes())
+                except Exception:                   # the folder also holds files that are not games
+                    continue
+                offer(compact(g, src, who) if isinstance(g, dict) else None)
+        if same:
+            safe = Path(data_dir) / "lab" / f"before-seen-{today()}" / path(data_dir, src).name
+            safe.parent.mkdir(parents=True, exist_ok=True)
+            with open(safe, "xb") as f:             # never over an earlier copy
+                f.write(path(data_dir, src).read_bytes())
+            before = [_unmarked(g) for g in read_all(data_dir, src)]
+            write(data_dir, src, games)
+            if [_unmarked(g) for g in read_all(data_dir, src)] != before:
+                raise ValueError(f"{src}: more than `seen` changed; the old file is {safe}")
+        out[src] = {"marked": len(same), "different": len(found - same), "no file": len(old) - len(found)}
+        log(f"fights: {src}: {len(same)} of {len(games)} games marked, {len(found - same)} left alone because something else "
+            f"would change, {len(old) - len(found)} without a file")
+    return out
 
 
 def _skipped(data_dir):
@@ -400,7 +481,7 @@ def mine(data_dir, root, log=print):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=("fetch", "mine", "hash", "clean"))
+    ap.add_argument("what", choices=("fetch", "mine", "hash", "clean", "mark"))
     ap.add_argument("--data", default="/data")
     ap.add_argument("--metatft", default="/metatft")
     ap.add_argument("--max", type=int)
@@ -411,6 +492,8 @@ def main():
         mine(a.data, a.metatft)
     elif a.what == "hash":
         hash_names(a.data)
+    elif a.what == "mark":
+        mark(a.data, a.metatft)
     else:
         clean(a.data)
 

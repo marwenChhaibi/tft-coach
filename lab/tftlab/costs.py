@@ -18,6 +18,9 @@ FORMS = {"DA_SeraphineRisingStar19": "DA_Seraphine19_Indie", "DA_SeraphineSupers
 FREE = ("DA_3StarPyke_InfernalIdol", "DA_Demonvision19_InfernalIdol", "DA_TrainingDummy", "DA_TheTower_TrainingDummy",
         "DA_VoidSpawn", "DA_19_Pentakill_Ghoul", "DA_19_Pentakill_Maiden", "DA_OceanSong19_Rainstick", "DA_OceanSong19_Maracas",
         "DA_OceanSong19_Bongos", "DA_OceanSong19_Panflute", "DA_OceanSong19_Steeldrum", "DA_OceanSong19_Ukelele")
+# MetaTFT's damage list also names these, which are never on a board. A name nobody knows counts as a unit: the board then
+# reads as short, never wrongly as complete.
+NOT_UNITS = frozenset((*FREE, "DA_Pentakill19", "DA_KDA19", "DA_TheDrop", "DA_TheDropGold"))
 
 
 def prices(cost):

@@ -29,4 +29,8 @@ In rounds it did not judge, MetaTFT leaves the win chance and the traits of an e
 them (`mt` empty, `tr` and `op_tr` empty), as `tftcoach/metatft.py` does for the card. So an empty trait list next to a full
 board means "not known", not "no traits".
 
+Recorded opponent boards miss about one unit in five. `seen` holds how many units MetaTFT's damage list names on each side.
+Read it through `fights.boards`: `complete`, `short`, `no tracker` or `not read`. Never give a model the `no tracker` state:
+the recording player lost most of those fights.
+
 Run the names test after `git add` and before every commit: it reads the files git knows about.

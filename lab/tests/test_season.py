@@ -1,0 +1,190 @@
+"""The game loop on made-up games, where every number can be worked out by hand."""
+import collections
+import random
+import unittest
+from types import SimpleNamespace
+
+from tftlab import season, shop
+
+PRICE = {f"DA_U{c}{chr(97 + i)}19": c for c in range(1, 6) for i in range(8)}
+UNITS = sorted(PRICE)
+LABELS = [f"{s}-{k}" for s in (2, 3, 4) for k in range(1, 8)]
+
+
+def model(units=None, traits=None):
+    """A fight model that gives a unit its price in points per star, plus what the test says."""
+    w = {("stars", f"{c}-cost {s}*"): c * 3.0 ** (s - 1) / 10 for c in range(1, 6) for s in (1, 2, 3)}
+    w.update({("units", u): v for u, v in (units or {}).items()})
+    w.update({("traits", k): v for k, v in (traits or {}).items()})
+    return SimpleNamespace(index={k: i for i, k in enumerate(w)}, w=list(w.values()), cost=PRICE)
+
+
+def round_(label, me, hp=100, gold=20, lvl=5, xp=0, won=1, bench=(), rolls=0, lost=0):
+    return {"r": label, "kind": "PVE" if label.endswith("-7") else "PVP", "won": won, "hp0": hp, "hp1": hp - lost, "lvl": lvl,
+            "gold": gold, "xp": xp, "rolls": rolls, "me": me, "bench": list(bench), "tr": {}}
+
+
+def game(i, last=len(LABELS), items=()):
+    me = [[u, 1, []] for u in random.Random(i).sample(UNITS, 5)]
+    me[0][2] = list(items)
+    return {"id": f"g{i}", "ended": i, "place": 4, "rounds": [
+        round_(k, me, hp=100 - 5 * n, won=n % 2, lost=0 if n % 2 else 5) for n, k in enumerate(LABELS[:last])]}
+
+
+def world(n=12, table=None, **more):
+    return season.World([game(i) for i in range(n)], PRICE, season.Eye(model(**more), table or {}))
+
+
+def start(me, label="2-5", **more):
+    return {"id": "me", "round": round_(label, me, **more), "streak": 0}
+
+
+def plan(want=None, **more):
+    return {"want": want or {}, "level": {}, "rolls": {}, **more}
+
+
+class Money(unittest.TestCase):
+    def test_income(self):
+        self.assertEqual(season.paid(20, 1, True, True), 21 + shop.income(21, 1))
+        self.assertEqual(season.paid(20, 5, False, True), 20 + shop.income(20, 0))         # monsters: no streak gold, no win gold
+
+    def test_experience_and_levels(self):
+        self.assertEqual(season.experience(4, 8, 2), (5, 0))
+        self.assertEqual(season.experience(5, 0, 4), (5, 4))
+        self.assertEqual(season.total_xp(5, 3) - season.total_xp(4, 0), shop.XP_NEXT[4] + 3)
+
+    def test_streak(self):
+        self.assertEqual([season.next_streak(*x) for x in ((2, 1), (2, 0), (-2, 0), (-2, 1))], [3, -1, -3, 1])
+
+    def test_extra_gold_of_a_recorded_game(self):
+        me = [[UNITS[0], 1, []]]
+        a, b = round_("2-1", me, gold=10, lvl=4, won=1), round_("2-2", me, gold=5, lvl=4, xp=2 + 4, won=1, rolls=3)
+        d = season.Donor({"id": "x", "rounds": [a, b]}, PRICE)
+        due = season.paid(10, 0, True, 1)
+        self.assertEqual(d.extra["2-2"], 5 - due + 3 * shop.ROLL + shop.XP_BUY)
+
+    def test_items_do_not_come_twice_after_a_dip(self):
+        rows = [round_(k, [[UNITS[0], 1, ["DA_Sword"] * n]]) for k, n in (("2-1", 2), ("2-2", 1), ("2-3", 3))]
+        self.assertEqual(list(season.Donor({"id": "x", "rounds": rows}, PRICE).items.values()), [2, 2, 3])
+
+
+class Board(unittest.TestCase):
+    def one(self, own, level, want=None, held=(), **more):
+        s = season.Season(world(**more), start([[UNITS[0], 1, []]], lvl=level), plan(want), 1)
+        s.own, s.held = collections.Counter(own), list(held)
+        return s
+
+    def test_strongest_units_are_fielded(self):
+        s = self.one({"DA_U1a19": 1, "DA_U5a19": 1, "DA_U4a19": 1}, 2)
+        self.assertEqual(set(s.fielded()), {"DA_U5a19", "DA_U4a19"})
+
+    def test_a_trait_step_can_beat_price(self):
+        own = {"DA_U1a19": 1, "DA_U1b19": 1, "DA_U5a19": 1}
+        table = {"DA_U1a19": ["Twin"], "DA_U1b19": ["Twin"]}
+        s = self.one(own, 2, table=table, traits={"Twin 2": 6.0})
+        has = s.has(["DA_U1a19"])
+        self.assertGreater(s.adds("DA_U1b19", 1, has), s.adds("DA_U5a19", 1, has))
+        self.assertLess(s.adds("DA_U1b19", 1, s.has([])), s.adds("DA_U5a19", 1, s.has([])))
+
+    def test_a_swap_that_helps_is_made(self):
+        own = {"DA_U1a19": 1, "DA_U1b19": 1, "DA_U2a19": 1, "DA_U2b19": 1}
+        s = self.one(own, 3, table={"DA_U1a19": ["Twin"], "DA_U2b19": ["Twin"]}, traits={"Twin 2": 6.0})
+        self.assertLessEqual({"DA_U1a19", "DA_U2b19"}, set(s.fielded()))
+
+    def test_plan_unit_first_among_equals(self):
+        s = self.one({"DA_U3a19": 1, "DA_U3b19": 1}, 1, {"DA_U3b19": [2, []]})
+        self.assertEqual(s.fielded(), ["DA_U3b19"])
+
+    def test_three_items_at_most_and_the_plan_unit_gets_its_own(self):
+        s = self.one({"DA_U4a19": 3, "DA_U3a19": 1}, 2, {"DA_U3a19": [1, ["DA_Bow"]]}, ["DA_Bow"] + ["DA_Sword"] * 4)
+        s.w.wears = {"DA_U4a19": {"DA_Sword": 2.0}, "DA_U3a19": {"DA_Sword": 1.0}}
+        got = {u[0]: u[2] for u in s.board()}
+        self.assertEqual(got, {"DA_U3a19": ["DA_Bow", "DA_Sword"], "DA_U4a19": ["DA_Sword"] * 3})
+
+    def test_summons_stay(self):
+        s = season.Season(world(), start([["DA_Dummy", 1, []], [UNITS[0], 1, []]]), plan(), 1)
+        self.assertIn(["DA_Dummy", 1, []], s.board())
+
+
+class Shop(unittest.TestCase):
+    def test_gold_is_never_below_what_the_plan_keeps_after_rolling(self):
+        for seed in range(20):
+            s = season.Season(world(), start([[u, 2, []] for u in UNITS[-5:]], gold=50), plan(
+                rolls={"2-6": 99}, keep={"2-6": 30}), seed)
+            s.shop_phase("2-6", True)
+            self.assertGreaterEqual(s.gold, 30)
+            self.assertLess(s.gold, 30 + shop.ROLL + 60)
+            self.assertGreater(s.rolls, 0)
+
+    def test_no_rolls_unless_the_plan_says_so(self):
+        s = season.Season(world(), start([[UNITS[0], 1, []]]), plan(), 1)
+        s.shop_phase("2-6", True)
+        self.assertEqual(s.rolls, 0)
+
+    def test_a_taken_out_unit_is_not_sold(self):
+        s = season.Season(world(), start([[UNITS[0], 1, []]], lvl=9, gold=500), plan(), 1)
+        gone = collections.Counter({u: 30 for u in UNITS if u != "DA_U1b19"})
+        before = +s.own
+        for _ in range(50):
+            s.one_shop(0, gone)
+        self.assertLessEqual(set(s.own - before), {"DA_U1b19"})
+
+    def test_level_is_bought_when_there_is_gold(self):
+        for gold, level in ((200, 7), (0, 5)):
+            s = season.Season(world(), start([[UNITS[0], 1, []]], gold=gold), plan(level={"2-6": 7}), 1)
+            s.shop_phase("2-6", True)
+            self.assertEqual(s.level, level)
+
+
+class Games(unittest.TestCase):
+    def run_(self, chance, n=40, seed=19):
+        w = world()
+        return season.play(w, [start([[UNITS[0], 1, []]])] * n, [plan()] * n, lambda asked: [(chance, 20)] * len(asked), seed)
+
+    def test_always_winning_is_first_and_always_losing_is_last(self):
+        self.assertEqual({s.place for s in self.run_(1.0)}, {1})
+        lost = self.run_(0.0)
+        self.assertEqual({s.place for s in lost}, {8})
+        self.assertEqual([x["hp0"] for x in lost[0].log if season.fought(x["r"])], [100, 80, 60, 40, 20])
+
+    def test_same_seed_same_game(self):
+        self.assertEqual([s.log for s in self.run_(.5)], [s.log for s in self.run_(.5)])
+        self.assertNotEqual([s.log for s in self.run_(.5)], [s.log for s in self.run_(.5, seed=2)])
+
+    def test_never_your_own_game_as_a_rival(self):
+        w = world(9)
+        for seed in range(20):
+            s = season.Season(w, {**start([[UNITS[0], 1, []]]), "id": "g3"}, plan(), seed)
+            self.assertNotIn("g3", [d.id for d in s.rivals] + [s.luck.id])
+
+    def test_a_lobby_needs_seven_rivals(self):
+        self.assertRaises(ValueError, world, 6)
+
+    def test_a_fight_nobody_can_play_is_an_error(self):
+        fights = SimpleNamespace(win=lambda *a: [{"win": None, "notes": ["unknown unit"]}])
+        self.assertRaises(ValueError, season.slow(fights), [("3-2", [], [], 5, 5)])
+
+
+class Check(unittest.TestCase):
+    def test_a_gap_is_reported_only_when_judged_and_too_big(self):
+        row = {"gold": ([10, 20, 50], None, 11), "lvl": ([5, 5, 5], None, .2), "hp0": ([20, 50, 100], None, -19)}
+        self.assertEqual(season.misses({"4-2": row, "6-2": row}), [("4-2", "gold", 11, 10.0)])
+
+    def test_same_choices(self):
+        got = season.same_choices(game(1, items=["DA_Bow", "DA_Component_Rod"]), PRICE)
+        self.assertEqual(got["level"]["2-1"], 5)
+        self.assertEqual((got["keep"]["2-1"], got["keep"]["8-1"]), (20, season.LATE))
+        self.assertIn([1, ["DA_Bow"]], got["want"].values())
+
+    def test_traits_are_read_off_boards(self):
+        rng, games = random.Random(1), []
+        for _ in range(200):
+            on = rng.sample(UNITS[:10], 4)
+            n = sum(u in UNITS[:3] for u in on)
+            games.append({"rounds": [{"me": [[u, 1, []] for u in on], "tr": {"All": 4, **({"T": n} if n else {})}}]})
+        table = season.trait_table(games)
+        self.assertEqual([u for u in table if "T" in table[u]], UNITS[:3])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,8 +3,8 @@
 **What:** `GET /api/games?queues=all` and `GET /api/card/last-game?queues=all` also give normal games, and games that only
 Riot's match list has. Without the parameter both choose the same games as before.
 
-- Fields added to both: `queue` (`ranked` or `normal`), `recorded` (`true` or `false`) and `last_round`. `last-game` also
-  gets `level_end` and `board`, the final board.
+- Fields added: `queue` (`ranked` or `normal`), `recorded` (`true` or `false`) and `last_round`. `last-game` gets them, with
+  `level_end` and `board` (the final board), only with `queues=all`: the card refuses an answer with fields it does not know.
 - `recorded: false` means no recorder has the game: place, final board, level and last round come from Riot, and `rounds`
   is empty. No round is ever made up. Its habit is `no_data`; a normal game's is `not_standard`.
 - A game in both sources is listed once, as the recorded one. Some recordings have no Riot match id: those are matched by

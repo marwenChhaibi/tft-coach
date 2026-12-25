@@ -122,13 +122,14 @@ def last_game(s, now=None, every=False):
         return _off(out, p["why"])
     t, cost = s.by_id[g["match_id"]], _cost(s, set_n)
     out["payload"] = {
-        "match_id": g["match_id"], "place": g["placement"], "queue": g["queue"], "recorded": g["recorded"],
-        "level_end": g["level_end"], "last_round": g["last_round"],
-        "board": [{k: u[k] for k in ("unit", "name", "stars", "cost", "items", "item_names")} for u in g["board"]],
+        "match_id": g["match_id"], "place": g["placement"],
         "rounds": [_round(r, t.get("me"), cost) for r in t.get("rounds") or []
                    if r.get("hp_end") is not None and (r.get("fight_level") or r.get("level_start"))],
         "moments": [],                            # only from tested rules, and there are none yet
         "habit": habit.of_game(t, cost)}
+    if every:                                     # only when asked for: the card refuses an answer with fields it does not know
+        out["payload"].update({k: g[k] for k in ("queue", "recorded", "level_end", "last_round")}, board=[
+            {k: u[k] for k in ("unit", "name", "stars", "cost", "items", "item_names")} for u in g["board"]])
     return out
 
 

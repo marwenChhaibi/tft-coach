@@ -84,7 +84,8 @@ class TestRecent(unittest.TestCase):
         c = self.scene()
         self.assertEqual([g["match_id"] for g in c.get("/api/games").json()], ["no-id", "EUW1_1"])
         self.assertEqual(c.get("/api/summary").json()["games"], 2)
-        self.assertEqual(c.get("/api/card/last-game").json()["payload"]["match_id"], "no-id")
+        p = c.get("/api/card/last-game").json()["payload"]
+        self.assertEqual((p["match_id"], set(p)), ("no-id", {"match_id", "place", "rounds", "moments", "habit"}))
         self.assertEqual(c.get("/api/games?queues=ranked").status_code, 422)
 
     def test_a_riot_only_game_has_what_riot_gives(self):

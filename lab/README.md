@@ -17,6 +17,8 @@ docker run --rm --network none -v "${PWD}/data:/data" tft-lab python -m tftlab.t
 | `stamps.py` | A stamp for every stored game, in `data/lab/stamps.db` |
 | `lock.py` | The newest 20% of games. **Read games through `lock.games`, `lock.matches`**, never the files |
 | `samespot.py` | Tests a rule across games. `count` shows the games per side, `run` runs a rule **once** |
+| `rules.py` | Tests a rule inside one game: same spot, same lobby, choice A against choice B. Opens no file: give it rows from `lock.games`, one patch period. Print `say(result)`, which puts the warning about better players under the verdict |
+| `madeup.py` | Made-up games with a known effect, to prove `rules.py` finds it and nothing else |
 | `madeup_spots.py` | Made-up games with a known effect, to prove `samespot.py` finds it and nothing else |
 | `daily.py` | One `fights fetch` a day from 26 December, ends by itself on 10 January 2027. Needs a written `go`; `status` says why it is off |
 | `table.py` | Counts all of it, for the plan's data table |

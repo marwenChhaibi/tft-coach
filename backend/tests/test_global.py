@@ -198,6 +198,16 @@ class View(unittest.TestCase):
         old = {**self.raw, "comps": {k: {f: v for f, v in c.items() if f != "ranks"} for k, c in self.raw["comps"].items()}}
         self.assertEqual((see(old, "GOLD")["ranks"], see(old, "GOLD")["your_rank"]), ([], None))
         self.assertEqual(see(old, "GOLD")["comps"][0]["ranks"], {})
+        self.assertIsNone(see(old, "GOLD")["scope"])
+
+    def test_the_ranks_behind_the_totals(self):
+        see = lambda raw: gs.view(raw, lambda i: i, lambda u: {"id": u}, lambda i: {"id": i})  # noqa: E731
+        self.assertIsNone(self.v["scope"])                      # this fixture's totals fit no group of ranks
+        for tiers, want in ((("DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"), {"id": "DIAMOND+", "label": "Diamond and up"}),
+                            (("IRON", "GOLD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"), {"id": "ALL", "label": "All ranks"})):
+            per = {"IRON": [900, 4.6], "GOLD": [7000, 4.5], "DIAMOND": [800, 4.2], "MASTER": [90, 4.1], "GRANDMASTER": [9, 4], "CHALLENGER": [5, 4]}
+            comps = {k: {**c, "ranks": per, "games": sum(per[t][0] for t in tiers)} for k, c in self.raw["comps"].items()}
+            self.assertEqual(see({**self.raw, "comps": comps})["scope"], want)
 
     def test_every_id_used_has_a_name(self):
         self.assertIn("DA_G19", self.v["units"])

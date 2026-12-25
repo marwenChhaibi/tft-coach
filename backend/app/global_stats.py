@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections import defaultdict
 from math import sqrt
 
+from tftcoach.collect import TIERS, rank_span
+
 HELD, FINAL = ("4", "5", "6", "7"), ("8", "9", "10")
 MIN_HELD, MIN_FINAL = 1000, 300
 MAX_BOARDS = 120
@@ -194,9 +196,21 @@ def rank_group(tier):
     return next((k for k, _, tiers in RANKS if (tier or "").upper() in tiers), None)
 
 
+def scope(raw):
+    """{id, label}: the ranks behind each comp's own `games` and `avg`. MetaTFT does not say and changes it (Emerald and
+    up until 24 December 2026, Diamond and up since). None when the numbers fit no group."""
+    src = (raw.get("comps") or {}).values()
+    span = rank_span(sum(c["games"] for c in src),
+                     {t: sum((c.get("ranks") or {}).get(t, (0,))[0] for c in src) for t in TIERS})
+    if not span:
+        return None
+    word = span.rstrip("+").capitalize()
+    return {"id": span, "label": "All ranks" if span == "ALL" else f"{word} and up" if span.endswith("+") else word}
+
+
 def by_rank(raw):
     """([{id, label, games}], {comp: {rank: {games, share, avg, less_played}}}). A comp is only ever compared with
-    the other comps at the same rank: these counts cover more days than the comp's own `games` and `avg`."""
+    the other comps at the same rank: the comp's own `games` and `avg` cover several ranks (scope)."""
     src, ranks, out = raw.get("comps") or {}, [], defaultdict(dict)
     for key, label, tiers in RANKS:
         got = {cid: _mean([v for t, v in (c.get("ranks") or {}).items() if t in tiers]) for cid, c in src.items()}
@@ -246,7 +260,7 @@ def view(raw, name, unit, item, tier=None):
     for c in out["comps"]:
         c["ranks"] = per.get(c["id"], {})
     mine = rank_group(tier)
-    out.update(ranks=ranks, your_rank=mine if any(r["id"] == mine for r in ranks) else None)
+    out.update(ranks=ranks, scope=scope(raw), your_rank=mine if any(r["id"] == mine for r in ranks) else None)
     units, items = set(), set()
     _ids(out, units, items)
     for c in champs:

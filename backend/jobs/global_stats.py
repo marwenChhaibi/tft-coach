@@ -6,7 +6,7 @@ has and says why in `error`. Player names, augments and live-game data are never
 
 File: {set, patch_updated, fetched_at, checked_at, error,
        comps: {id: {name: [[id, "unit"|"trait"]], units, traits, games, avg, style, reach: {level: "4-2"},
-                    ranks: {"GOLD": [games, avg]},   (more days than `games`: never compare the two)
+                    ranks: {"GOLD": [games, avg]},   (`games` covers only some ranks: collect.rank_span)
                     builds: [[unit, [3 items], games, avg]]}},
        held:  {"4".."7": [[units, games, avg, round win rate, comp id]]}    boards held on the way to a comp
        final: {"7".."10": [[units, games, avg, comp id]]}                   boards the game ended on

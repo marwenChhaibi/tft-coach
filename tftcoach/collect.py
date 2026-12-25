@@ -43,6 +43,7 @@ RETRY = HOUR
 PAUSE = 2.0
 DAYS = 3
 TIERS = ("IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER")
+SPAN_OFF = 0.001                    # how far a total may be from the ranks it is said to cover
 STAT_API = "https://api-hc.metatft.com/tft-stat-api/{file}?queue=1100&patch=current&days={days}"
 STAT_FILES = {"units_distribution": "unit", "items": "itemName", "traits": "trait"}
 ACADEMY = "https://tftacademy.com/api/tierlist/comps?set={set}"
@@ -82,12 +83,13 @@ CREATE TABLE IF NOT EXISTS comps(
     snapshot_id INTEGER, comp TEXT, name TEXT, units TEXT, traits TEXT, style TEXT, tier TEXT,
     extra TEXT, PRIMARY KEY(snapshot_id, comp));
 """
-VIEWS_VERSION = 2                   # raise it when a view below changes
+VIEWS_VERSION = 3                   # raise it when a view below changes
 VIEWS = """
 DROP VIEW IF EXISTS best; DROP VIEW IF EXISTS plus; DROP VIEW IF EXISTS latest;
 DROP VIEW IF EXISTS latest_snapshots; DROP VIEW IF EXISTS board_units; DROP VIEW IF EXISTS games;
 CREATE VIEW latest_snapshots AS SELECT * FROM snapshots s WHERE id = (
-    SELECT id FROM snapshots x WHERE x.source=s.source AND x.dataset=s.dataset AND x.rank=s.rank
+    SELECT id FROM snapshots x WHERE x.source=s.source AND x.dataset=s.dataset
+        AND (x.rank=s.rank OR (s.source='metatft' AND s.dataset IN ('comps','comp_details')))  -- see rank_span
     ORDER BY checked_at DESC, id DESC LIMIT 1);
 CREATE VIEW latest AS SELECT s.source, s.dataset, f.rank, s.days, s.set_number, s.patch, s.boards, s.fetched_at,
     f.kind, f.key, f.detail, f.n, f.avg, f.top4, f.win, f.places
@@ -124,6 +126,7 @@ def connect(p):
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
     if con.execute("PRAGMA user_version").fetchone()[0] != VIEWS_VERSION:
+        relabel(con)
         con.executescript(f"{VIEWS} PRAGMA user_version={VIEWS_VERSION};")
     con.executemany("INSERT OR IGNORE INTO tiers VALUES(?,?)", [(t, i) for i, t in enumerate(TIERS)])
     con.commit()
@@ -165,6 +168,35 @@ def from_places(places):
     if len(places) != 8 or not n:
         return None
     return n, round(sum((i + 1) * c for i, c in enumerate(places)) / n, 4), sum(places[:4]) / n, places[0] / n
+
+
+def rank_span(total, per_tier):
+    """Which ranks a total covers: "ALL", "DIAMOND+"..., or None when no group fits. per_tier = {tier: boards}.
+    MetaTFT's comp files do not say it, and it moved from Emerald and up to Diamond and up on 25 December 2026, so it
+    is read from the numbers: the sum of a tier and all above it that equals the total (they agree within 0.02%)."""
+    if not total:
+        return None
+    sums = [(abs(sum(per_tier.get(t, 0) for t in TIERS[i:]) - total), -i) for i in range(len(TIERS))]
+    off, i = min(sums)                  # a tie (a tier without boards) names only the tiers that were counted
+    if off > total * SPAN_OFF:
+        return None
+    return "ALL" if i == 0 else TIERS[-i] + ("+" if -i < len(TIERS) - 1 else "")
+
+
+def relabel(con):
+    """MetaTFT comp snapshots stored as "ALL" before 25 December 2026 get the ranks they really cover."""
+    ranks = {r["id"]: r["fetched_at"] for r in con.execute(
+        "SELECT id, fetched_at FROM snapshots WHERE source='metatft' AND dataset='comps_by_rank'")}
+    for s in con.execute("SELECT id, dataset, fetched_at FROM snapshots WHERE source='metatft' AND rank='ALL' "
+                         "AND dataset IN ('comps','comp_details')").fetchall():
+        kind = "comp" if s["dataset"] == "comps" else "comp_level"
+        total = con.execute("SELECT SUM(n) FROM facts WHERE snapshot_id=? AND kind=?", (s["id"], kind)).fetchone()[0]
+        near = min(ranks, key=lambda i: abs(ranks[i] - s["fetched_at"]), default=None)
+        per = dict(con.execute("SELECT rank, SUM(n) FROM facts WHERE snapshot_id=? GROUP BY rank", (near,)).fetchall())
+        rank = rank_span(total, per) or "UNKNOWN"
+        with con:
+            con.execute("UPDATE facts SET rank=? WHERE snapshot_id=?", (rank, s["id"]))
+            con.execute("UPDATE snapshots SET rank=? WHERE id=?", (rank, s["id"]))
 
 
 def _pct(x):
@@ -315,10 +347,13 @@ def metatft_comps(con, data_dir, now, log, **_):
               for lvl, rows in s["final"].items() for b, n, avg, cid in rows]
     comps = [(cid, " + ".join(n[0] for n in c["name"]), c["units"], c["traits"], c.get("style"), None,
               {"reach": c.get("reach")}) for cid, c in s["comps"].items()]
-    new = store(con, "metatft", "comps", "ALL", facts, at, comps, set_number=s.get("set"), updated=updated,
-                boards=sum(c["games"] for c in s["comps"].values()))
+    per = {t: sum((c.get("ranks") or {}).get(t, (0,))[0] for c in s["comps"].values()) for t in TIERS}
+    boards = sum(c["games"] for c in s["comps"].values())
+    rank = rank_span(boards, per) or "UNKNOWN"
+    new = store(con, "metatft", "comps", rank, facts, at, comps, set_number=s.get("set"), updated=updated,
+                boards=boards)
     d = _read(Path(data_dir) / "global" / "details.json") or {}
-    # by rank MetaTFT counts more days than in its all-ranks numbers (it does not say how many): own dataset
+    # every single rank, over the same days; the totals above cover only some of them (rank_span): own dataset
     by_rank = [("comp", cid, "", n, avg, None, None, None, rank) for cid, c in s["comps"].items()
                for rank, (n, avg) in (c.get("ranks") or {}).items()]
     if by_rank:
@@ -332,9 +367,10 @@ def metatft_comps(con, data_dir, now, log, **_):
         more += [("comp_unit_stars", cid, f"{u['unit']} {t['tier']}*", t["count"], t["avg"], None, None, None)
                  for u in c.get("unit_stats") or [] for t in u.get("tiers") or [] if t.get("count")]
     if more:
-        new += store(con, "metatft", "comp_details", "ALL", more, d["fetched_at"], set_number=s.get("set"),
+        of = rank_span(sum(n for kind, _, _, n, *_ in more if kind == "comp_level"), per) or "UNKNOWN"
+        new += store(con, "metatft", "comp_details", of, more, d["fetched_at"], set_number=s.get("set"),
                      updated=updated)
-    log(f"MetaTFT comps: {len(comps)} comps, {new} new")
+    log(f"MetaTFT comps: {len(comps)} comps, ranks {rank}, {new} new")
 
 
 def academy(con, now, fetch, log, **_):

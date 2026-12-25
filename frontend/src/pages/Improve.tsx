@@ -123,7 +123,7 @@ export function CarryCards() {
                 <div><dt>Avg place</dt><dd>{fmtPlace(c.place)}</dd></div>
                 <div><dt>Top 4</dt><dd>{fmtPct(c.top4)}</dd></div>
                 <div><dt>Level</dt><dd>{c.level?.toFixed(1) ?? "—"}</dd></div>
-                <div><dt>Wider ladder</dt><dd title="tactics.tools average place, all ranks">{fmtPlace(c.wide)}</dd></div>
+                <div><dt>Wider ladder</dt><dd title="tactics.tools average place, Diamond and up">{fmtPlace(c.wide)}</dd></div>
               </dl>
               <h3>Carry items</h3>
               <ul className="item-bars">

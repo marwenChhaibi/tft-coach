@@ -324,7 +324,10 @@ export const styleText = (s: string | null) => {
   return roll ? `Roll at level ${roll[1]}` : s ?? "—";
 };
 
-/** The numbers of a comp for one rank, or for everybody. avg is null when that rank has too few boards. */
+/** The ranks behind MetaTFT's own comp totals. It changes them without saying, so the API works them out. */
+const scopeOf = (d: GlobalStats) => d.scope?.label ?? "MetaTFT's own mix of ranks";
+
+/** The numbers of a comp for one rank, or MetaTFT's own total ("all"). avg is null when that rank has too few boards. */
 const resultAt = (c: GlobalComp, rank: string): AtRank =>
   rank === "all" ? c : c.ranks[rank] ?? { games: 0, share: 0, avg: null, less_played: false };
 
@@ -340,7 +343,7 @@ function CompsTab({ d, picked, rank: asked, go }: View & { picked: string | null
     { key: "label", label: "Comp", sort: (c) => c.label, render: (c) => (
       <CompLink d={d} id={c.id} go={go}><UnitName {...unitOf(d, c.carry)} name={c.label} /></CompLink>) },
     { key: "avg", label: "Average place", numeric: true, sort: (c) => at(c).avg, render: (c) => at(c).avg == null ? <span className="muted">Too few boards</span> : fmtPlace(at(c).avg) },
-    { key: "share", label: "Played", numeric: true, title: label ? `Share of the boards in ${label}` : "Share of all boards", sort: (c) => at(c).share, render: (c) => fmtPct(at(c).share, 1) },
+    { key: "share", label: "Played", numeric: true, title: label ? `Share of the boards in ${label}` : `Share of the boards, ${scopeOf(d)}`, sort: (c) => at(c).share, render: (c) => fmtPct(at(c).share, 1) },
     { key: "games", label: "Boards", numeric: true, wide: true, sort: (c) => at(c).games, render: (c) => count(at(c).games) },
     { key: "style", label: "Levelling", wide: true, sort: (c) => c.style, render: (c) => styleText(c.style) },
     { key: "units", label: "Champions", wide: true, render: (c) => (
@@ -350,9 +353,9 @@ function CompsTab({ d, picked, rank: asked, go }: View & { picked: string | null
     <>
       {one && <CompCard d={d} c={one} rank={rank} go={go} />}
       <Card title={label ? `Every comp, best first in ${label}` : "Every comp, best first"}
-        sub={label && "Compare comps with each other here, not with the all ranks numbers: MetaTFT counts more days by rank, so part of it can be older than the last balance change."}>
+        sub={label ? `Compare comps with each other here, not with the other ranks: ${label} only.` : `Ranks counted: ${scopeOf(d)}.`}>
         <div className="filters">
-          <RankPicker d={d} rank={rank} go={go} />
+          <RankPicker d={d} rank={rank} go={go} all={scopeOf(d)} />
           <Tabs label="Comps" value={filter} onChange={setFilter} options={[{ value: "all", label: "All" }, { value: "quiet", label: "Less played, still strong" }]} />
           <ChampionSelect d={d} label="With" value={champion} ids={d.comps.flatMap((c) => c.units)} onChange={setChampion} />
         </div>
@@ -372,13 +375,13 @@ function CompCard({ d, c, rank, go }: View & { c: GlobalComp; rank: string }) {
   const others = [...c.others].sort((a, b) => (otherAvg(a) ?? 9) - (otherAvg(b) ?? 9));
   return (
     <Card title={<UnitName {...unitOf(d, c.carry)} name={c.label} />} className="meta-comp"
-      sub={`All ranks: average place ${fmtPlace(c.avg)}, ${count(c.games)} boards. ${styleText(c.style)}.`}>
+      sub={`${scopeOf(d)}: average place ${fmtPlace(c.avg)}, ${count(c.games)} boards. ${styleText(c.style)}.`}>
       <Slots d={d} ids={c.units} />
       {!!reach.length && <p className="muted small">Usually reached: {reach.map(([l, r]) => `level ${l} at ${r}`).join(", ")}.</p>}
       {!!byRank.length && (
         <section>
           <h3>By rank</h3>
-          <p className="muted small">Counted over more days than the all ranks line above, so the boards do not add up to it.</p>
+          <p className="muted small">Each rank on its own. The line above counts these ranks: {scopeOf(d)}.</p>
           <DataTable caption="Results by rank" rows={byRank} rowKey={(r) => r.id} columns={[
             { key: "label", label: "Rank", render: (r) => r.id === d.your_rank ? <strong>{r.label} (yours)</strong> : r.label },
             { key: "avg", label: "Average place", numeric: true, render: (r) => c.ranks[r.id].avg == null ? <span className="muted">Too few boards</span> : fmtPlace(c.ranks[r.id].avg) },

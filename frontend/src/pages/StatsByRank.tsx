@@ -13,13 +13,13 @@ type Ranked = { ranks: { id: string; label: string }[]; your_rank: string | null
 export const pickRank = (d: Ranked, asked: string | null) =>
   asked && (asked === "all" || d.ranks.some((r) => r.id === asked)) ? asked : d.your_rank ?? "all";
 
-export function RankPicker({ d, rank, go }: { d: Ranked; rank: string; go: Go }) {
+export function RankPicker({ d, rank, go, all = "All ranks" }: { d: Ranked; rank: string; go: Go; all?: string }) {
   if (!d.ranks.length) return null;
   return (
     <label className="field">
       <span>Rank</span>
       <select value={rank} onChange={(e) => go({ rank: e.target.value })}>
-        <option value="all">All ranks</option>
+        <option value="all">{all}</option>
         {d.ranks.map((r) => <option key={r.id} value={r.id}>{r.label}{r.id === d.your_rank ? " (yours)" : ""}</option>)}
       </select>
     </label>

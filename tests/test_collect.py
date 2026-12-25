@@ -201,15 +201,45 @@ class CollectTest(unittest.TestCase):
         (base / "stats.json").write_text(json.dumps({
             "set": 19, "patch_updated": NOW, "fetched_at": NOW, "builds": [["DA_A19", ["DA_Y", "DA_X"], 60, 4.1]],
             "comps": {"1": {"name": [["DA_A19", "unit"]], "units": ["DA_A19"], "traits": [], "games": 80, "avg": 4.2,
-                            "ranks": {"GOLD": [7, 4.0]}}},
+                            "ranks": {"GOLD": [7, 4.0], "DIAMOND": [50, 4.3], "MASTER": [30, 4.2]}}},
             "held": {"5": [[["DA_A19"], 9, 4.0, 0.5, "1"], [["DA_A19"], 8, 4.0, 0.5, "2"]]}, "final": {}}))
         (base / "details.json").write_text(json.dumps({"fetched_at": NOW, "comps": {"1": {
-            "trends": [{"day": "2026-12-20T00:00:00.000Z", "count": 5, "avg": 4.4}]}}}))
+            "trends": [{"day": "2026-12-20T00:00:00.000Z", "count": 5, "avg": 4.4}],
+            "final_levels": [{"level": 8, "count": 80, "avg": 4.4}]}}}))
         ok, log = self.run_all()
         self.assertTrue(ok, log)
-        self.assertEqual(self.q("SELECT rank, n FROM latest WHERE kind='comp' ORDER BY rank"), [("ALL", 80), ("GOLD", 7)])
+        self.assertEqual(self.q("SELECT rank, n FROM latest WHERE kind='comp' ORDER BY rank"), [("DIAMOND", 50), ("DIAMOND+", 80), ("GOLD", 7), ("MASTER", 30)])
+        self.assertEqual(self.q("SELECT dataset, rank FROM latest_snapshots WHERE source='metatft' AND dataset LIKE 'comp%' "
+                                "ORDER BY dataset"), [("comp_details", "DIAMOND+"), ("comps", "DIAMOND+"), ("comps_by_rank", "ALL")])
         self.assertEqual(self.q("SELECT detail, n FROM latest WHERE kind='comp_day'"), [("2026-12-20", 5)])
         self.assertEqual(self.q("SELECT detail FROM latest WHERE kind='build'"), [("DA_X+DA_Y",)])
+
+    def test_which_ranks_a_total_covers(self):
+        per = dict(zip(collect.TIERS, (10, 300, 2000, 5000, 6000, 4000, 1500, 200, 20, 10)))
+        for total, want in ((19040, "ALL"), (19030, "BRONZE+"), (5730, "EMERALD+"), (5731, "EMERALD+"), (1730, "DIAMOND+"),
+                            (230, "MASTER+"), (10, "CHALLENGER"), (3000, None), (0, None), (None, None)):
+            self.assertEqual(collect.rank_span(total, per), want, total)
+        self.assertIsNone(collect.rank_span(100, {}))
+
+    def test_old_comp_snapshots_get_their_real_ranks(self):
+        con = collect.connect(collect.path(self.dir))
+        fact = lambda kind, n, *rank: (kind, "1", "", n, 4.0, None, None, None, *rank)  # noqa: E731
+        for at, total in ((NOW, 90), (NOW + 50_000, 30)):       # first Emerald and up, then Diamond and up
+            collect.store(con, "metatft", "comps", "ALL", [fact("comp", total)], at)
+            collect.store(con, "metatft", "comp_details", "ALL", [fact("comp_level", total)], at)
+            collect.store(con, "metatft", "comps_by_rank", "ALL",
+                          [fact("comp", 500 + at - NOW, "GOLD"), fact("comp", 60, "EMERALD"), fact("comp", 30, "DIAMOND")], at)
+        collect.store(con, "metatft", "comps", "ALL", [fact("comp", 77)], NOW - 50_000)
+        collect.store(con, "metatft", "items", "ALL", [fact("item", 5)], NOW)
+        con.execute("PRAGMA user_version=2")
+        con.commit()
+        con.close()
+        collect.connect(collect.path(self.dir)).close()
+        self.assertEqual(self.q("SELECT s.rank, f.rank, f.n FROM snapshots s JOIN facts f ON f.snapshot_id=s.id "
+                                "WHERE dataset IN ('comps', 'comp_details') ORDER BY s.id"),
+                         [("EMERALD+", "EMERALD+", 90)] * 2 + [("DIAMOND+", "DIAMOND+", 30)] * 2 + [("UNKNOWN", "UNKNOWN", 77)])
+        self.assertEqual(self.q("SELECT dataset, rank FROM latest_snapshots ORDER BY dataset"),        # one of each: the newest
+                         [("comp_details", "DIAMOND+"), ("comps", "DIAMOND+"), ("comps_by_rank", "ALL"), ("items", "ALL")])
 
     def test_tactics_tools_comps_stay_apart_and_carry_no_names(self):
         self.run_all()

@@ -87,6 +87,9 @@ describe("stats page", () => {
     expect(within(within(comps).getAllByRole("row")[4]).getByText("Too few boards")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Rank"), { target: { value: "all" } });
     expect(await screen.findByText("Every comp, best first")).toBeInTheDocument();
+    expect(screen.getByText("Ranks counted: Diamond and up.")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Diamond and up" })).toBeInTheDocument();
+    expect(screen.queryByText(/all ranks/i)).toBeNull();
   });
 
   it("wording", () => {

@@ -135,7 +135,8 @@ The menu has a switch at the top. Old addresses (`/stats`, `/prepare`, `/lobby`â
 "Everyone, by rank", "Best boards by level", "Champion builds" and "Components" show what wins for all players in
 the current set, not only for you. Units, items and traits by rank come from the collector below. The
 `global_stats` job (network, at most every 12 h, run by the auto-refresh) reads MetaTFT's public comp
-statistics, one request a second, into `data/global/stats.json`. Details:
+statistics, one request a second, into `data/global/stats.json`. MetaTFT's comp totals do not cover all ranks and it does
+not say which (Diamond and up since 25 December 2026): the API works it out and sends it as `scope`. Details:
 `docs/changes/2026-12-22-stats-tab.md`, `docs/changes/2026-12-22-stats-rank-view.md` and
 `docs/changes/2026-12-22-stats-units-items-traits-by-rank.md`.
 

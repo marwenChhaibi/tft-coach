@@ -31,7 +31,7 @@ export interface ChampionStat {
   builds: { items: string[]; games: number; avg: number }[];
 }
 
-/** One comp at one rank. avg is null under 1,000 boards. Covers more days than the comp's own games and avg. */
+/** One comp at one rank. avg is null under 1,000 boards. The comp's own games and avg cover several ranks (scope). */
 export interface AtRank { games: number; share: number; avg: number | null; less_played: boolean }
 
 export interface GlobalComp {
@@ -48,6 +48,8 @@ export interface GlobalStats {
   levels: LevelBoards[]; components: ComponentStat[]; champions: ChampionStat[]; comps: GlobalComp[];
   /** Lowest first; empty until the first download that has them. your_rank is one of these ids. */
   ranks: { id: string; label: string; games: number }[]; your_rank: string | null;
+  /** The ranks behind each comp's own games and avg, e.g. "Diamond and up"; null when MetaTFT's numbers fit no group. */
+  scope: { id: string; label: string } | null;
   units: Record<string, GlobalUnit>; items: Record<string, Ref>;
 }
 

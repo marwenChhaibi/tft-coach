@@ -24,7 +24,7 @@ export function globalStats(): GlobalStats {
   }));
   const holder = (i: number, gain: number) => ({ unit: names[i % names.length], gain, games: 1500 });
   return {
-    set: 19, source: "MetaTFT", games: 112000, fetched_at: "2026-12-22T08:00:00+00:00", error: null, comps, your_rank: "PLATINUM",
+    set: 19, source: "MetaTFT", games: 112000, fetched_at: "2026-12-22T08:00:00+00:00", error: null, comps, your_rank: "PLATINUM", scope: { id: "DIAMOND+", label: "Diamond and up" },
     ranks: [{ id: "GOLD", label: "Gold", games: 240000 }, { id: "PLATINUM", label: "Platinum", games: 140000 }, { id: "MASTER", label: "Master and up", games: 5600 }],
     levels: [4, 5, 6, 7, 8, 9, 10].map((level) => {
       const held = level < 8;

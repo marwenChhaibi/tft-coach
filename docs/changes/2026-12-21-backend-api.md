@@ -68,8 +68,9 @@
 - **Stats.** Every stat is per game on the final board: games, average place, top-4 rate and wins.
   Units add `as_carry`, traits add `avg_tier`, and comps add `trait_ids`. Days are Paris days.
   Lists are sorted by games, then average place.
-- **Set 19 has no augments.** No Riot board and no recorder pick carries one, so
-  `/api/augments?set=19` is `[]`. Set 18 has them.
+- **Set 19 has augments, but our data does not hold them.** Riot's match data omits them and no
+  recorder pick is stored, so `/api/augments?set=19` is `[]`. Set 18's are there. (Corrected 25 Dec 2026:
+  this line used to say the set has none.)
 - **Challengers.** `/api/challengers` is `challengers.build` on the newest set. The local store is
   empty today (0 games), so it shows your side only until the refresh downloads challenger games.
 - **Debrief.** `debrief` is the debrief text (or null); its other fields are in `debrief_meta`.

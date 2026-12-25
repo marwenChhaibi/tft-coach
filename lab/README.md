@@ -1,0 +1,21 @@
+# The lab
+
+Trial models on recorded games. Everything runs in Docker, from the repository root (PowerShell):
+
+```
+docker build -f lab/Dockerfile -t tft-lab .
+docker run --rm --network none tft-lab python -m unittest discover -s tests -t .
+docker run --rm --network none -v "${PWD}:/repo:ro" -v "${PWD}/data:/data:ro" tft-lab python -m unittest tests.test_names -v
+docker run --rm --network none -v "${PWD}/data:/data" tft-lab python -m tftlab.table
+```
+
+| Module | Job |
+|---|---|
+| `fights.py` | One line per recorded game with both boards of each fight. `fetch` downloads, slowly, and stops when told no |
+| `names.py` | Player names become keyed hashes |
+| `patches.py` | The dated patch table, and the stamp: patch, period, or uncertain |
+| `stamps.py` | A stamp for every stored game, in `data/lab/stamps.db` |
+| `lock.py` | The newest 20% of games. **Read games through `lock.games`, `lock.matches`**, never the files |
+| `table.py` | Counts all of it, for the plan's data table |
+
+Run the names test after `git add` and before every commit: it reads the files git knows about.

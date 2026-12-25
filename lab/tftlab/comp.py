@@ -85,9 +85,10 @@ def fits(s, rival=None, gold=None, health=None, units=()):
             and (health is None or health[0] <= s["state"][0] <= health[1]))
 
 
-def smooth(rows):
-    """A function that takes out of a column what health, gold, level, experience and the player explain."""
+def smooth(rows, extra=None):
+    """A function that takes out of a column what health, gold, level, experience and the player explain, and `extra` columns."""
     x = np.array([s["state"] for s in rows], float)
+    x = x if extra is None else np.c_[x, extra]
     x = (x - x.mean(0)) / np.where(x.std(0) > 0, x.std(0), 1)
     x = np.c_[np.ones(len(rows)), x, x[:, :2] ** 2]
     names = {p: i for i, p in enumerate(sorted({s["player"] for s in rows}))}

@@ -29,6 +29,7 @@ Every container gets `--memory`: 2g for tests and scripts, 4g at most for a trai
 | `shop.py` | Shop and gold calculator: the chance to find the copies you want, rolling now, levelling first or saving. Knows nothing about fights |
 | `shop_check.py` | Compares `shop.py` with recorded open games. Run it again after a patch |
 | `comp.py` | Does a comp work? Asked of real games, with how sure it is, or "can't say yet". `ask` answers, `grade` shows how often its own ranges held |
+| `leads.py` | Comps worth a second look: a list fixed on 25 December 2026, judged once on games nobody had seen. `scan` finds candidates, `count` shows only how many games there are |
 | `season.py` | Plays a game forward from a real spot: gold, shops, units, items, fights, health. `check` compares it with real games. Not proven: it failed its first check by one number |
 | `blocks.py` | Long work in small saved blocks: stopped at any moment, it goes on later with the same result. `scripts/idle.ps1` runs such work only while the PC is free |
 | `table.py` | Counts all of it, for the plan's data table |

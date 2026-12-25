@@ -127,6 +127,10 @@ def create_app(holder: Holder | None = None, watch=True):
     def card_last_game(request: Request):
         return card.last_game(st(request))
 
+    @app.get("/api/card/progress")
+    def card_progress(request: Request):
+        return card.progress(st(request))
+
     @app.get("/api/profile")
     def profile(request: Request, set: str | None = Query(None)):
         s = st(request)

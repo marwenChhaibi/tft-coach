@@ -1,4 +1,4 @@
-"""GET /api/card/plan and /api/card/last-game: what the small card beside the game asks (tft-card/docs/API.md).
+"""GET /api/card/plan, last-game and progress: what the small card beside the game asks (tft-card/docs/API.md).
 
 No rule has been tested on games yet, so every answer is `learning`: it says what was recorded in Marwen's own games and
 never what to do (`do`, `gap_places` and `range` stay null, `moments` empty). When the patch of the games is not known,
@@ -11,18 +11,14 @@ from collections import Counter
 from datetime import datetime
 from statistics import median
 
-from tftcoach import tempo
-
-from . import loader, periods, stats
+from . import habit, loader, periods, stats
 
 ROUNDS = ("2-1", "3-2", "3-5", "4-2")
 MIN_GAMES = 5                    # fewer top-4 games than this: no "usual" worth a line
-FOCUS = "levels-on-time"         # the same for a block of 20 games (plan v2, 5.4)
 # On the board, never bought: they stand beside a full board. Pyke's idol, Void Spawn and Ocean Song's instruments.
 FREE = ("DA_3StarPyke_InfernalIdol", "DA_VoidSpawn", "DA_OceanSong19_")
 # The two forms of the 2-cost Seraphine (jobs/global_stats.py)
 FORMS = {"DA_SeraphineRisingStar19": "DA_Seraphine19_Indie", "DA_SeraphineSuperstar19": "DA_Seraphine19_Indie"}
-STEPS = ((6, ("3-2",)), (7, ("3-5", "3-6", "3-7")))       # the level, and the rounds in which it could be bought
 
 
 def _envelope(p, name, games, now, payload, sample=None):
@@ -46,33 +42,6 @@ def _cost(s, set_n):
         u = loader.normalize_unit(u, set_n, known)
         return s.costs.get(FORMS.get(u, u))
     return cost
-
-
-def habit_result(t, cost):
-    """Level 6 at 3-2 and level 7 by 3-7: followed, not_followed, not_possible; None when it cannot be judged.
-
-    Not possible: a plan that stays low to roll for a cheap carry, or never enough gold for the level that was missed.
-    """
-    at = {r["round"]: r for r in t.get("rounds") or []}
-    missed = []
-    for level, labels in STEPS:
-        last = at.get(labels[-1])
-        if not last or not last.get("fight_level"):
-            return None
-        if last["fight_level"] >= level:
-            continue
-        left = [(tempo.gold_for(at[k], level), at[k].get("fight_gold")) for k in labels if k in at]
-        if any(need is not None and gold is not None and gold >= need for need, gold in left):
-            missed.append(True)
-        elif any(need is None or gold is None for need, gold in left):
-            missed.append(None)
-        else:
-            missed.append(False)
-    if not missed:
-        return "followed"
-    if tempo.is_reroll(t, cost):                  # excuses a missed level, does not hide one that was reached
-        return "not_possible"
-    return "not_followed" if True in missed else None if None in missed else "not_possible"
 
 
 def _line(label, top4, period):
@@ -103,14 +72,15 @@ def plan(s, now=None):
         return _off(out, p["why"] or f"no finished game on {p['period']} yet")
     ts = [s.by_id[g["match_id"]] for g in games]
     top4 = [t for t in ts if t["placement"] <= 4]
-    results = Counter(habit_result(t, _cost(s, set_n)) for t in ts)
-    could = results["followed"] + results["not_followed"]
+    cost = _cost(s, set_n)
+    done = [habit.count(habit.of_game(t, cost)) for t in ts]
+    taken, chances = sum(k for k, _ in done), sum(m for _, m in done)
     out["payload"] = {
         "plan_id": f"{p['period']}-{out['data_through']}-{len(games)}", "locked_at": None, "comp": None,
         "table": [x for x in (_line(r, top4, p["period"]) for r in ROUNDS) if x],
-        "focus_habit": {"id": FOCUS, "do": None,
-                        "fact": f"Level 6 at 3-2 and level 7 by 3-7: {results['followed']} of the {could} games on "
-                                f"{p['period']} where your comp and gold allowed it"} if could else None}
+        "focus_habit": {"id": habit.ID, "do": None,
+                        "fact": f"Level 6 by 3-2, 7 by 3-7, 8 by 4-2, when 10 gold stays after paying: {taken} of "
+                                f"{chances} chances on {p['period']}"} if chances else None}
     return out
 
 
@@ -150,11 +120,27 @@ def last_game(s, now=None):
     if p["why"]:
         return _off(out, p["why"])
     t, cost = s.by_id[g["match_id"]], _cost(s, set_n)
-    result = habit_result(t, cost)
     out["payload"] = {
         "match_id": g["match_id"], "place": g["placement"],
         "rounds": [_round(r, t.get("me"), cost) for r in t.get("rounds") or []
                    if r.get("hp_end") is not None and (r.get("fight_level") or r.get("level_start"))],
         "moments": [],                            # only from tested rules, and there are none yet
-        "habit": {"id": FOCUS, "result": result} if result else None}
+        "habit": habit.of_game(t, cost)}
+    return out
+
+
+def progress(s, now=None):
+    """How often "level on time" was followed, in blocks of 20 games of the newest set, over all its patches."""
+    now = now or time.time()
+    set_n = s.newest_set()
+    p = periods.at(set_n, now)
+    games = s.games_of(set_n)[::-1]               # oldest first
+    # the agreed payload has no field for this warning, so the name carries it
+    out = _envelope(p, "habit rate, not a skill score or a rank", games, now, None)
+    if p["why"] or not games:
+        return _off(out, p["why"] if games else "no finished game yet")
+    cost = _cost(s, set_n)
+    out["payload"] = habit.progress([(stats.day_of(g["ended_ts"]), habit.of_game(s.by_id[g["match_id"]], cost))
+                                     for g in games])
+    out["sample"] = {"games": sum(b["games"] for b in out["payload"]["blocks"]), "players": 1}
     return out

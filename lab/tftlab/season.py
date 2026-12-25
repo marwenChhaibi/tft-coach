@@ -205,6 +205,9 @@ class Season:
         self.phase = strength.phase(self.label)
         self.want = {form(u): v for u, v in plan["want"].items()}
         self.fixed = {form(u) for u in plan.get("fixed", plan["want"])}
+        # Units that must be unlocked first: those of the plan and those held at the start are in this player's shop.
+        self.unlocked = {c: sorted(u for u in {*self.want, *self.own} if world.price.get(u) == c and u not in world.regular[c])
+                         for c in range(1, 6)}
         self.board_ = [[u[0], u[1], list(u[2])] for u in r["me"]]           # the first fight is with the real board
         self.last_ = None, []
         self.log, self.place, self.rolls = [], None, r["rolls"]
@@ -261,9 +264,9 @@ class Season:
         out, price = [], self.w.price
         for _ in range(shop.SLOTS):
             c = self.rnd.choices(range(1, 6), shop.ODDS[min(self.level, 10)])[0]
-            pool = self.w.regular[c]
+            pool = self.w.regular[c] + self.unlocked[c]
             left = [max(0, shop.COPIES[c - 1] - gone[u] - self.own[u] - out.count(u)) for u in pool]
-            if self.rnd.random() < shop.LOCKED[c - 1] or not sum(left):
+            if not sum(left):
                 continue
             out.append(self.rnd.choices(pool, left)[0])
         for u in sorted(out, key=lambda u: (u not in self.want, -price[u])):

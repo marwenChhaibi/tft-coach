@@ -129,6 +129,17 @@ class Shop(unittest.TestCase):
             s.one_shop(0, gone)
         self.assertLessEqual(set(s.own - before), {"DA_U1b19"})
 
+    def test_a_unit_to_unlock_is_only_in_the_shop_of_who_plans_or_holds_it(self):
+        u = "DA_U1h19"
+        for me, want, there in ((UNITS[0], {}, False), (UNITS[0], {u: [2, []]}, True), (u, {}, True)):
+            w = world()
+            w.regular[1] = [x for x in w.regular[1] if x != u]
+            s = season.Season(w, start([[me, 1, []]], lvl=3, gold=500), plan(want), 1)
+            before = s.own[u]
+            for _ in range(50):
+                s.one_shop(0, collections.Counter({x: 30 for x in UNITS if x != u}))
+            self.assertEqual(s.own[u] > before, there)
+
     def settled(self, own, **more):
         a, b, c, d = "DA_U4a19", "DA_U4b19", "DA_U4c19", "DA_U3a19"
         s = season.Season(world(), start([[a, 1, []]]), plan({a: [2, ["DA_Sword"]], d: [2, []]}, **more), 1)

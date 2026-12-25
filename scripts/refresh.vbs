@@ -19,6 +19,12 @@ Set procs = GetObject("winmgmts:\\.\root\cimv2").ExecQuery( _
 If procs.Count > 0 Then WScript.Quit 0          ' in a game: never compete with it for the CPU
 
 repo = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
+Dim daily, sign                                  ' the daily download (scripts\daily.vbs) is running: MetaTFT gets one job at a time
+daily = False
+sign = repo & "\data\lab\daily-alive"
+On Error Resume Next                             ' the file may go away while we look
+If fso.FileExists(sign) Then daily = DateDiff("s", fso.GetFile(sign).DateLastModified, Now) < 60
+On Error GoTo 0
 docker = sh.ExpandEnvironmentStrings("%ProgramFiles%\Docker\Docker\resources\bin\docker.exe")
 If Not fso.FileExists(docker) Then docker = "docker"
 academy = sh.ExpandEnvironmentStrings("%APPDATA%\TFTAcademy")
@@ -33,14 +39,18 @@ sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\stats-last.log"" 2>&1"
 
 ' L6 (network, mounts only the data folder): top-ladder players' round-by-round MetaTFT app recordings,
 ' at most every 12 h; the rounds run below compares your games with them on challengers.html.
-cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach challengers"
-sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\challengers-last.log"" 2>&1""", 0, True
+If Not daily Then
+    cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach challengers"
+    sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\challengers-last.log"" 2>&1""", 0, True
+End If
 
 ' The units on every round of those challenger games (L6 keeps only numbers), for the web app's meta
 ' page: each game file once, one request every 2 s, waits out the rate limit. Right after L6, never
 ' at the same time.
-cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.challenger_boards"
-sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\boards-last.log"" 2>&1""", 0, True
+If Not daily Then
+    cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.challenger_boards"
+    sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\boards-last.log"" 2>&1""", 0, True
+End If
 
 cmd = """" & docker & """ run --rm --network none --cpus 1" & _
       " -v """ & academy & ":/academy:ro""" & _
@@ -72,16 +82,20 @@ sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\assets-last.log"" 2>&1
 ' Everybody's games for the web app's Stats tab (network, mounts only the data folder): MetaTFT's comp
 ' statistics into data\global\stats.json, at most every 12 h, one request a second. A failed run keeps
 ' the last copy.
-cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.global_stats"
-sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\global-last.log"" 2>&1""", 0, True
+If Not daily Then
+    cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.global_stats"
+    sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\global-last.log"" 2>&1""", 0, True
+End If
 
 ' One database for analysis, data\collect\collect.db (network, mounts only the data folder): MetaTFT's
 ' statistics by rank, tactics.tools' five rank files and TFT Academy's comp list, each at most every
 ' 12 h, plus the files and games the steps above already downloaded. Waits, so MetaTFT never gets two
 ' jobs at once. With a Riot key, a small sample of raw games from other ranks and regions follows
 ' without waiting (at most every 12 h; it skips itself while another one runs).
-cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach collect"
-sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\collect-last.log"" 2>&1""", 0, True
+If Not daily Then
+    cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach collect"
+    sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\collect-last.log"" 2>&1""", 0, True
+End If
 If fso.FileExists(envfile) Then
     cmd = """" & docker & """ run --rm --cpus 1 --env-file """ & envfile & """" & _
           " -v """ & repo & "\data:/data"" tft-coach collect --riot"
@@ -111,3 +125,7 @@ cmd = """" & docker & """ run --rm --network none --cpus 1" & _
       " -v """ & repo & "\data:/data""" & _
       " tft-coach rounds --if-changed"
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\refresh2-last.log"" 2>&1""", 0, True
+
+' Once a day until 5 January, then retries until 10 January: the recordings of the challenger games L6
+' listed, for the lab. Last, so no MetaTFT step above is still running; not waited for.
+If Not daily Then sh.Run "wscript.exe //B """ & repo & "\scripts\daily.vbs""", 0, False

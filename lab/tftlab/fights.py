@@ -214,11 +214,22 @@ def downloaded(data_dir, events):
     return lambda uid: uid in ids or raw_path(data_dir, uid).exists()
 
 
-def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.sleep, log=print, now=time.time):
+class Halted(Exception):
+    """Raised by `get` when the run must end before another request."""
+
+
+def private(raw):
+    """Did the player make this recording private? The files seen so far have no such field; this is a precaution."""
+    return any(raw.get(k) for k in ("private", "is_private", "isPrivate"))
+
+
+def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.sleep, log=print, now=time.time,
+          only=None, stop=lambda: ""):
     """Download the challenger games whose address is known and that are not here yet. Returns the number added.
 
     Stops at the first refusal (REFUSED), at a rate limit that outlasts the retries, or after MAX_FAILS failures in
-    a row. Safe to stop and start again: a file already kept is read from disk, not asked for again.
+    a row, or when stop() gives a reason. only: ask for no other games. Safe to stop and start again: a file already kept
+    is read from disk, not asked for again.
     Games that count as lost are asked for once more after all the others; whatever happens there, the run is complete.
     Start, end and every failure go to the lasting record (challengers.Record, job "fights").
     """
@@ -233,7 +244,7 @@ def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.
     marks, skip = Path(data_dir) / "lab" / "skip.json", _skipped(data_dir)
     have = {g["id"] for g in games}
     who = names.Hasher(data_dir)
-    want = [u for u in urls if u not in have and u not in skip and u not in useless]
+    want = [u for u in urls if u not in have and u not in skip and u not in useless and (only is None or u in only)]
     random.Random(19).shuffle(want)                # a run that stops early still leaves a mix of players
     last = lost(events)
     first = [u for u in want if u not in last]
@@ -245,15 +256,22 @@ def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.
     try:
         for i, uid in enumerate(want):
             g, asked, again = _read_raw(data_dir, uid), False, i >= len(first)
-            while g is None and now() - ((challengers.load(data_dir).get("_meta") or {}).get("running", 0)) < challengers.RUNNING_H * 3600:
+            while g is None and not stop() and now() - ((challengers.load(data_dir).get("_meta") or {}).get("running", 0)) < challengers.RUNNING_H * 3600:
                 log("fights: the challenger download is running; waiting")
                 sleep(60)
+            if g is None and (halt := stop()):
+                log(f"fights: {halt}")
+                why = why if again else halt
+                break
             if g is None:
                 asked = True
                 try:
                     g = rec.ask(get, urls[uid])
                     if not isinstance(g, dict):
                         raise ValueError("not a recording")
+                except Halted:
+                    why = why if again else stop() or "stopped"
+                    break
                 except challengers.RateLimited as exc:
                     log(f"fights: MetaTFT rate limit ({exc.wait} s); stopping")
                     why = why if again else "rate limit"
@@ -270,6 +288,13 @@ def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.
                         log(f"fights: {fails} failures in a row; stopping")
                         why = "failures in a row" if rec.answered else "offline"
                         break
+                    sleep(pause)
+                    continue
+                if private(g):
+                    log(f"  {uid}: private; not kept")
+                    skip.add(uid)
+                    rec.add("unusable", id=uid)
+                    fails = 0
                     sleep(pause)
                     continue
                 _keep_raw(data_dir, uid, g)

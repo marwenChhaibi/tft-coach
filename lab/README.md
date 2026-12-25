@@ -18,6 +18,7 @@ docker run --rm --network none -v "${PWD}/data:/data" tft-lab python -m tftlab.t
 | `lock.py` | The newest 20% of games. **Read games through `lock.games`, `lock.matches`**, never the files |
 | `samespot.py` | Tests a rule across games. `count` shows the games per side, `run` runs a rule **once** |
 | `madeup_spots.py` | Made-up games with a known effect, to prove `samespot.py` finds it and nothing else |
+| `daily.py` | One `fights fetch` a day from 26 December, ends by itself on 10 January 2027. Needs a written `go`; `status` says why it is off |
 | `table.py` | Counts all of it, for the plan's data table |
 
 In rounds it did not judge, MetaTFT leaves the win chance and the traits of an earlier fight standing. `fights.py` drops

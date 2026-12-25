@@ -1,0 +1,224 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.test_fights import recording, refused
+from tftcoach import challengers
+from tftlab import daily, fights
+from tftlab.patches import utc
+
+DAY = 86400
+NOON = 12 * 3600
+
+
+class Daily(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+        (self.d / "lab").mkdir()
+        (self.d / "challengers").mkdir()
+        self.t = utc(2026, 12, 26) + NOON
+        self.urls(10)
+        self.go(self.t - DAY)
+        self.listed(self.t - 600)
+        self.get, self.stop = (lambda u, sleep: recording()), (lambda: "")
+
+    def urls(self, n):
+        (self.d / "challengers" / "boards.json").write_text(
+            json.dumps({"url": {f"g{i}": f"http://x/{i}" for i in range(n)}}), encoding="utf-8")
+
+    def go(self, at):
+        (self.d / "lab" / "daily-go.json").write_text(json.dumps({"at": at, "who": "a", "terms": "b"}), encoding="utf-8")
+
+    def event(self, t, job, what, **more):
+        with open(challengers.record_path(self.d), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": t, "run": t, "job": job, "what": what, **more}) + "\n")
+
+    def listed(self, t):
+        self.event(t, "games", "finish", why="complete")
+        self.event(t + 1, "boards", "finish", why="complete")
+
+    def run_(self, t=None):
+        self.t = t or self.t
+        self.asked, self.slept, self.log = [], [], []
+
+        def get(url, sleep):
+            self.asked.append(url)
+            return self.get(url, sleep)
+
+        def sleep(s):
+            self.slept.append(s)
+            self.t += s
+        return daily.run(self.d, lambda: self.stop(), now=lambda: self.t, get=get, sleep=sleep, log=self.log.append)
+
+    def why(self):
+        return [e for e in challengers.read_record(self.d) if e["what"] == "finish" and e["job"] == "fights"][-1]["why"]
+
+    def refuses(self, t, words):
+        self.assertIsNone(self.run_(t))
+        self.assertEqual(self.asked, [])
+        self.assertIn(words, self.log[-1])
+
+    def test_a_day_takes_all_and_pauses_between_requests(self):
+        self.assertEqual(self.run_(), 10)
+        self.assertEqual((len(self.asked), self.why()), (10, "complete"))
+        self.assertEqual(self.slept, [fights.PAUSE] * 11)
+        self.assertGreaterEqual(fights.PAUSE, 3)
+
+    def test_once_a_day(self):
+        self.run_()
+        self.urls(12)
+        self.refuses(self.t + 3600, "already ran today")
+        self.listed(self.t + DAY - 600)
+        self.assertEqual(self.run_(self.t + DAY), 2)
+
+    def test_a_crashed_run_was_the_run_of_that_day(self):
+        self.event(self.t - 60, "fights", "start")
+        self.refuses(self.t, "already ran today")
+
+    def test_nothing_before_the_first_day_and_nothing_from_the_end_on(self):
+        self.refuses(daily.START - 1, "starts on")
+        self.go(utc(2027, 1, 2))
+        self.refuses(daily.END, "ended")
+        self.refuses(daily.END + 400 * DAY, "ended")
+        self.assertEqual(daily.END, utc(2027, 1, 10))
+
+    def test_a_run_going_on_at_the_end_stops_there(self):
+        self.go(utc(2027, 1, 2))
+        self.event(utc(2027, 1, 2), "boards", "game", id="g1", url="http://x/1")
+        for i in range(10):
+            self.event(utc(2027, 1, 2), "boards", "game", id=f"g{i}", url=f"http://x/{i}")
+        self.run_(daily.END - 8)
+        self.assertEqual((len(self.asked), self.why()), (2, "ended on 10 January"))
+
+    def test_after_5_january_only_games_known_by_then(self):
+        self.go(utc(2027, 1, 2))
+        self.event(daily.LIST_END - 5, "boards", "game", id="g1", url="http://x/1")
+        self.event(daily.LIST_END + 5, "boards", "game", id="g2", url="http://x/2")
+        self.assertEqual(self.run_(daily.LIST_END + 20 * 3600), 1)
+        self.assertEqual(self.asked, ["http://x/1"])
+
+    def test_stops_on_a_refusal_until_a_new_go(self):
+        for code in fights.REFUSED:
+            with self.subTest(code):
+                self.setUp()
+
+                def no(u, sleep):
+                    raise refused(code)
+                self.get = no
+                self.assertEqual(self.run_(), 0)
+                self.assertEqual((len(self.asked), self.why()), (1, "refused"))
+                self.assertIn(f"answer {code}", " ".join(self.log))
+                self.get = lambda u, sleep: recording()
+                self.listed(self.t + DAY - 600)
+                self.refuses(self.t + DAY, "MetaTFT stopped")
+                self.go(self.t)
+                self.assertEqual(self.run_(self.t + 1), 10)
+
+    def test_an_unreadable_stop_still_stops(self):
+        (self.d / "lab" / "daily-stopped.json").write_text("{", encoding="utf-8")
+        self.refuses(self.t, "MetaTFT stopped")
+
+    def limited(self, times):
+        """The site says "too many requests" this many times; uses the real helper's way of waiting."""
+        left = [times]
+
+        def get(url, sleep):
+            while left[0]:
+                left[0] -= 1
+                sleep(60)
+            return recording()
+        self.get = get
+
+    def test_one_wait_is_allowed(self):
+        self.limited(1)
+        self.assertEqual(self.run_(), 10)
+        self.assertEqual(self.slept.count(60), 1)
+
+    def test_the_second_too_many_requests_ends_the_day(self):
+        self.limited(2)
+        self.assertEqual(self.run_(), 0)
+        self.assertEqual((self.slept.count(60), len(self.asked), self.why()), (1, 1, "rate limit"))
+        self.assertTrue((self.d / "lab" / "daily-stopped.json").exists())
+
+    def test_the_second_one_counts_in_a_later_request_too(self):
+        seen = []
+
+        def get(url, sleep):
+            seen.append(url)
+            if len(seen) in (1, 4):
+                sleep(60)
+            return recording()
+        self.get = get
+        self.assertEqual(self.run_(), 3)
+        self.assertEqual((len(self.asked), self.why()), (4, "rate limit"))
+
+    def test_a_game_stops_it_before_the_next_request(self):
+        self.stop = lambda: "stopped for a game" if len(self.asked) >= 3 else ""
+        self.assertEqual(self.run_(), 3)
+        self.assertEqual((len(self.asked), self.why()), (3, "stopped for a game"))
+        self.stop = lambda: "stopped for a game"
+        self.setUp()
+        self.stop = lambda: "stopped for a game"
+        self.refuses(self.t, "stopped for a game")
+        self.assertFalse([e for e in challengers.read_record(self.d) if e["job"] == "fights"], "the day is not used up")
+
+    def test_a_game_during_the_wait_means_no_second_request(self):
+        after = []
+
+        def get(url, sleep):
+            self.stop = lambda: "stopped for a game"
+            sleep(60)
+            after.append(url)
+        self.get = get
+        self.assertEqual(self.run_(), 0)
+        self.assertEqual((after, self.why()), ([], "stopped for a game"))
+        self.assertFalse((self.d / "lab" / "daily-stopped.json").exists())
+
+    def test_needs_the_terms_read_and_again_around_new_year(self):
+        (self.d / "lab" / "daily-go.json").unlink()
+        self.refuses(self.t, "terms say")
+        self.go(self.t + 60)
+        self.refuses(self.t, "terms say")
+        self.go(utc(2026, 12, 30))
+        self.refuses(utc(2027, 1, 1) + NOON, "read again")
+        self.go(utc(2026, 12, 31) + 60)
+        self.listed(utc(2027, 1, 1) + NOON - 600)
+        self.assertEqual(self.run_(utc(2027, 1, 1) + NOON), 10)
+
+    def test_waits_for_the_list_of_the_day_but_not_for_ever(self):
+        t = self.t + DAY
+        self.refuses(t, "list of games")
+        self.event(t - 100, "games", "finish", why="complete")
+        self.refuses(t, "list of games")
+        self.assertEqual(self.run_(utc(2026, 12, 27, daily.EVENING)), 10)
+
+    def test_not_beside_the_other_download(self):
+        (self.d / "challengers" / "games.json").write_text(json.dumps({"_meta": {"running": self.t - 60}}), encoding="utf-8")
+        self.refuses(self.t, "challenger download")
+
+    def test_a_private_recording_is_not_kept(self):
+        self.get = lambda u, sleep: dict(recording(), private=u.endswith("/3"))
+        self.assertEqual(self.run_(), 9)
+        self.assertIsNone(fights._read_raw(self.d, "g3"))
+        self.listed(self.t + DAY - 600)
+        self.run_(self.t + DAY)
+        self.assertEqual(self.asked, [])
+
+    def test_the_sign_of_life(self):
+        f, clock = self.d / "alive", [0.0]
+        f.write_text("1")
+        alive = daily.Alive(f, lambda: clock[0])
+        self.assertEqual(alive(), "")
+        clock[0] = daily.SILENT + 1
+        self.assertEqual(alive(), "stopped for a game", "nobody wrote to it any more")
+        f.write_text("22")
+        self.assertEqual(alive(), "")
+        f.unlink()
+        self.assertEqual(alive(), "stopped for a game")
+
+
+if __name__ == "__main__":
+    unittest.main()

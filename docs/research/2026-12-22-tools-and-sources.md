@@ -146,7 +146,8 @@ Overwolf lists 19 TFT apps in [its TFT category](https://www.overwolf.com/browse
 | [MetaTFT comp files](https://api-hc.metatft.com/tft-comps-api/comps_data) | Comps, boards by level, items, timing, ranks | Seen: 2,879,759 boards | Seen: updated today | Undocumented JSON, no key | [Site robots](https://www.metatft.com/robots.txt) allow all. The data host has no robots file. [Terms](https://www.metatft.com/terms) of 29 September 2026: we found no ban on automated access, but the data is theirs, so do not republish it. | **Yes, slowly** |
 | [MetaTFT Set 19 tables](https://data.metatft.com/lookups/latest_TFTSet19_tables.json) | Shop odds, pool, XP, rounds | Not a sample | Seen: 15 December | JSON, no key | That host refused its robots file (403). Same terms as above. | Yes: one download per patch |
 | [tactics.tools stats file](https://d3.tft.tools/stats2/general/1100/latest/1) | Units and items by rank | 593,769 Diamond+ boards in our saved copy | Last two days, per our own notes | JSON, already in our app | [Terms](https://tactics.tools/terms) of 2021 say nothing on scraping. [Robots](https://tactics.tools/robots.txt) allow it. | **Yes, keep** |
-| [tactics.tools home page](https://tactics.tools) | Comp groups, plus past and current stats | Seen: 367,881 for comps, 828,183 for stats. Unit not stated. | Not stated | Data inside the page | Same as above | Backup for comps |
+| [tactics.tools comps file](https://api.tft.tools/team-compositions/1/latest) | About 35 comp groups per rank: places, boards, items, emblems, by day and region | Seen 25 December: 294,915 Diamond+ boards | `latest` = last three days; a patch id in its place = that patch | JSON, no key, undocumented | Same as above. It holds player names, which we drop before saving. | **Yes, every 12 hours** |
+| [tactics.tools home page](https://tactics.tools) | Comp groups, plus past and current stats | Seen: 367,881 for comps, 828,183 for stats. Unit not stated. | Not stated | Data inside the page | Same as above | No need: use the comps file |
 | [TFT Academy comps](https://tftacademy.com/api/tierlist/comps?set=19) | Hand-picked comps and openers | Not a sample | Not stated | JSON, already in our card | [Robots](https://tftacademy.com/robots.txt) allow this path. Terms page not found. | **Yes, keep** |
 | [Riot TFT API](https://developer.riotgames.com/apis#tft-match-v1) | Finished matches and ladders | You choose | Live | Free key | Official, best footing | **Yes** |
 | [Data Dragon](https://ddragon.leagueoflegends.com/cdn/16.24.1/data/en_US/tft-champion.json) | Names, costs, images | Seen: 94 champions, 50 traits | Seen: 15 December | JSON, no key | Official. [May lag a patch](https://developer.riotgames.com/docs/tft). | **Yes: names and costs** |
@@ -159,8 +160,10 @@ Overwolf lists 19 TFT apps in [its TFT category](https://www.overwolf.com/browse
 
 **Two useful corrections for our app**
 
-- Our notes say tactics.tools has no public comp data. It has no separate file that we know of, but the home page
-  carries it.
+- Our notes said tactics.tools has no public comp data. It does (corrected 25 December): one file per rank at
+  `https://api.tft.tools/team-compositions/{rank}/latest`, where 0 = Master+, 1 = Diamond+, 2 = Emerald+,
+  3 = Platinum+, 4 = GM+ (read in the site's own code). The site's comps page uses the same address with a patch id
+  (16251 = 19.2b), so its numbers cover the whole patch and `latest` only the last three days.
 - The free game-data files I opened do not say which traits each Set 19 champion has. Data Dragon has names and costs
   only, and CommunityDragon stops at Set 18. Our learned trait table is still needed.
 

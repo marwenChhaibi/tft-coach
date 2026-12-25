@@ -33,7 +33,7 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
-from . import tactics
+from . import tactics, tactics_comps
 from .boards import board_from_participant
 from .riot import ELITE_TIERS, RANKED_TFT_QUEUE, RiotAuthError
 
@@ -276,6 +276,31 @@ def tactics_tools(con, data_dir, now, log, get=tactics.refresh, sleep=time.sleep
         raise ValueError("no fresh file for " + ", ".join(failed))
 
 
+def tactics_tools_comps(con, data_dir, now, log, fetch, sleep, **_):
+    """tactics.tools' comps for four ranks: own dataset and own kinds (tt_...), never mixed with MetaTFT's.
+    A 403 or 429 ends the run; any other failure keeps that rank's old file and goes on."""
+    new, asked, failed = 0, 0, []
+    for rank in tactics_comps.RANKS:
+        old = tactics_comps.load(data_dir, rank)
+        if asked and not (old and now - old["fetched_at"] < tactics_comps.MAX_AGE_H * HOUR):
+            sleep(PAUSE)
+        try:
+            s, got = tactics_comps.refresh(data_dir, rank, fetch, log=log, now=now)
+        except Stop:
+            raise
+        except Exception as e:  # noqa: BLE001 - one bad file must not stop the other ranks
+            asked += 1
+            failed.append(f"{rank} ({type(e).__name__})")
+            continue
+        asked += got
+        facts, comps = tactics_comps.facts(s)
+        new += store(con, "tactics.tools", "comps", TACTICS_RANK[rank], facts, s["fetched_at"], comps,
+                     days=tactics_comps.days(s), set_number=tactics_comps.set_number(s), boards=s["count"])
+    log(f"tactics.tools comps: {asked} files asked, {new} new")
+    if failed:
+        raise ValueError("no fresh file for " + ", ".join(failed))
+
+
 def metatft_comps(con, data_dir, now, log, **_):
     """data/global (written by jobs.global_stats): comps, item sets, boards, and comps by rank and by day."""
     s = _read(Path(data_dir) / "global" / "stats.json")
@@ -497,6 +522,7 @@ def run(data_dir, fetch=fetch_json, sleep=time.sleep, now=None, log=print, force
     try:
         ok = [step(con, "metatft", metatft, every=EVERY, **kw),
               step(con, "tactics.tools", tactics_tools, every=EVERY, get=get_tactics, **kw),
+              step(con, "tactics.tools comps", tactics_tools_comps, every=HOUR, **kw),
               step(con, "tftacademy", academy, every=EVERY, **kw),
               step(con, "metatft comps", metatft_comps, every=HOUR, **kw),
               step(con, "tft.db", import_tft_db, every=HOUR, **kw),
@@ -558,7 +584,7 @@ def report(data_dir, log=print):
         q = lambda s: con.execute(s).fetchall()  # noqa: E731
         log("sources (times are UTC)")
         for r in q("SELECT * FROM jobs WHERE name<>'riot lock' ORDER BY name"):
-            log(f"  {r['name']:<15} last good {when(r['ok_at'])}{'  ERROR ' + r['error'] if r['error'] else ''}")
+            log(f"  {r['name']:<20} last good {when(r['ok_at'])}{'  ERROR ' + r['error'] if r['error'] else ''}")
         log("statistics (newest of each; samples of different sites overlap, never add them)")
         for r in q("SELECT source, dataset, rank, patch, boards, fetched_at, (SELECT COUNT(*) FROM facts f WHERE "
                    "f.snapshot_id=s.id) AS facts FROM latest_snapshots s ORDER BY source, dataset, boards DESC"):

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tftcoach import collect, tactics
+from tftcoach import collect, tactics_comps
 from tftcoach.db import DB
 from tftcoach.riot import RiotClient
 
@@ -31,8 +31,30 @@ GUIDES = {"guides": [{"id": str(i), "compSlug": f"c{i}", "title": f"Comp {i}", "
                       "finalComp": [{"apiName": "DA_XAA19", "stars": 2, "items": []}]} for i in range(6)]}
 
 
+def tt_group(i, n=1000):
+    """One tactics.tools comp, with the fields we must not keep."""
+    units = [f"DA_U{i}{c}19" for c in "ABCDEFGH"]
+    board = {"units": units, "spatItems": [], "extraTraits": [], "count": 100, "place": 4.0, "top4": 60, "win": 15}
+    full = {"code": f"c{i}TFTSet19", "count": n, "place": 4.1, "top4": 580, "win": 150,
+            "placementDistribution": [150, 150, 140, 140, 120, 100, 100, 100],
+            "countNoSpat": 700, "placeNoSpat": 4.3, "countSingleSpat": 250, "placeSingleSpat": 3.8,
+            "carryUnits": [[units[0], 2.9], [units[1], 2.1]], "starUnits": {units[0]: [0.5, 3.0]},
+            "itemDeltas": [[units[0], "DA_Hat", -0.2]], "unitItemCounts": {f"{units[0]}-3": [900, 4.0], f"{units[0]}-0": [5, 6]},
+            "dateStats": [["2026-12-24", 0.05, 4.0], ["2026-12-25", 0.06, 4.2]], "regionDateStats": [["kr", "2026-12-25", 0.1, 4]],
+            "comps": [board, board, {**board, "extraTraits": ["DA_T19"], "count": 40}], "lvl9Comps": [],
+            "unitItems": [{"unitId": units[0], "itemId": "DA_Hat", "count": 200, "place": 3.9, "top4": 120, "won": 30}],
+            "unitItemPairs": [{"unitId": units[0], "items": ["DA_Hat", "DA_Bow"], "count": 80, "place": 3.7, "top4": 50,
+                               "won": 20}],
+            "augmentSingles": ["DA_SecretAugment"], "topPlayers": [{"name": "Somebody"}]}
+    return {"full": full, "children": [full], "topPlayers": [{"name": "Somebody"}]}
+
+
+def tt_comps(n=1000):
+    return {"count": 50_000, "place": 4.5, "topPlayers": ["Somebody"], "groups": [tt_group(i, n) for i in range(12)]}
+
+
 def fetch(url):
-    return GUIDES if "tftacademy" in url else stat_api(url)
+    return GUIDES if "tftacademy" in url else tt_comps() if "tft.tools" in url else stat_api(url)
 
 
 def tactics_file(d, rank, log=None, at=NOW):
@@ -85,13 +107,13 @@ class CollectTest(unittest.TestCase):
         asked = []
         spy = lambda u: asked.append(u) or fetch(u)  # noqa: E731
         self.assertTrue(self.run_all(fetch=spy)[0])
-        self.assertEqual(len(asked), 34)                    # 11 ranks x 3 files + the comp list
-        self.assertEqual(len(set(asked)), 34)
+        self.assertEqual(len(asked), 38)          # 11 ranks x 3 files, 4 tactics.tools comp files, the comp list
+        self.assertEqual(len(set(asked)), 38)
         snaps = self.q("SELECT COUNT(*) FROM snapshots")
         self.run_all(now=NOW + 600, fetch=spy)
-        self.assertEqual(len(asked), 34)
+        self.assertEqual(len(asked), 38)
         self.run_all(now=NOW + 13 * 3600, fetch=spy)
-        self.assertEqual(len(asked), 68)
+        self.assertEqual(len(asked), 76)
         self.assertEqual(self.q("SELECT COUNT(*) FROM snapshots"), snaps)
 
     def test_sources_are_never_added_together(self):
@@ -105,13 +127,13 @@ class CollectTest(unittest.TestCase):
 
     def test_newest_snapshot_replaces_the_old_one_in_the_views(self):
         self.run_all()
-        self.run_all(now=NOW + 13 * 3600, fetch=lambda u: GUIDES if "academy" in u else stat_api(u, [1] * 8))
+        self.run_all(now=NOW + 13 * 3600, fetch=lambda u: stat_api(u, [1] * 8) if "metatft" in u else fetch(u))
         self.assertEqual(self.q("SELECT n, avg FROM latest WHERE source='metatft' AND rank='GOLD' AND kind='unit' "
                                 "AND key='DA_XAA19'"), [(16, 4.5)])
 
     def test_going_back_to_an_older_answer_is_the_newest_again(self):
         for i, p in enumerate(([2] * 8, [1] * 8, [2] * 8)):
-            self.run_all(now=NOW + i * 13 * 3600, fetch=lambda u, p=p: GUIDES if "academy" in u else stat_api(u, p))
+            self.run_all(now=NOW + i * 13 * 3600, fetch=lambda u, p=p: stat_api(u, p) if "metatft" in u else fetch(u))
         self.assertEqual(self.q("SELECT n FROM latest WHERE source='metatft' AND rank='GOLD' AND kind='item' LIMIT 1"),
                          [(16,)])
 
@@ -188,6 +210,55 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(self.q("SELECT rank, n FROM latest WHERE kind='comp' ORDER BY rank"), [("ALL", 80), ("GOLD", 7)])
         self.assertEqual(self.q("SELECT detail, n FROM latest WHERE kind='comp_day'"), [("2026-12-20", 5)])
         self.assertEqual(self.q("SELECT detail FROM latest WHERE kind='build'"), [("DA_X+DA_Y",)])
+
+    def test_tactics_tools_comps_stay_apart_and_carry_no_names(self):
+        self.run_all()
+        self.assertEqual(self.q("SELECT rank, boards, days, set_number FROM latest_snapshots WHERE dataset='comps' ORDER BY rank"),
+                         [(r, 50_000, 2.0, 19) for r in ("DIAMOND+", "EMERALD+", "MASTER+", "PLATINUM+")])
+        get = lambda kind: self.q("SELECT detail, n, avg, top4, win FROM latest WHERE key='c0TFTSet19' AND kind=? "  # noqa: E731
+                                  "AND rank='EMERALD+' ORDER BY detail", kind)
+        self.assertEqual(get("tt_comp"), [("", 1000, 4.1, 0.58, 0.15)])
+        self.assertEqual(get("tt_comp_emblems"), [("no emblem", 700, 4.3, None, None), ("one emblem", 250, 3.8, None, None)])
+        self.assertEqual([r[1] for r in get("tt_comp_board")], [100, 40])       # the exact repeat is one row
+        self.assertEqual(get("tt_comp_item"), [("DA_U0A19 DA_Hat", 200, 3.9, 0.6, 0.15)])
+        self.assertEqual(get("tt_comp_item_pair"), [("DA_U0A19 DA_Bow+DA_Hat", 80, 3.7, 0.625, 0.25)])
+        self.assertEqual(get("tt_comp_item_count"), [("DA_U0A19 3", 900, 4.0, None, None)])
+        self.assertEqual(self.q("SELECT DISTINCT source FROM latest WHERE kind LIKE 'tt~_%' ESCAPE '~'"), [("tactics.tools",)])
+        kinds = lambda s: {r[0] for r in self.q("SELECT DISTINCT kind FROM latest WHERE source=?", s)}  # noqa: E731
+        self.assertFalse({k for k in kinds("metatft") if k.startswith("tt_")})
+        files = sorted((self.dir / "tactics").iterdir())
+        self.assertEqual([f.name for f in files], [f"comps-{r}.json" for r in ("diamond", "emerald", "master", "platinum")])
+        text = "".join(f.read_text(encoding="utf-8") for f in files)
+        text += "\n".join(sqlite3.connect(collect.path(self.dir)).iterdump())
+        for word in ("Somebody", "topPlayers", "SecretAugment", "augment"):
+            self.assertNotIn(word, text)
+
+    def test_tactics_tools_comps_stop_at_a_refusal_and_keep_the_old_file(self):
+        self.run_all()
+        asked = []
+
+        def refuse(u):
+            if "tft.tools" in u:
+                asked.append(u)
+                raise collect.Stop("HTTP 429")
+            return fetch(u)
+        ok, log = self.run_all(now=NOW + 13 * 3600, fetch=refuse)
+        self.assertFalse(ok)
+        self.assertEqual(len(asked), 1)                                         # the other ranks are not asked
+        self.assertEqual(tactics_comps.load(self.dir, "master")["fetched_at"], NOW)
+        self.assertEqual(self.q("SELECT COUNT(*) FROM latest_snapshots WHERE source='tactics.tools' AND dataset='comps'"),
+                         [(4,)])
+
+    def test_one_broken_tactics_tools_file_does_not_stop_the_others(self):
+        broken = lambda u: {"groups": []} if u.endswith("/1/latest") else fetch(u)  # noqa: E731
+        ok, log = self.run_all(fetch=broken)
+        self.assertFalse(ok)
+        self.assertIn("diamond (ValueError)", log)
+        self.assertEqual(self.q("SELECT COUNT(*) FROM latest_snapshots WHERE source='tactics.tools' AND dataset='comps'"),
+                         [(3,)])
+        asked = []
+        self.run_all(now=NOW + 2 * 3600, fetch=lambda u: asked.append(u) or fetch(u))
+        self.assertEqual([u for u in asked if "tft.tools" in u], [tactics_comps.URL.format(rank=1)])  # only the missing one
 
     def test_riot_sample(self):
         made = []

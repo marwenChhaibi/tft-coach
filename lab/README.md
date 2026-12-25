@@ -22,6 +22,7 @@ docker run --rm --network none -v "${PWD}/data:/data" tft-lab python -m tftlab.t
 | `madeup_spots.py` | Made-up games with a known effect, to prove `samespot.py` finds it and nothing else |
 | `strength.py` | Board strength from fights: which board wins, and why |
 | `stage1.py` | Learns the fight explainer and the place model on older open games, judges both on later ones against marks fixed beforehand, and leaves a trace of every run in `data/lab/stage1/runs.jsonl` |
+| `stage1b.py` | Version 2 of the fight explainer: whole boards only, "not known" for the rest. `freeze`, `count`, `list`, then one `judge`, ever. Its pass marks and the number of fights to wait for stand at the top |
 | `daily.py` | One `fights fetch` a day from 26 December, ends by itself on 10 January 2027. Needs a written `go`; `status` says why it is off |
 | `table.py` | Counts all of it, for the plan's data table |
 

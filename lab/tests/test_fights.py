@@ -3,8 +3,9 @@ import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
+from unittest import mock
 
-from tftcoach import challengers
+from tftcoach import challengers, metatft
 from tftlab import fights, names
 
 NOW = 1798000000.0
@@ -78,6 +79,111 @@ class Fetch(unittest.TestCase):
             self.assertEqual(self.fetch(get), 0)
             self.assertEqual(len(self.asked), 1)
 
+    def record(self, what):
+        return [e for e in challengers.read_record(self.d) if e["what"] == what]
+
+    def why(self):
+        return self.record("finish")[-1]["why"]
+
+    def test_the_record_says_how_the_run_ended(self):
+        def limited(u):
+            raise challengers.RateLimited(u, 900)
+        def offline(u):
+            raise OSError("no network")
+        def no(u):
+            raise refused(403)
+        def broken(u):
+            raise refused(500)
+        for get, n, want in ((offline, None, "offline"), (offline, 2, "offline"), (limited, None, "rate limit"), (no, None, "refused"),
+                             (broken, None, "failures in a row"), (lambda u: recording(), 3, "only a part was asked for"),
+                             (lambda u: recording(), None, "complete")):
+            self.fetch(get, n)
+            self.assertEqual(self.why(), want)
+        self.assertEqual({e["job"] for e in self.record("finish")}, {"fights"})
+        self.assertEqual({e["id"]: e["ended"] for e in self.record("got")}, {f"g{i}": NOW for i in range(20)})
+
+    def test_a_crashed_run_leaves_no_finish(self):
+        def stop(u):
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.fetch(stop)
+        self.assertEqual((len(self.record("start")), self.record("finish")), (1, []))
+
+    def test_lost_games_come_last_and_never_stop_a_run(self):
+        def gone(u):
+            if int(u.rsplit("/")[-1]) < 15:
+                raise refused(404)
+            return recording()
+        # refused(404) is an ordinary failure: many in a row stop the first run, later ones ask for the others first
+        for _ in range(15):
+            self.fetch(gone)
+            if self.why() == "complete":
+                break
+        self.assertEqual(self.why(), "complete")
+        self.fetch(gone)
+        self.assertEqual((self.why(), len(self.asked)), ("complete", 15), "every lost one is asked for once more")
+        self.assertEqual(len(fights.lost(challengers.read_record(self.d))), 15)
+        def limited(u):
+            raise challengers.RateLimited(u, 900)
+        self.fetch(limited)
+        self.assertEqual((self.why(), len(self.asked)), ("complete", 1), "stops asking, yet nothing else was left")
+        self.fetch(lambda u: recording())
+        self.assertEqual(len(fights.read_all(self.d, "challengers")), 20, "one that comes back is taken")
+
+    def test_a_lost_game_that_only_times_out_leaves_the_run_complete(self):
+        self.urls(1)
+        def gone(u):
+            raise refused(404)
+        def offline(u):
+            raise OSError("timed out")
+        self.fetch(gone)
+        self.fetch(offline)
+        self.assertEqual((self.why(), len(self.asked)), ("complete", 1))
+        self.urls(2)
+        self.fetch(offline)
+        self.assertEqual(self.why(), "offline", "g1 was never settled")
+
+    def test_an_answer_counts_even_if_the_run_then_crashed(self):
+        self.urls(3)
+        def get(u):
+            if len(self.asked) == 1:
+                raise ValueError("no")          # not an answer
+            if len(self.asked) == 2:
+                return recording()
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.fetch(get)
+        self.assertEqual(len(fights.failures(challengers.read_record(self.d))), 1)
+
+    def test_an_address_only_the_record_still_holds(self):
+        rec = challengers.Record(self.d, "games", NOW - 9, lambda *_: None)
+        rec.game("old", "http://x/old", NOW - 99)
+        self.fetch(lambda u: recording())
+        self.assertIn("http://x/old", self.asked)
+
+    def test_a_file_that_cannot_be_read_yet_counts_as_downloaded(self):
+        self.urls(1)
+        with mock.patch.object(fights, "compact", side_effect=KeyError("x")):
+            self.assertEqual(self.fetch(lambda u: recording()), 0)
+        events = challengers.read_record(self.d)
+        self.assertEqual((self.why(), self.record("failed")), ("complete", []))
+        self.assertTrue(fights.downloaded(self.d, events)("g0"))
+        self.assertEqual(self.fetch(lambda u: self.fail("asked")), 1, "read from disk once the code can")
+
+    def test_a_file_of_no_use_is_written_down(self):
+        self.urls(1)
+        with mock.patch.object(fights, "compact", return_value=None):
+            self.fetch(lambda u: recording())
+        self.assertEqual([e["id"] for e in self.record("unusable")], ["g0"])
+        (self.d / "lab" / "skip.json").unlink()
+        self.fetch(lambda u: self.fail("asked"))
+        self.assertTrue(fights.downloaded(self.d, challengers.read_record(self.d))("g0"))
+
+    def test_an_answer_that_is_no_recording_is_a_failure(self):
+        self.urls(1)
+        self.fetch(lambda u: ["no"])
+        self.assertEqual((len(self.record("failed")), self.why()), (1, "complete"))
+
     def test_stops_at_a_rate_limit(self):
         def get(u):
             raise challengers.RateLimited(u, 900)
@@ -96,6 +202,47 @@ class Fetch(unittest.TestCase):
             raise refused(500)
         self.fetch(never)
         self.assertEqual(len(self.asked), fights.MAX_FAILS)
+
+
+class LeftOver(unittest.TestCase):
+    """MetaTFT leaves the last fight's win chance and traits standing in rounds it did not judge."""
+    KINDS = ["PVP", "PVE", "PVP", "PVP", "PVP", "PVE", "PVP", "PVP", "PVP", "PVP", "PVP"]
+    ODDS = [.6, .6, .6, .4, None, .7, .7, .4, .4, .6, "0.2"]
+    KEPT = [.6, None, None, .4, None, None, None, .4, None, .6, .2]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+        self.g = recording()
+        stages = json.loads(self.g["stage_data"])
+        for s, kind, p in zip(stages, self.KINDS, self.ODDS):
+            s["match_info"]["round_type"]["type"] = kind
+            if p is not None:
+                s["winrate_info"] = {"model_data": {"prediction": p, "player": {"sum_traits": {"A": 2}},
+                                                    "opponent": {"sum_traits": {"B": 3}}}}
+        self.g["stage_data"] = json.dumps(stages)
+        self.who = names.Hasher(self.d)
+
+    def test_a_value_left_over_is_dropped_with_its_traits(self):
+        rounds = fights.compact(self.g, "mine", self.who)["rounds"]
+        self.assertEqual([r["mt"] for r in rounds], self.KEPT)
+        self.assertEqual([(r["tr"], r["op_tr"]) for r in rounds],
+                         [({}, {}) if p is None else ({"A": 2}, {"B": 3}) for p in self.KEPT])
+
+    def test_the_card_and_the_lab_keep_the_same_values(self):
+        t = metatft.to_timeline(dict(self.g, stage_data=json.loads(self.g["stage_data"])))
+        self.assertEqual([r["win_chance"] for r in t["rounds"]], self.KEPT)
+
+    def test_old_files_are_cleaned_once(self):
+        with mock.patch.object(fights, "own_values"):
+            old = fights.compact(self.g, "mine", self.who)
+        self.assertEqual(old["rounds"][1]["mt"], .6)
+        del old["own"]
+        fights.write(self.d, "mine", [old])
+        for _ in range(2):                          # a second pass must change nothing: 0.4 and 0.6 come back later on
+            fights.clean(self.d, log=lambda *_: None)
+            self.assertEqual(fights.read_all(self.d, "mine"), [fights.compact(self.g, "mine", self.who)])
 
 
 class Hashing(unittest.TestCase):

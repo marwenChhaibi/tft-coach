@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import math
 import time
 from pathlib import Path
@@ -115,22 +116,49 @@ def get(data_dir, store, id_):
     raise KeyError(id_)
 
 
-def opened(data_dir, store, who, why, now=time.time):
-    """The LOCKED games of a store. Logged. For the checker, once per finished rule or model."""
+def note(data_dir, store, who, why, games, **more):
+    """One line in the opening log."""
+    line = {"at": time.time(), "store": store, "who": who, "why": why, "games": games, **more}
+    text = json.dumps(line, ensure_ascii=False) + "\n"
+    path = log_path(data_dir)
+    before = path.read_bytes() if path.exists() else b""
+    if before and not before.endswith(b"\n"):               # an earlier line was cut short: do not write on behind it
+        text = "\n" + text
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:                                          # a full disk: no half line, unless another run wrote too
+        after = path.read_bytes() if path.exists() else b""
+        if after != before and after.startswith(before) and text.encode().startswith(after[len(before):]):
+            os.truncate(path, len(before))
+        raise
+
+
+def opened(data_dir, store, who, why, ids=None):
+    """The LOCKED games of a store, or those of them in `ids`. Logged. For the checker, once per finished rule or model."""
     if not (who or "").strip() or not (why or "").strip():
         raise Locked("opening the locked games needs who and why")
-    out = _split(data_dir, store, True)
-    line = {"at": now(), "store": store, "who": who, "why": why, "games": len(out)}
-    with open(log_path(data_dir), "a", encoding="utf-8") as f:
-        f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    out = [g for g in _split(data_dir, store, True) if ids is None or g["id"] in ids]
+    note(data_dir, store, who, why, len(out))
     return out
 
 
 def openings(data_dir):
+    """Every line of the opening log. One cut short (full disk, power failure) stands as an opening without a reason: it
+    was written before any game was handed over, and it must not block the other rules."""
+    out = []
     try:
-        return [json.loads(x) for x in log_path(data_dir).read_text(encoding="utf-8").splitlines() if x]
+        lines = log_path(data_dir).read_text(encoding="utf-8", errors="replace").splitlines()
     except FileNotFoundError:
-        return []
+        return out
+    for x in filter(None, lines):
+        try:
+            out.append(json.loads(x))
+        except ValueError:
+            out.append({"store": None, "who": None, "why": None, "games": None, "cut short": True})
+    return out
 
 
 if __name__ == "__main__":
@@ -142,4 +170,4 @@ if __name__ == "__main__":
     for k, v in parts.items():
         print(f"{k}: {len(v['ids'])} of {v['of']} locked, from "
               + time.strftime("%d %b %Y %H:%M UTC", time.gmtime(v["from"])))
-    print(f"opened {len(openings(a.data))} times")
+    print(f"opened {sum(o.get('locked', True) and not o.get('crashed') for o in openings(a.data))} times")

@@ -7,6 +7,7 @@ again, once per game, and keeps one compact line per game. No names: `player` is
   challengers: python -m tftlab.fights fetch  [--data /data] [--max N]     (network; one request every PAUSE s)
   yours:       python -m tftlab.fights mine   [--data /data] [--metatft /metatft]   (local files, no network)
   old files:   python -m tftlab.fights hash   [--data /data]                 (names -> hashes, once)
+               python -m tftlab.fights clean  [--data /data]                 (drops the left-over values, once)
 
 Each downloaded file is also kept as MetaTFT served it, in data/raw/challengers/<id>.json.gz, so a better reader never
 needs a second download. Those files DO hold player names; the data folder is git-ignored.
@@ -14,7 +15,8 @@ To look at games for a rule or a model, use lock.games, not read_all: it leaves 
 
 A line: {id, src, player, place, ended, set, rounds: [{r, kind, won, hp0, hp1, lvl, gold, xp, xpm, rolls,
 me: [[unit, stars, [items]]], op: [...], op_lvl, op_hp, others: [[hp, level]], bench, spare, tr, op_tr, mt}]}
-`mt` is MetaTFT's own win chance for that fight, kept only as something to compare against.
+`mt` is MetaTFT's own win chance for that fight; `tr` and `op_tr` are the traits it judged. In rounds it did not judge,
+MetaTFT leaves all three standing from an earlier fight: such values are dropped here (own_values).
 """
 from __future__ import annotations
 
@@ -23,7 +25,6 @@ import gzip
 import json
 import random
 import time
-import urllib.error
 from pathlib import Path
 
 from tftcoach import challengers, metatft
@@ -34,6 +35,8 @@ PAUSE = 3.0          # slower than the other jobs (2 s): this one asks for many 
 SAVE_EVERY = 25
 REFUSED = (401, 403, 451)  # the site says no: stop, never work around it
 MAX_FAILS = 5        # failures in a row before the run stops
+GONE = (404, 410)     # the site says the file no longer exists
+LOST_DAYS = 3         # or its download failed on this many different UTC days: the game counts as permanently missing
 
 
 def path(data_dir, src):
@@ -109,6 +112,35 @@ def _units(board):
             for u in board or [] if isinstance(u, dict) and u.get("unit")]
 
 
+def own_values(rounds):
+    """Drop what MetaTFT left standing from an earlier fight, in place. The same test as metatft.to_timeline: a win
+    chance counts only in a fight against a player, and only when it differs from the last one seen in any round.
+    Returns the number of rounds changed. Run it once per game: the first pass removes what a second one compares with.
+    """
+    last, dropped = None, 0
+    for r in rounds:
+        chance = r["mt"]
+        if chance is not None and (r["kind"] != "PVP" or chance == last):
+            r["mt"], r["tr"], r["op_tr"] = None, {}, {}
+            dropped += 1
+        last = last if chance is None else chance
+    return dropped
+
+
+def clean(data_dir, log=print):
+    """Drop the left-over values from games written before compact() did it. A game says `own` once it is done."""
+    for src in ("mine", "challengers"):
+        games = read_all(data_dir, src)
+        old = [g for g in games if not g.get("own")]
+        dropped = 0
+        for g in old:
+            dropped += own_values(g["rounds"])
+            g["own"] = 1
+        if old:
+            write(data_dir, src, games)
+        log(f"fights: {src}: {dropped} left-over win chances dropped in {len(old)} of {len(games)} games")
+
+
 def compact(g, src, who, uid=None):
     """One raw MetaTFT recording -> one line, or None when it is not a usable ranked game. who: names.Hasher"""
     if str(g.get("queue_id")) != metatft.RANKED:
@@ -143,9 +175,43 @@ def compact(g, src, who, uid=None):
             "spare": [list(x) for x in r["bench_items"] or []],
             "tr": (md.get("player") or {}).get("sum_traits") or {},
             "op_tr": (md.get("opponent") or {}).get("sum_traits") or {},
-            "mt": md.get("prediction")})
+            "mt": metatft._num(md.get("prediction"))})
+    own_values(rounds)
     return {"id": uid or t["match_id"], "src": src, "player": who(t["me"]), "place": t["placement"],
-            "ended": t["ended_at"], "set": t["set"], "rounds": rounds}
+            "ended": t["ended_at"], "set": t["set"], "own": 1, "rounds": rounds}
+
+
+def failures(events):
+    """{id: (the UTC days on which its download failed, the site said it is gone)} from challengers.read_record.
+
+    A run in which no request got an answer was offline: it says nothing about its games, crashed or not.
+    """
+    heard = challengers.heard(events)
+    out = {}
+    for e in events:
+        if e["what"] == "failed" and (e["job"], e["run"]) in heard:
+            days, gone = out.get(e["id"], (set(), False))
+            out[e["id"]] = days | {int(e["t"] // 86400)}, gone or e["code"] in GONE
+    return out
+
+
+def lost(events):
+    """The games that count as permanently missing, unless their file is here after all."""
+    return {i for i, (days, gone) in failures(events).items() if gone or len(days) >= LOST_DAYS}
+
+
+def _skipped(data_dir):
+    try:
+        return set(json.loads((Path(data_dir) / "lab" / "skip.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return set()
+
+
+def downloaded(data_dir, events):
+    """A test for "the file of this game is here", or was and turned out to be of no use."""
+    ids = {g["id"] for g in read_all(data_dir, "challengers")} | _skipped(data_dir)
+    ids |= {e["id"] for e in events if e["what"] == "unusable"}
+    return lambda uid: uid in ids or raw_path(data_dir, uid).exists()
 
 
 def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.sleep, log=print, now=time.time):
@@ -153,64 +219,84 @@ def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.
 
     Stops at the first refusal (REFUSED), at a rate limit that outlasts the retries, or after MAX_FAILS failures in
     a row. Safe to stop and start again: a file already kept is read from disk, not asked for again.
+    Games that count as lost are asked for once more after all the others; whatever happens there, the run is complete.
+    Start, end and every failure go to the lasting record (challengers.Record, job "fights").
     """
     try:
         urls = json.loads((Path(data_dir) / "challengers" / "boards.json").read_text(encoding="utf-8")).get("url") or {}
     except (OSError, ValueError):
         urls = {}
+    events = challengers.read_record(data_dir)
+    urls = {**{e["id"]: e["url"] for e in events if e.get("url")}, **urls}
+    useless = {e["id"] for e in events if e["what"] == "unusable"}
     games = read_all(data_dir, "challengers")          # kept even when L6 drops them: more games, better model
-    marks = Path(data_dir) / "lab" / "skip.json"
-    try:
-        skip = set(json.loads(marks.read_text(encoding="utf-8")))
-    except (OSError, ValueError):
-        skip = set()
+    marks, skip = Path(data_dir) / "lab" / "skip.json", _skipped(data_dir)
     have = {g["id"] for g in games}
     who = names.Hasher(data_dir)
-    want = [u for u in urls if u not in have and u not in skip]
+    want = [u for u in urls if u not in have and u not in skip and u not in useless]
     random.Random(19).shuffle(want)                # a run that stops early still leaves a mix of players
-    want = want[:max_new]
+    last = lost(events)
+    first = [u for u in want if u not in last]
+    want = (first + [u for u in want if u in last])[:max_new]
     log(f"fights: {len(have)} games here, {len(want)} to download")
-    new = fails = 0
+    rec = challengers.Record(data_dir, "fights", now(), log)
+    new = fails = bad = open_ = 0
+    why = "complete" if max_new is None else "only a part was asked for"
     try:
         for i, uid in enumerate(want):
-            g, asked = _read_raw(data_dir, uid), False
+            g, asked, again = _read_raw(data_dir, uid), False, i >= len(first)
             while g is None and now() - ((challengers.load(data_dir).get("_meta") or {}).get("running", 0)) < challengers.RUNNING_H * 3600:
                 log("fights: the challenger download is running; waiting")
                 sleep(60)
-            try:
-                if g is None:
-                    asked = True
-                    g = get(urls[uid])
-                    _keep_raw(data_dir, uid, g)
-                g = compact(g, "challengers", who, uid)
-            except challengers.RateLimited as exc:
-                log(f"fights: MetaTFT rate limit ({exc.wait} s); stopping")
-                break
-            except Exception as exc:                # one bad file must not end the run
-                log(f"  {uid}: failed ({exc!r})")
-                fails += 1
-                if isinstance(exc, urllib.error.HTTPError) and exc.code in REFUSED:
-                    log(f"fights: MetaTFT refused ({exc.code}); stopping")
-                    break
-                if fails >= MAX_FAILS:
-                    log(f"fights: {fails} failures in a row; stopping")
-                    break
-                sleep(pause)
-                continue
-            fails = 0
             if g is None:
-                skip.add(uid)
+                asked = True
+                try:
+                    g = rec.ask(get, urls[uid])
+                    if not isinstance(g, dict):
+                        raise ValueError("not a recording")
+                except challengers.RateLimited as exc:
+                    log(f"fights: MetaTFT rate limit ({exc.wait} s); stopping")
+                    why = why if again else "rate limit"
+                    break
+                except Exception as exc:            # one bad file must not end the run
+                    log(f"  {uid}: failed ({exc!r})")
+                    rec.failed(uid, exc)
+                    fails, bad, open_ = fails + 1, bad + 1, open_ + (not again)
+                    if getattr(exc, "code", None) in REFUSED:
+                        log(f"fights: MetaTFT refused ({exc.code}); stopping")
+                        why = why if again else "refused"
+                        break
+                    if fails >= MAX_FAILS and not again:
+                        log(f"fights: {fails} failures in a row; stopping")
+                        why = "failures in a row" if rec.answered else "offline"
+                        break
+                    sleep(pause)
+                    continue
+                _keep_raw(data_dir, uid, g)
+            fails = 0
+            try:
+                c = compact(g, "challengers", who, uid)
+            except Exception as exc:                # it is here, only not readable yet: tried again from disk next time
+                log(f"  {uid}: could not be read ({type(exc).__name__})")
             else:
-                games.append(g)
-                new += 1
+                if c is None:
+                    skip.add(uid)
+                    rec.add("unusable", id=uid)
+                else:
+                    games.append(c)
+                    new += 1
+                    rec.add("got", id=uid, ended=c["ended"] or None)
             if (i + 1) % SAVE_EVERY == 0:
                 write(data_dir, "challengers", games)
                 log(f"fights: {i + 1}/{len(want)}")
             if asked:
                 sleep(pause)
+        if open_ and not rec.answered:          # a lost game alone, timing out once more, leaves nothing open
+            why = "offline"
     finally:
         write(data_dir, "challengers", games)
         marks.write_text(json.dumps(sorted(skip)), encoding="utf-8")
+    rec.finish(why, new=new, failed=bad)
     log(f"fights: {new} added, {len(games)} in all")
     return new
 
@@ -252,7 +338,7 @@ def mine(data_dir, root, log=print):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=("fetch", "mine", "hash"))
+    ap.add_argument("what", choices=("fetch", "mine", "hash", "clean"))
     ap.add_argument("--data", default="/data")
     ap.add_argument("--metatft", default="/metatft")
     ap.add_argument("--max", type=int)
@@ -261,8 +347,10 @@ def main():
         fetch(a.data, a.max)
     elif a.what == "mine":
         mine(a.data, a.metatft)
-    else:
+    elif a.what == "hash":
         hash_names(a.data)
+    else:
+        clean(a.data)
 
 
 if __name__ == "__main__":

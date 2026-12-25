@@ -16,6 +16,12 @@ docker run --rm --network none -v "${PWD}/data:/data" tft-lab python -m tftlab.t
 | `patches.py` | The dated patch table, and the stamp: patch, period, or uncertain |
 | `stamps.py` | A stamp for every stored game, in `data/lab/stamps.db` |
 | `lock.py` | The newest 20% of games. **Read games through `lock.games`, `lock.matches`**, never the files |
+| `samespot.py` | Tests a rule across games. `count` shows the games per side, `run` runs a rule **once** |
+| `madeup_spots.py` | Made-up games with a known effect, to prove `samespot.py` finds it and nothing else |
 | `table.py` | Counts all of it, for the plan's data table |
+
+In rounds it did not judge, MetaTFT leaves the win chance and the traits of an earlier fight standing. `fights.py` drops
+them (`mt` empty, `tr` and `op_tr` empty), as `tftcoach/metatft.py` does for the card. So an empty trait list next to a full
+board means "not known", not "no traits".
 
 Run the names test after `git add` and before every commit: it reads the files git knows about.

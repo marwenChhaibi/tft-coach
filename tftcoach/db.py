@@ -24,6 +24,9 @@ CREATE INDEX IF NOT EXISTS boards_puuid ON boards(puuid, game_datetime);
 CREATE TABLE IF NOT EXISTS elite(puuid TEXT PRIMARY KEY, tier TEXT, lp INTEGER, updated INTEGER);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 """
+# The ladder sync and the coach write to tft.db side by side: the second one waits this long for the file. sqlite's own
+# 5 seconds stopped a sync half-way ("database is locked").
+WAIT_S = 60
 _JSON_COLS = ("carry_items", "augments", "units", "traits")
 _BOARD_COLS = ("match_id", "puuid", "patch", "set_number", "queue_id", "game_datetime",
                "placement", "level", "gold_left", "last_round", "damage", "carry",
@@ -34,7 +37,7 @@ class DB:
     def __init__(self, path):
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(path))
+        self.conn = sqlite3.connect(str(path), timeout=WAIT_S)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
 

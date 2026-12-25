@@ -209,7 +209,9 @@ class Known(unittest.TestCase):
         self.assertIn("it does not hold in the later half", [v["why"] for v in vs])
 
 
-class Files(unittest.TestCase):
+class Folder(unittest.TestCase):
+    """A made-up data folder and what fills it."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -217,19 +219,12 @@ class Files(unittest.TestCase):
         (self.d / "lab").mkdir()
         raw = json.dumps(madeup_spots.PRICES)
         self.save(samespot.PRICES[0], raw)
-        sha = hashlib.sha256(raw.encode()).hexdigest()[:16]
-        for target, value in (("PRICES", (samespot.PRICES[0], sha)), ("OPEN_SIDE", 20), ("MIN_SIDE", 10)):
-            p = mock.patch.object(samespot, target, value)
-            p.start()
-            self.addCleanup(p.stop)
-        rng = np.random.default_rng(5)
-        self.old = [dict(g, id="old" + g["id"], ended=g["ended"] - 400 * 600) for g in madeup_spots.games(rng, 200, players=20)]
-        self.new = madeup_spots.games(rng, 100, players=20)
-        fights.write(self.d, "challengers", self.old + self.new)
-        fights.write(self.d, "mine", [dict(g, id="my" + g["id"], src="mine") for g in self.old])
-        self.lock(self.old[150]["ended"])
-        self.listed([g["id"] for g in self.old])
-        self.fetched()
+        self.put("PRICES", (samespot.PRICES[0], hashlib.sha256(raw.encode()).hexdigest()[:16]))
+
+    def put(self, target, value):
+        p = mock.patch.object(samespot, target, value)
+        p.start()
+        self.addCleanup(p.stop)
 
     def save(self, name, text):
         (self.d / "lab" / name).write_text(text)
@@ -237,12 +232,10 @@ class Files(unittest.TestCase):
     def listed(self, ids):
         raw = json.dumps(ids)
         self.save("list.json", raw)
-        p = mock.patch.object(samespot, "LIST", ("list.json", hashlib.sha256(raw.encode()).hexdigest()[:16]))
-        p.start()
-        self.addCleanup(p.stop)
+        self.put("LIST", ("list.json", hashlib.sha256(raw.encode()).hexdigest()[:16]))
 
-    def lock(self, start, stores=("challengers", "mine")):
-        locked = {"from": start, "of": 200, "ids": [g["id"] for g in self.old[150:]]}
+    def lock(self, start, stores=("challengers", "mine"), ids=()):
+        locked = {"from": start, "of": 200, "ids": list(ids)}
         lock.path(self.d).write_text(json.dumps({"stores": {s: locked for s in stores}}))
 
     def events(self, job, run, *lines, why="complete", answered=True, **counts):
@@ -274,6 +267,20 @@ class Files(unittest.TestCase):
         """How often the locked games were opened."""
         return sum(o.get("locked", True) and not o.get("crashed") for o in lock.openings(self.d))
 
+
+class Files(Folder):
+    def setUp(self):
+        super().setUp()
+        self.put("OPEN_SIDE", 20)
+        self.put("MIN_SIDE", 10)
+        rng = np.random.default_rng(5)
+        self.old = [dict(g, id="old" + g["id"], ended=g["ended"] - 400 * 600) for g in madeup_spots.games(rng, 200, players=20)]
+        self.new = madeup_spots.games(rng, 100, players=20)
+        fights.write(self.d, "challengers", self.old + self.new)
+        fights.write(self.d, "mine", [dict(g, id="my" + g["id"], src="mine") for g in self.old])
+        self.lock(self.old[150]["ended"], ids=[g["id"] for g in self.old[150:]])
+        self.listed([g["id"] for g in self.old])
+        self.fetched()
 
     def go(self, step, now=samespot.CLEAN_FROM, **k):
         return samespot.run(self.d, 3, step, "checker", now=lambda: now, **k)
@@ -405,7 +412,7 @@ class Files(unittest.TestCase):
                 self.assertEqual(list(self.d.glob(f"lab/rules/rule3-step{step}.*")), [])
                 self.assertEqual(self.opened(), 0)
                 mine.write_bytes(raw)
-                self.lock(self.old[150]["ended"])
+                self.lock(self.old[150]["ended"], ids=[g["id"] for g in self.old[150:]])
         broken(1)
         (self.d / "kept").rename(samespot.result_path(self.d, 3, 1))
         broken(2)
@@ -750,6 +757,106 @@ class Files(unittest.TestCase):
         self.save(samespot.PRICES[0], "{}")
         with self.assertRaises(ValueError):
             samespot.count(self.d)
+
+
+class EveryRule(Folder):
+    """Each rule from the count to the printed verdict, by the command itself and with the real limits (100 and 30 a
+    side). The planted answers are exact, and step 1 always holds a gap of zero, so old games in step 2 would show."""
+
+    def command(self, *words):
+        with redirect_stdout(io.StringIO()) as text, mock.patch("sys.argv", ["x", *words, "--data", str(self.d)]):
+            samespot.main()
+        return text.getvalue().splitlines()
+
+    def fill(self, n, gap, **k):
+        old, _ = madeup_spots.planted(n, 0, start=samespot.CLEAN_FROM - 500 * 600, tag="old", seed=1)
+        self.new, self.count = madeup_spots.planted(n, gap, **k)
+        fights.write(self.d, "challengers", old + self.new)
+        mine, _ = madeup_spots.planted(n, 1, start=samespot.CLEAN_FROM - 500 * 600, tag="my", seed=2)
+        fights.write(self.d, "mine", [dict(g, src="mine") for g in mine])
+        self.lock(samespot.CLEAN_FROM)
+        self.listed([g["id"] for g in old])
+        self.fetched()
+
+    def shown(self, n, a, b):
+        lines = self.command("count")
+        self.assertEqual(lines[0], f"clean challenger games: {len(self.new)}")
+        self.assertEqual(lines[n], f"rule {n}, {samespot.RULES[n]['name']}: A {a}, B {b}")
+
+    def through(self, n, gap, verdict, last=()):
+        """Both steps of rule n. Returns the saved result of step 2."""
+        name, (a, b) = samespot.RULES[n]["name"], (list(self.count.values()).count(s) for s in "AB")
+        if not last:
+            self.shown(n, a, b)
+        run = "run", "--rule", str(n), "--who", "checker", "--step"
+        one = self.command(*run, "1")
+        self.assertEqual(one[0], f"rule {n}, {name}, step 1: can't say yet (a range includes zero)")
+        self.assertIn("all games: gap +0.00, ", one[1])
+        self.assertIn("games A 180 / B 180", one[1])
+        self.assertEqual(self.opened(), 0, "step 1 opens nothing")
+        if last:
+            with self.assertRaisesRegex(lock.Locked, "and needs 100"):
+                self.command(*run, "2")
+
+        two = self.command(*run, "2", *last)
+        res = json.loads(samespot.result_path(self.d, n, 2).read_text())
+        self.assertEqual(two, samespot.report(res), "what is printed is what is saved")
+        self.assertEqual(two[0], f"rule {n}, {name}, step 2: {verdict}")
+        line = next(x for x in two if x.startswith("all games: "))
+        self.assertTrue(line.startswith(f"all games: gap {gap:+.2f}, range by lobby ") and line.endswith(f"games A {a} / B {b}"), line)
+        self.assertEqual((res["rule"], res["step"], res["who"]), (n, 2, "checker"))
+        self.assertEqual((res["result"]["gap"], res["result"]["A"], res["result"]["B"]), (gap, a, b))
+        self.assertEqual(sorted(res["used"]), sorted(self.count), "the games that count, and no other")
+        self.assertEqual(res["games"], sorted(g["id"] for g in self.new))
+        early = ["earlier health"] * (n != 1)
+        self.assertEqual(list(res["checks"]), ["same boards, " + k for k in (("two_stars", "gold") if n == 1 else ("two_stars",))] + early)
+        self.assertTrue(next(x for x in two if x.startswith("beside it, not part of the verdict")).split("gap ")[1].startswith("+1.00"))
+        self.assertEqual({c["gap"] for c in res["checks"].values()}, {0})
+        self.assertEqual(set(res["passed"].values()), {True})
+
+        opened = [o for o in lock.openings(self.d) if o.get("locked", True)]
+        self.assertEqual([(o["why"], o["who"], o["games"]) for o in opened], [(f"rule {n}, step 2", "checker", len(self.new))])
+        with self.assertRaisesRegex(lock.Locked, "already"):
+            self.command(*run, "2", *last)
+        self.assertEqual(self.opened(), 1, "one try, one opening")
+        return res
+
+    def test_a_planted_gap(self):
+        for n in samespot.RULES:
+            with self.subTest(rule=n):
+                self.setUp()
+                self.fill(n, -1)
+                res = self.through(n, -1, "confirmed (A finished better)")
+                self.assertLess(max(res["result"][u][1] for u in ("lobby", "player")), 0)
+
+    def test_the_other_way_round(self):
+        for n in samespot.RULES:
+            with self.subTest(rule=n):
+                self.setUp()
+                self.fill(n, 1)
+                self.through(n, 1, "rejected (B finished better)")
+
+    def test_no_gap(self):
+        for n in samespot.RULES:
+            with self.subTest(rule=n):
+                self.setUp()
+                self.fill(n, 0)
+                self.through(n, 0, "can't say yet (a range includes zero)")
+
+    def test_the_last_count(self):
+        """72 a side is too few before 5 January. Then the rule opens, and only the games of the last list count."""
+        for n in samespot.RULES:
+            for gap, verdict in ((-1, "confirmed (A finished better)"), (0, "can't say yet (a range includes zero)")):
+                with self.subTest(rule=n, gap=gap):
+                    self.setUp()
+                    self.fill(n, gap, blocks=(3, 1))
+                    self.refreshed(*self.known(self.new))
+                    late = [dict(g, id="late" + g["id"], place=8.0) for g in self.new if self.count.get(g["id"]) == "A"][:9]
+                    self.new += late                         # clean games that came after the list was fixed
+                    fights.write(self.d, "challengers", [*fights.read_all(self.d, "challengers"), *late])
+                    self.shown(n, 72 + 9, 72)
+                    res = self.through(n, gap, verdict, last=["--last"])
+                    self.assertEqual((res["recordings"]["listed"], res["recordings"]["missing"]), (len(self.new) - 9, []))
 
 
 if __name__ == "__main__":

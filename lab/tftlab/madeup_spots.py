@@ -2,8 +2,9 @@
 
     python -m tftlab.madeup_spots CASE [--games 400] [--runs 200] [--seed 0]     (one line; run cases side by side)
 
-Every game stands in the spot of rule 3 (level 6 and 50+ gold at 3-3): A buys level 7 at 3-5, B stays 6.
+The CASES stand in the spot of rule 3 (level 6 and 50+ gold at 3-3): A buys level 7 at 3-5, B stays 6.
 `gap` is the planted answer: A's place is the place the game would have had anyway, plus `gap`, exactly.
+`planted` makes games for each of the five rules, to take a rule through both steps (tests, `EveryRule`).
 """
 from __future__ import annotations
 
@@ -63,6 +64,74 @@ def test_one(gs, n=3, step=2):
     place = {g["id"]: g["place"] for g in gs}
     rs = samespot.rows(gs, samespot.RULES[n], PRICES, samespot.lobbies(gs))
     return samespot.verdict([dict(r, place=place[r["id"]]) for r in rs], samespot.RULES[n], step)
+
+
+# ---- every rule, with an exact answer ------------------------------------------------------------------------------
+
+def spot(n, a, x, y, j):
+    """The rounds of a game that enters rule n. a: choice A. x, y: which of the rule's groups. j varies what may vary."""
+    hp, early = (50 if x else 90), 95 + j % 5
+    board = [("DA_Four", 2, [])] * (1 + j % 2) + [("DA_Three", 1, [])] * 2
+    if n == 1:                                               # groups: a two-star or none, 5+ gold or less
+        return [round_("1-4", 3, 100, 100, j % 5 + 5 * y, 0, 6, me=board if x else board[-2:]),
+                round_("2-1", 3 if a else 4 + j % 2, 100, 100)]
+    if n == 2:                                               # groups: four health bands; 12 to level, 10 or more left
+        return [round_("2-6", 5, early, early), round_("3-1", 5, early, hp - 20 * y, 16 + j % 5, 6, 20, me=board),
+                round_("3-2", 6 if a else 5, 90, 90)]
+    if n == 3:
+        return [round_("3-1", 6, early, early), round_("3-3", 6, early, hp, 50 + 10 * y + j % 5, 10, me=board),
+                round_("3-5", 7 if a else 6, 90, 90)]
+    # rules 4 and 5: 28 to level, 10 or more left, or 30 or more
+    after = round_("4-2", 8 if a else 7, 90, 90, rolls=j % 7) if n == 4 else \
+        round_("4-2", 8, 90, 90, rolls=4 + j % 3 if a else j % 3)
+    return [round_("3-6", 7, early, early), round_("4-1", 7, early, hp, 30 + 20 * y + j % 5, 20, 48, me=board), after]
+
+
+def outsiders(n, a, j):
+    """{why: rounds} of games that must stay out of rule n, each one step away from entering."""
+    def but(i=-2, **k):
+        rounds = spot(n, a, 0, 0, j)
+        rounds[i].update(k)
+        return rounds
+    out = {"reroll": but(me=[["DA_Three", 2, []]] * 2), "no gold": but(gold=None), "no board": but(me=[]),
+           "another level": but(lvl=spot(n, a, 0, 0, j)[-2]["lvl"] + 1)}
+    if n == 5:
+        out["three rolls"] = but(-1, rolls=3)
+        out["not level 8"] = but(-1, lvl=7)
+    else:
+        out["free level"] = but(xp=spot(n, a, 0, 0, j)[-2]["xpm"] - 2)
+    if n != 1:
+        out["too little gold"] = but(gold=49 if n == 3 else 15 if n == 2 else 29)
+    if n > 2:
+        out["only A in the group"] = [dict(r, hp1=30) if i == 1 else r for i, r in enumerate(spot(n, True, 0, 0, j))]
+    return out
+
+
+def planted(n, gap, blocks=(8, 2), start=START, tag="", seed=0):
+    """Games for rule n whose answer is exactly `gap`, whatever the seed: (the games, {id: side} of those that count).
+
+    In every group both sides hold the same games, but for `gap` places, and one side holds them `blocks[0]` times,
+    the other `blocks[1]` times. Groups with many A are games that end well anyway, so the plain means mislead.
+    The outsiders finished 8th with A and 1st with B: let a kind of them in, and the answer is no longer `gap`.
+    """
+    rng, made = np.random.default_rng(seed), []
+    for x in (0, 1):
+        for y in (0, 1):
+            for a in (True, False):
+                for j in range(9 * blocks[a == (x != y)]):
+                    made.append(("in", a, spot(n, a, x, y, j), (2 if x == y else 5) + j % 3 + gap * a))
+    for a in (True, False):
+        for j in range(5):
+            made += [(why, a, rounds, 8 if a else 1) for why, rounds in outsiders(n, a, j).items()]
+    out, count = [], {}
+    for i, k in enumerate(rng.permutation(len(made))):
+        why, a, rounds, place = made[k]
+        g = {"id": f"{tag}g{i:05d}", "src": "challengers", "player": f"p_{int(rng.integers(60)):012x}",
+             "ended": start + i * 600 - 570 * (i % 2), "place": float(place), "set": "TFTSet19", "rounds": rounds}
+        out.append(g)                                        # every second game shares the lobby of the one before
+        if why == "in":
+            count[g["id"]] = "A" if a else "B"
+    return out, count
 
 
 def main():

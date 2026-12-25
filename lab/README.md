@@ -30,6 +30,8 @@ Every container gets `--memory`: 2g for tests and scripts, 4g at most for a trai
 | `shop_check.py` | Compares `shop.py` with recorded open games. Run it again after a patch |
 | `comp.py` | Does a comp work? Asked of real games, with how sure it is, or "can't say yet". `ask` answers, `grade` shows how often its own ranges held |
 | `leads.py` | Comps worth a second look: a list fixed on 25 December 2026, judged once on games nobody had seen. `scan` finds candidates, `count` shows only how many games there are |
+| `fightmix.py` | Who wins a fight between two boards: a fight simulator and version 2 together. The simulators stay outside this repo. Not proven until its judging |
+| `mixjudge.py` | The single judging of `fightmix.py`, in the same opening as version 2: run this one, not `stage1b judge`, or the only opening is used up without the mix |
 | `season.py` | Plays a game forward from a real spot: gold, shops, units, items, fights, health. `check` compares it with real games. Not proven: it failed its first check by one number |
 | `blocks.py` | Long work in small saved blocks: stopped at any moment, it goes on later with the same result. `scripts/idle.ps1` runs such work only while the PC is free |
 | `table.py` | Counts all of it, for the plan's data table |

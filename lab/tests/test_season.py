@@ -1,7 +1,9 @@
 """The game loop on made-up games, where every number can be worked out by hand."""
 import collections
 import random
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from tftlab import season, shop
@@ -231,6 +233,87 @@ class Check(unittest.TestCase):
             games.append({"rounds": [{"me": [[u, 1, []] for u in on], "tr": {"All": 4, **({"T": n} if n else {})}}]})
         table = season.trait_table(games)
         self.assertEqual([u for u in table if "T" in table[u]], UNITS[:3])
+
+
+def ends(i, held, last, ended, level=6, gold=20):
+    """A game that holds `held` at 3-2 and ends on `last` at 3-3."""
+    return {"id": i, "ended": ended, "place": 4, "rounds": [
+        round_("3-2", held, lvl=5, gold=50), round_("3-3", last, lvl=level, gold=gold)]}
+
+
+class NoHindsight(unittest.TestCase):
+    A, B, C, D = UNITS[:4]
+    FAR = 10 * 3600
+
+    def past(self, *games):
+        return season.Past(games, PRICE, "3-2")
+
+    def test_the_plan_comes_from_games_that_held_the_same(self):
+        a, b, c, d = self.A, self.B, self.C, self.D
+        games = [ends(f"x{i}", [[a, 2, ["DA_Bow"]]], [[c, 2, ["DA_Bow"]]], i * self.FAR, 7, 10) for i in range(10)]
+        games += [ends(f"y{i}", [[b, 2, []]], [[d, 3, []]], (20 + i) * self.FAR) for i in range(10)]
+        me = season.start_of(ends("me", [[a, 1, []]], [[d, 3, []]], 50 * self.FAR), "3-2")
+        plan = self.past(*games).plan(me)
+        self.assertEqual(plan["want"], {c: [2, ["DA_Bow"]]})
+        self.assertEqual((plan["level"]["3-3"], plan["keep"]["3-3"], plan["keep"]["7-1"]), (7, 10, season.LATE))
+        self.assertEqual(plan["fixed"], [])
+
+    def test_the_own_game_and_its_lobby_are_never_used(self):
+        a = self.A
+        near = season.stage1.GAP
+        games = [ends(i, [[a, 1, []]], [[a, 1, []]], t) for i, t in (("me", 0), ("mate", near), ("before", -near), ("far", near + 1))]
+        me = season.start_of(games[0], "3-2")
+        self.assertEqual([x["id"] for _, x in self.past(*games).alike(me)], ["far"])
+
+    def test_the_own_later_rounds_change_nothing(self):
+        a, b, c, d = self.A, self.B, self.C, self.D
+        others = [ends(f"x{i}", [[a, 1, []]], [[b, 1, []]], (i + 1) * self.FAR) for i in range(3)]
+        plans = []
+        for last, gold in (([[c, 3, []]], 0), ([[d, 1, []]], 90)):
+            me = ends("me", [[a, 1, []]], last, 0, gold=gold)
+            plans.append(self.past(me, *others).plan(season.start_of(me, "3-2")))
+        self.assertEqual(*plans)
+
+    def test_bench_and_finished_items_count(self):
+        a, b, c = self.A, self.B, self.C
+        games = [ends("bench", [[a, 1, []], [b, 1, []]], [[b, 1, []]], self.FAR),
+                 ends("item", [[a, 1, ["DA_Bow"]]], [[c, 1, []]], 2 * self.FAR)]
+        me = {"id": "me", "ended": 0, "round": round_("3-2", [[a, 1, []]], bench=[[b, 1]])}
+        self.assertEqual(self.past(*games).alike(me)[0][1]["id"], "bench")
+        me["round"] = round_("3-2", [[a, 1, ["DA_Bow"]]])
+        self.assertEqual(self.past(*games).alike(me)[0][1]["id"], "item")
+
+    def test_blend_takes_the_usual_board(self):
+        a, b, c = self.A, self.B, self.C
+        rows = [{"want": w, "level": lv, "keep": k} for w, lv, k in (
+            ({a: [2, ["DA_Bow", "DA_Bow"]], b: [1, []]}, {"3-3": 7, "3-4": 7}, {"3-3": 0, "3-4": 5}),
+            ({a: [3, ["DA_Bow", "DA_Bow"]], b: [2, []]}, {"3-3": 7}, {"3-3": 30}),
+            ({a: [2, ["DA_Sword"]], c: [2, []]}, {"3-3": 6, "3-4": 6}, {"3-3": 20, "3-4": 5}))]
+        plan = season.blend([(1, x) for x in rows])
+        self.assertEqual(plan["want"], {a: [2, ["DA_Bow", "DA_Bow"]], b: [1, []]})
+        self.assertEqual((plan["level"]["3-3"], plan["level"]["3-4"]), (7, 7))              # never down again
+        self.assertEqual((plan["keep"]["3-3"], plan["keep"]["3-4"]), (20, 5))
+
+
+class Report(unittest.TestCase):
+    def test_groups_by_the_real_last_board(self):
+        a = UNITS[0]
+        real = [dict(ends("x", [[a, 1, []]], [[a, 3, []]], 0), place=1), dict(ends("y", [[a, 3, []]], [[a, 2, []]], 0), place=5),
+                dict(ends("z", [[a, 3, []]], [["DA_Dummy", 3, []]], 0), place=7)]                # no shop sells that one
+        sims = [SimpleNamespace(place=p, log=[]) for p in (2, 4, 6, 6, 8, 8)]
+        got = season.parts(real, sims, 2, PRICE, ["3-3"])
+        self.assertEqual([x[1:4] for x in got], [(1, 1, 3), (2, 6, 7)])
+
+    def test_the_list_of_games_is_made_once_and_new_games_do_not_enter(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "lab").mkdir()
+            games = [game(i) for i in range(8)]
+            self.assertRaises(SystemExit, season.older, d, games)
+            season.make_list(d, games)
+            self.assertRaises(FileExistsError, season.make_list, d, games)
+            more = [dict(game(9), ended=-1), *games]
+            self.assertEqual([[g["id"] for g in x] for x in season.older(d, more)], [["g0", "g1"], ["g2", "g3"]])
+            self.assertRaises(SystemExit, season.older, d, games[1:])
 
 
 if __name__ == "__main__":

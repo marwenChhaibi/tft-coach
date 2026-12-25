@@ -1,10 +1,13 @@
 """Play a game forward from a real spot: gold, experience, shops, units, items, fights and health, round by round.
 
-    python -m tftlab.season check [--at 3-2] [--games 200] [--times 4]
+    python -m tftlab.season list                       (once: which games are the older half; refuses to replace the list)
+    python -m tftlab.season check [--at 3-2] [--times 6] [--plan now|start] [--draw 19]
 
-`check` starts from real challenger spots, levels when that player did and rolls down to the gold they kept, and compares
-gold, level, health, board, rolls and places with what really happened. NOT PROVEN: until that check and the fight check both
-pass, nothing from here is advice.
+`check` starts from real challenger spots and compares gold, level, health, board, rolls and places with what really happened.
+It uses the older half of the games only. The later half was judged once and is not to be judged again.
+`--plan now` levels when that player did, rolls down to the gold they kept and wants their last board: that is hindsight.
+`--plan start` knows only what was held at the start: units, levels and gold come from similar games (`Past`).
+NOT PROVEN: until that check and the fight check both pass, nothing from here is advice.
 
 What is exact: income, interest, streaks, experience and shop odds (`shop.py`). What is taken from recorded games: loot and other
 extra gold, how many items come in, the seven rivals (whole games of recorded players, own boards only), health lost.
@@ -18,19 +21,24 @@ from __future__ import annotations
 
 import argparse
 import collections
+import json
+import math
 import random
 import statistics
+from pathlib import Path
 
 import numpy as np
 
-from . import costs, lock, shop, strength
+from . import costs, lock, shop, stage1, strength
 
 PERIOD = "19.2b"
 WANTED = .2              # points a unit of the plan gets on top when the player chooses whom to field
 GAIN = 0.0               # a unit outside the plan is bought when, with two stars, it would add more points than this
 WORST = 30               # more health than this in one defeat is a recording that ends the game, not a fight
 LATE = 10                # gold a player keeps once the recorded game is over
-SHOWN = ("gold", "lvl", "hp0", "board", "rolls")
+ALIKE = 10               # similar games a plan is made of
+ITEMS = .3               # what the same finished items count for, next to the same units, when games are compared
+SHOWN = ("gold", "lvl", "hp0", "board", "rolls", "third")
 JUDGED = ("gold", "lvl", "hp0")     # these three decide: the average gap, at every round up to UNTIL, is at most PART of the
 PART, UNTIL = .25, "6-1"            # distance between the real 10% and 90% (at least 1)
 
@@ -369,7 +377,7 @@ class Season:
 
     def note(self):
         self.log.append({"r": self.label, "gold": self.gold, "lvl": self.level, "hp0": self.hp, "rolls": self.rolls,
-                         "board": value(self.board_, self.w.price)})
+                         "board": value(self.board_, self.w.price), "third": third(self.board_, self.w.price)})
 
     def after(self, chance, lost):
         """The fight is over. -> won"""
@@ -470,7 +478,7 @@ def start_of(game, at):
     streak = 0
     for r in game["rounds"]:
         if r["r"] == at:
-            return {"id": game["id"], "round": r, "streak": streak} if known(r) else None
+            return {"id": game["id"], "ended": game["ended"], "round": r, "streak": streak} if known(r) else None
         if r["kind"] == "PVP" and r["won"] is not None:
             streak = next_streak(streak, r["won"])
     return None
@@ -489,6 +497,71 @@ def same_choices(game, price):
             "keep": {**dict.fromkeys(rounds, LATE), **{r["r"]: r["gold"] for r in rs}}}
 
 
+def normed(counts):
+    size = math.sqrt(sum(v * v for v in counts.values())) or 1
+    return {k: v / size for k, v in counts.items()}
+
+
+class Past:
+    """Plans without hindsight: from what is held at the start, and what other games that held much the same there ended on."""
+
+    def __init__(self, games, price, at):
+        self.price, self.rows = price, []
+        for g in games:
+            s = start_of(g, at)
+            if s:
+                p = same_choices(g, price)
+                there = {r["r"] for r in g["rounds"] if real_round(r["r"]) and known(r)}
+                self.rows.append({"id": g["id"], "ended": g["ended"], "held": self.held(s["round"]), "want": p["want"],
+                                  "level": p["level"], "keep": {k: v for k, v in p["keep"].items() if k in there}})
+
+    def held(self, r):
+        units = normed({u: math.sqrt(n) for u, n in copies(r["me"] + r["bench"], self.price).items()})
+        items = normed(collections.Counter(whole([i for u in r["me"] for i in u[2]])))
+        return units, items
+
+    def others(self, start):
+        """Every game but this one and its lobby: whoever sat in it, their game ended within the hour."""
+        return [x for x in self.rows if x["id"] != start["id"] and abs(x["ended"] - start["ended"]) > stage1.GAP]
+
+    def alike(self, start):
+        """[(how alike, game)], the most alike first."""
+        mine = self.held(start["round"])
+
+        def near(x):
+            return sum(w * sum(v * b.get(k, 0) for k, v in a.items()) for w, a, b in zip((1, ITEMS), mine, x["held"]))
+        return sorted(((near(x), x) for x in self.others(start)), key=lambda y: (-y[0], y[1]["id"]))[:ALIKE]
+
+    def plan(self, start, some=None):
+        return blend(some or self.alike(start))
+
+
+def blend(some):
+    """One plan from several games, [(weight, game)]: the units most of them ended on, as many as they had, each with its usual
+    stars and items, and the middle level and gold at every round."""
+    votes, seen = collections.Counter(), collections.defaultdict(list)
+    for w, x in some:
+        for u, v in x["want"].items():
+            votes[u] += w
+            seen[u].append(v)
+    size = round(statistics.mean(len(x["want"]) for _, x in some))
+    want = {}
+    for u in sorted(votes, key=lambda u: (-votes[u], u))[:size]:
+        n, items = len(seen[u]), collections.Counter()
+        for _, its in seen[u]:
+            items.update({(i, k) for i, m in collections.Counter(its).items() for k in range(m)})
+        most = sorted((x for x in items if 2 * items[x] >= n), key=lambda x: (-items[x], x))
+        want[u] = [int(statistics.median_low(v[0] for v in seen[u])), [i for i, _ in most[:3]]]
+    rounds, level, top = [f"{s}-{k}" for s in range(2, 9) for k in range(1, 8)], {}, 0
+    keep = dict.fromkeys(rounds, LATE)
+    for k in rounds:
+        lv = [x["level"][k] for _, x in some if k in x["level"]]
+        if lv:
+            top = level[k] = max(top, statistics.median_low(lv))
+            keep[k] = statistics.median_low(x["keep"][k] for _, x in some if k in x["keep"])
+    return {"want": want, "fixed": [], "level": level, "rolls": dict.fromkeys(rounds, 99), "keep": keep}
+
+
 def middle(v):
     return statistics.quantiles(v, n=10)[::4]          # 10%, half, 90%
 
@@ -497,7 +570,7 @@ def compare(real, sims, price, labels):
     """{round: {what: (real 10/50/90%, simulated 10/50/90%, average gap)}} over the players still in the game."""
     out = {}
     for k in labels:
-        a = [dict(r, board=value(r["me"], price)) for g in real for r in g["rounds"] if r["r"] == k and known(r)]
+        a = [dict(r, board=value(r["me"], price), third=third(r["me"], price)) for g in real for r in g["rounds"] if r["r"] == k and known(r)]
         b = [x for s in sims for x in s.log if x["r"] == k]
         if min(len(a), len(b)) >= 20:
             out[k] = {"left": (len(a) / len(real), len(b) / len(sims))}
@@ -519,6 +592,48 @@ def misses(table):
     return out
 
 
+def third(board, price):
+    """Third stars among the units a shop sells."""
+    return sum(u[1] >= 3 for u in board if u[0] in price)
+
+
+def parts(real, sims, times, price, labels):
+    """The same comparison for the games whose real player ended with a third star, and for the others. The real last board
+    decides who is in which group, so it is hindsight: it shows where the gap is, and neither group can pass or fail."""
+    out = []
+    for name, has in (("third star on the real last board", True), ("no third star there", False)):
+        on = [i for i, g in enumerate(real)
+              if (third([r["me"] for r in g["rounds"] if real_round(r["r"]) and known(r)][-1], price) > 0) == has]
+        mine = [s for i in on for s in sims[i * times:(i + 1) * times]]
+        if on:
+            out.append((name, len(on), statistics.mean(real[i]["place"] for i in on), statistics.mean(s.place for s in mine),
+                        compare([real[i] for i in on], mine, price, labels)))
+    return out
+
+
+def list_path(data_dir):
+    return Path(data_dir) / "lab" / "season-games.json"
+
+
+def make_list(data_dir, games):
+    old, late = halves(games)
+    with open(list_path(data_dir), "x", encoding="utf-8") as f:
+        json.dump({"period": PERIOD, "older": [g["id"] for g in old], "later": [g["id"] for g in late]}, f)
+
+
+def older(data_dir, games):
+    """The older half as it was listed once, in two parts: (the world's games, the starting spots). Games downloaded later
+    are in neither, whenever they were played."""
+    try:
+        ids = json.loads(list_path(data_dir).read_text(encoding="utf-8"))["older"]
+    except FileNotFoundError:
+        raise SystemExit("no list of games yet: run `season list` first") from None
+    by = {g["id"]: g for g in games}
+    if not set(ids) <= set(by):
+        raise SystemExit("games of the older half are missing")
+    return halves([by[i] for i in ids])
+
+
 def halves(games):
     """The older half gives the rivals and the loot, the later half the spots."""
     games = sorted(games, key=lambda g: (g["ended"], g["id"]))
@@ -528,25 +643,31 @@ def halves(games):
 def main():
     from .stage1b import Explainer
     a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    a.add_argument("what", choices=["check"])
+    a.add_argument("what", choices=["list", "check"])
     a.add_argument("--at", default="3-2")
-    a.add_argument("--games", type=int, default=200)
-    a.add_argument("--times", type=int, default=4)
+    a.add_argument("--times", type=int, default=6)
+    a.add_argument("--plan", choices=["now", "start"], default="now")
+    a.add_argument("--draw", default="19")
     a.add_argument("--data", default="/data")
     a = a.parse_args()
     games = [g for g in lock.games(a.data, "challengers") if g["stamp"]["period"] == PERIOD]
+    if a.what == "list":
+        return make_list(a.data, games)
     price = costs.load(a.data)
-    old, late = halves(games)
-    late = [g for g in late if g["place"] and start_of(g, a.at)][-a.games:]
+    old, spots = older(a.data, games)
+    past = Past(old + spots, price, a.at)
+    spots = [g for g in spots if g["place"] and start_of(g, a.at)]
     model, table = Explainer(a.data).model, trait_table(old)
     fight, world = Quick(model, table), World(old, price, Eye(model, table))
-    starts = [start_of(g, a.at) for g in late for _ in range(a.times)]
-    plans = [same_choices(g, price) for g in late for _ in range(a.times)]
-    sims = play(world, starts, plans, fight)
-    print(f"NOT PROVEN. {len(late)} real spots at {a.at}, each played {a.times} times with that player's levels, gold kept "
-          "and last board.")
+    starts = [start_of(g, a.at) for g in spots]
+    plans = [same_choices(g, price) if a.plan == "now" else past.plan(s) for g, s in zip(spots, starts)]
+    sims = play(world, [s for s in starts for _ in range(a.times)], [p for p in plans for _ in range(a.times)], fight, a.draw)
+    how = ("that player's levels, gold kept and last board (hindsight)" if a.plan == "now"
+           else "a plan from similar games, by what was held at the start")
+    print(f"NOT PROVEN. {len(spots)} real spots at {a.at}, older half of the games, each played {a.times} times with {how}.")
     print("round  still in      " + "".join(f"{w + ' real / simulated (10%, half, 90%), gap':<58}" for w in SHOWN))
-    table = compare(late, sims, price, [k for k in world.labels if k > a.at])
+    labels = [k for k in world.labels if k > a.at]
+    table = compare(spots, sims, price, labels)
     for k, x in table.items():
         print(f"{k}   {x['left'][0]:4.0%} /{x['left'][1]:4.0%}   " + "".join(
             f"{' '.join(f'{v:.0f}' for v in p) + ' / ' + ' '.join(f'{v:.0f}' for v in q) + f'  {d:+.1f}':<58}"
@@ -554,10 +675,17 @@ def main():
     far = misses(table)
     print("gold, level and health: " + ("close enough at every round" if not far else "too far off at " + ", ".join(
         f"{k} {w} {g:+} (allowed {b})" for k, w, g, b in far)))
-    got = [statistics.mean(s.place for s in sims[i * a.times:(i + 1) * a.times]) for i in range(len(late))]
-    real = [g["place"] for g in late]
+    got = [statistics.mean(s.place for s in sims[i * a.times:(i + 1) * a.times]) for i in range(len(spots))]
+    real = [g["place"] for g in spots]
     print(f"average place: real {statistics.mean(real):.2f}, simulated {statistics.mean(got):.2f}; "
           f"link between the two {np.corrcoef(real, got)[0, 1]:.2f}")
+    print("\nThe same games in two groups. Only the overall result above is judged: the real last board decides the group, so "
+          "neither group\ncan be used to claim a pass.")
+    for name, n, r, q, t in parts(spots, sims, a.times, price, labels):
+        print(f"{name}: {n} games, place real {r:.2f}, simulated {q:.2f}; average gap " + "; ".join(
+            f"{k} " + ", ".join(f"{w} {t[k][w][2]:+.1f}" for w in ("gold", "lvl", "hp0", "board"))
+            + f", third stars {t[k]['third'][2]:+.2f}"
+            for k in ("4-2", "5-1", "5-5", "6-1") if k in t))
 
 
 if __name__ == "__main__":

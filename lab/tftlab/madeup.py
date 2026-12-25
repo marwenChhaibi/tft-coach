@@ -264,12 +264,15 @@ def regulars(runs, sizes):
         for follow in (0.001, 0.1):
             for m in (6, 15, 25, 40):
                 s = Settings(games=n, always_a=m, follow=follow, pool_skill=0.8)
-                rows = [make(s, at + k) for k in range(runs)]
+                got, without = [], []
+                for k in range(runs):               # one run's games at a time: all 2,000 together took 9.5 GB
+                    rows = make(s, at + k)
+                    got.append(rules.check(RULE, rows))
+                    kept, rules.MIN_SIDE = rules.MIN_SIDE, 0
+                    without.append(rules.check(RULE, rows))
+                    rules.MIN_SIDE = kept
                 at += runs
-                got = [rules.check(RULE, r) for r in rows]
-                kept, rules.MIN_SIDE = rules.MIN_SIDE, 0
-                free = share([rules.check(RULE, r) for r in rows], ok)
-                rules.MIN_SIDE = kept
+                free = share(without, ok)
                 line(f"{m} always do A, others {follow:.1%}", s, got)
                 print(f"    ok at most {highest(got):.2%}; without the minimum per side {free:.1%}; A is worth "
                       f"{np.mean([r['by_player']['alike_a'] for r in got]):.0f} equal players", flush=True)

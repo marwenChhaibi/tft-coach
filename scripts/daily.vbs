@@ -20,7 +20,7 @@ docker = sh.ExpandEnvironmentStrings("%ProgramFiles%\Docker\Docker\resources\bin
 If Not fso.FileExists(docker) Then docker = "docker"
 
 fso.CreateTextFile(alive, True).Write "0"
-cmd = """" & docker & """ run --rm --pull never --cpus 1 -v """ & repo & "\data:/data"" tft-lab" & _
+cmd = """" & docker & """ run --rm --pull never --cpus 1 --memory 2g -v """ & repo & "\data:/data"" tft-lab" & _
       " python -m tftlab.daily run --alive /data/lab/daily-alive"
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\lab\daily-last.log"" 2>&1 & del """ & alive & """""", 0, False
 

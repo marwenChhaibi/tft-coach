@@ -4,10 +4,12 @@ Trial models on recorded games. Everything runs in Docker, from the repository r
 
 ```
 docker build -f lab/Dockerfile -t tft-lab .
-docker run --rm --network none tft-lab python -m unittest discover -s tests -t .
-docker run --rm --network none -v "${PWD}:/repo:ro" -v "${PWD}/data:/data:ro" tft-lab python -m unittest tests.test_names -v
-docker run --rm --network none -v "${PWD}/data:/data" tft-lab python -m tftlab.table
+docker run --rm --memory 2g --network none tft-lab python -m unittest discover -s tests -t .
+docker run --rm --memory 2g --network none -v "${PWD}:/repo:ro" -v "${PWD}/data:/data:ro" tft-lab python -m unittest tests.test_names -v
+docker run --rm --memory 2g --network none -v "${PWD}/data:/data" tft-lab python -m tftlab.table
 ```
+
+Every container gets `--memory`: 2g for tests and scripts, 4g at most for a training, and no more than two run at a time.
 
 | Module | Job |
 |---|---|
@@ -24,6 +26,8 @@ docker run --rm --network none -v "${PWD}/data:/data" tft-lab python -m tftlab.t
 | `stage1.py` | Learns the fight explainer and the place model on older open games, judges both on later ones against marks fixed beforehand, and leaves a trace of every run in `data/lab/stage1/runs.jsonl` |
 | `stage1b.py` | Version 2 of the fight explainer: whole boards only, "not known" for the rest. `freeze`, `count`, `list`, then one `judge`, ever. Its pass marks and the number of fights to wait for stand at the top |
 | `daily.py` | One `fights fetch` a day from 26 December, ends by itself on 10 January 2027. Needs a written `go`; `status` says why it is off |
+| `shop.py` | Shop and gold calculator: the chance to find the copies you want, rolling now, levelling first or saving. Knows nothing about fights |
+| `shop_check.py` | Compares `shop.py` with recorded open games. Run it again after a patch |
 | `table.py` | Counts all of it, for the plan's data table |
 
 In rounds it did not judge, MetaTFT leaves the win chance and the traits of an earlier fight standing. `fights.py` drops

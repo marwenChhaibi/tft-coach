@@ -2,7 +2,7 @@
 
 Needs the repository and the data, read-only (from the repository root):
 
-    docker run --rm --network none -v "$PWD:/repo:ro" -v "$PWD/data:/data:ro" tft-lab \
+    docker run --rm --memory 2g --network none -v "$PWD:/repo:ro" -v "$PWD/data:/data:ro" tft-lab \
         python -m unittest tests.test_names -v
 
 Two groups of names:

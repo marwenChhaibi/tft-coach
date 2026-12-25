@@ -28,6 +28,7 @@ Every container gets `--memory`: 2g for tests and scripts, 4g at most for a trai
 | `daily.py` | One `fights fetch` a day from 26 December, ends by itself on 10 January 2027. Needs a written `go`; `status` says why it is off |
 | `shop.py` | Shop and gold calculator: the chance to find the copies you want, rolling now, levelling first or saving. Knows nothing about fights |
 | `shop_check.py` | Compares `shop.py` with recorded open games. Run it again after a patch |
+| `comp.py` | Does a comp work? Asked of real games, with how sure it is, or "can't say yet". `ask` answers, `grade` shows how often its own ranges held |
 | `table.py` | Counts all of it, for the plan's data table |
 
 In rounds it did not judge, MetaTFT leaves the win chance and the traits of an earlier fight standing. `fights.py` drops

@@ -168,6 +168,8 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(samespot.verdict([], samespot.RULES[3], 1)["note"], "", "only a confirmed rule gets it")
         lines = samespot.report(dict(v, rule=3, step=2, mine=None, recordings=None))
         self.assertEqual(lines[1], "later half alone does not prove it; recheck next patch")
+        self.assertEqual(lines[2], samespot.CHOICE)
+        self.assertIn("better players may pick one side more often", samespot.CHOICE)
         self.assertIn("earlier half: gap -1.00, range by lobby -2.00 to -0.10, by player -2.00 to -0.10, games A 50 / B 50", lines)
         self.assertIn("later half: gap -1.00, range by lobby -2.00 to -0.10, by player -2.00 to +0.40, games A 50 / B 50", lines)
 
@@ -454,6 +456,7 @@ class Files(Folder):
             res = self.go(2, last=True)
         self.assertEqual((res["verdict"], res["why"]), ("can't say yet", "too few games on one side"))
         self.assertIn("not opened: no place was read", samespot.report(res))
+        self.assertNotIn(samespot.CHOICE, samespot.report(res), "there is no comparison to warn about")
         self.assertEqual(self.opened(), n)
         with self.assertRaisesRegex(lock.Locked, "already"):     # even if more games come later
             self.go(2)
@@ -791,8 +794,9 @@ class EveryRule(Folder):
         run = "run", "--rule", str(n), "--who", "checker", "--step"
         one = self.command(*run, "1")
         self.assertEqual(one[0], f"rule {n}, {name}, step 1: can't say yet (a range includes zero)")
-        self.assertIn("all games: gap +0.00, ", one[1])
-        self.assertIn("games A 180 / B 180", one[1])
+        self.assertEqual(one[1], samespot.CHOICE)
+        self.assertIn("all games: gap +0.00, ", one[2])
+        self.assertIn("games A 180 / B 180", one[2])
         self.assertEqual(self.opened(), 0, "step 1 opens nothing")
         if last:
             with self.assertRaisesRegex(lock.Locked, "and needs 100"):
@@ -802,6 +806,7 @@ class EveryRule(Folder):
         res = json.loads(samespot.result_path(self.d, n, 2).read_text())
         self.assertEqual(two, samespot.report(res), "what is printed is what is saved")
         self.assertEqual(two[0], f"rule {n}, {name}, step 2: {verdict}")
+        self.assertEqual(two[1], samespot.CHOICE)
         line = next(x for x in two if x.startswith("all games: "))
         self.assertTrue(line.startswith(f"all games: gap {gap:+.2f}, range by lobby ") and line.endswith(f"games A {a} / B {b}"), line)
         self.assertEqual((res["rule"], res["step"], res["who"]), (n, 2, "checker"))

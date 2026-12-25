@@ -230,6 +230,8 @@ def shows_nothing(c):
 
 NOTE = "later half alone does not prove it; recheck next patch"
 MISSING = "too many recordings missing"
+CHOICE = ("players choose their side themselves, and better players may pick one side more often: \"confirmed\" means \"players who do A "
+          "finish better\", not \"doing A makes you finish better\"")          # words beside the verdict, never part of it
 
 
 def verdict(rs, rule, step):
@@ -273,6 +275,7 @@ def report(res):
         out.append(res["note"])
     if res["result"] is None and "passed" not in res:
         return out + ["not opened: no place was read"] + about(res["recordings"])
+    out.append(CHOICE)
     out += [line(k, res[v]) for k, v in (("all games", "result"), ("earlier half", "earlier_half"), ("later half", "later_half"))]
     out += [line(("passed" if res["passed"][k] else "FAILED") + ", " + k, c) for k, c in res["checks"].items()]
     out.append(line("beside it, not part of the verdict: your own open games", res["mine"]))

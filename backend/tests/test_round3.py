@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
@@ -223,6 +224,106 @@ class BoardJob(unittest.TestCase):
         challengers.Record(self.d, "games", fx.T0 + 7 * fx.DAY).finish("complete")
         self.run_job(FakeSite(self.files))
         self.assertEqual(len(self.rec("finish")), len(ends) + 2)   # the other download's, and ours after it
+
+
+class Control(unittest.TestCase):
+    """A run of nothing but timeouts asks for one game file whose boards are here, to learn if it was offline."""
+    setUp, tearDown, run_job, rec = BoardJob.setUp, BoardJob.tearDown, BoardJob.run_job, BoardJob.rec
+    KNOWN, LATE = "https://files/u1.json", "https://files/u0.json"
+
+    def ready(self):
+        """Every game has its boards but u0, whose address is known. Returns the boards kept."""
+        cb.refresh(self.d, now=fx.T0 + 5 * fx.DAY, get=FakeSite(self.files), log=lambda *a: None, sleep=lambda s: None)
+        store = cb.load(self.d)
+        del store["games"]["u0"]
+        store["games"] = dict(sorted(store["games"].items(), key=lambda x: x[0] == "u1"))   # u1 came last
+        cb._save(self.d, store)
+        return store["games"]
+
+    def site(self, control):
+        """Everything times out, but asking for u1 again gives `control`."""
+        self.asked = []
+
+        def get(url):
+            self.asked.append(url)
+            if url != self.KNOWN:
+                raise OSError("timed out")
+            if isinstance(control, Exception):
+                raise control
+            return control
+        return get
+
+    def counted(self):
+        """The games whose failures count: those of runs the site answered."""
+        events = challengers.read_record(self.d)
+        ran = challengers.heard(events)
+        return {e["id"] for e in events if e["what"] == "failed" and (e["job"], e["run"]) in ran}
+
+    def test_an_answer_makes_the_day_count(self):
+        kept = self.ready()
+        out = self.run_job(self.site(raw("KR_1", 8)))
+        self.assertEqual((self.asked[0], self.asked[-1], self.asked.count(self.KNOWN)), (self.LATE, self.KNOWN, 1))
+        self.assertEqual([e["id"] for e in self.rec("control")], ["u1"])
+        self.assertEqual((self.counted(), self.rec("finish")[-1]["answered"]), ({"u0"}, True))
+        self.assertEqual((out["games"], self.rec("finish")[-1]["new"]), (kept, 1), "nothing saved from it, nothing counted")
+
+    def test_silence_does_not(self):
+        self.ready()
+        self.run_job(self.site(OSError("timed out")))
+        self.assertEqual((self.asked.count(self.KNOWN), self.rec("finish")[-1]["why"], self.counted()), (1, "offline", set()))
+        self.assertEqual([e["id"] for e in self.rec("failed")], ["u0"], "the control is no failed game")
+
+    def test_a_refusal_is_an_answer_and_the_last_request(self):
+        self.ready()
+        self.run_job(self.site(urllib.error.HTTPError(self.KNOWN, 403, "no", None, None)))
+        self.assertEqual((self.asked[-1], self.asked.count(self.KNOWN), self.rec("finish")[-1]["why"]), (self.KNOWN, 1, "refused"))
+
+    def test_a_rate_limit_still_stops_the_next_runs(self):
+        self.ready()
+        out = self.run_job(self.site(challengers.RateLimited(self.KNOWN, 9000)))
+        self.assertEqual((out["_meta"]["limited_until"], self.rec("finish")[-1]["why"]), (fx.T0 + 6 * fx.DAY + 9000, "rate limit"))
+        self.run_job(self.site(None))
+        self.assertEqual(self.asked, [])
+
+    def test_none_after_an_answer_a_refusal_or_a_rate_limit(self):
+        self.ready()
+        for exc in (urllib.error.HTTPError(self.LATE, 403, "no", None, None), challengers.RateLimited(self.LATE, 30)):
+            asked = []
+
+            def get(url):
+                asked.append(url)
+                raise exc
+            self.run_job(get)
+            self.assertEqual((asked[0], self.KNOWN in asked, self.rec("control")), (self.LATE, False, []))
+
+    def test_none_when_no_game_failed(self):
+        self.ready()
+        store = cb.load(self.d)
+        del store["url"]["u0"]                                # its address must be looked up, and the ladder is silent
+        cb._save(self.d, store)
+        (self.d / "challengers" / "record.jsonl").unlink()
+        self.run_job(self.site(raw("KR_1", 8)))
+        self.assertEqual((self.KNOWN in self.asked, self.rec("control"), self.rec("failed")), (False, [], []))
+
+    def test_none_while_the_other_download_runs(self):
+        self.ready()
+        with mock.patch.object(cb, "_l6_running", side_effect=lambda d, now: bool(self.asked)):
+            self.run_job(self.site(raw("KR_1", 8)))
+        self.assertEqual((self.KNOWN in self.asked, self.rec("control")), (False, []))
+
+    def test_no_boards_here_nothing_to_compare_with(self):
+        rec = challengers.Record(self.d, "games", 1)
+        for u in self.files:
+            rec.game(u, f"https://files/{u}.json")
+        self.run_job(self.site(OSError("timed out")))
+        self.assertEqual((self.asked.count(self.KNOWN), self.rec("control"), self.rec("finish")[-1]["why"]), (1, [], "offline"))
+
+    def test_it_keeps_the_pause(self):
+        self.ready()
+        steps, get = [], self.site(raw("KR_1", 8))
+        cb.refresh(self.d, now=fx.T0 + 6 * fx.DAY, get=lambda u: steps.append("ask") or get(u), log=lambda *a: None, pause=7,
+                   sleep=lambda s: steps.append(s))
+        self.assertEqual(steps, ["ask", 7] * len(self.asked))
 
 
 class MetaApi(unittest.TestCase):

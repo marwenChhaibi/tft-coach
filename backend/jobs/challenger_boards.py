@@ -8,7 +8,8 @@ already in games.json and have no boards yet, so it never widens what L6 downloa
 
 It is as polite as L6: one request every PAUSE seconds, it stops at MetaTFT's rate limit and tries again
 LIMITED_RETRY_H later, and it waits while an L6 download is running. scripts/refresh.vbs runs it right
-after L6, in the same chain, so the two never send requests at the same time. When L6 keeps boards
+after L6, in the same chain, so the two never send requests at the same time. A run with failures and no answer at all
+ends with one control request, for a game whose boards are already here. When L6 keeps boards
 itself (NEEDS-FROM-TFTCOACH.md), this job can go.
 
 Usage: python -m jobs.challenger_boards [--data /data] [--max N]
@@ -28,6 +29,7 @@ from tftcoach import challengers, metatft
 PAUSE = challengers.PAUSE
 MAX_NEW = 200
 LIMITED_RETRY_H = challengers.LIMITED_RETRY_H
+REFUSED = (401, 403, 451)  # the site says no, as in the lab
 
 
 def path(data_dir):
@@ -127,6 +129,28 @@ def refresh(data_dir, now=None, get=challengers._get, log=print, max_new=MAX_NEW
 
     calls = 0
 
+    def control():
+        """Every request of this run failed without an answer: was it offline, or do only these files time out?
+
+        Asks once more for a game whose boards are here. Any answer makes the run an online one (rec.answered), so its
+        failures count. What comes back is thrown away. Returns why the run was stopped, or None.
+        """
+        uid = next((u for u in reversed(have) if u in urls), None)
+        if uid is None:
+            log("challenger boards: no answer at all, and no game here to compare with")
+            return None
+        rec.add("control", id=uid)
+        try:
+            fetch(urls[uid])
+        except challengers.RateLimited:
+            raise
+        except Exception as exc:
+            log(f"challenger boards: control {uid}: {exc!r}")
+            if getattr(exc, "code", None) in REFUSED:
+                return "refused"
+        log(f"challenger boards: a game we already have {'was answered: online' if rec.answered else 'got no answer either: offline'}")
+        return None
+
     def fetch(url):
         nonlocal calls
         try:
@@ -219,6 +243,12 @@ def refresh(data_dir, now=None, get=challengers._get, log=print, max_new=MAX_NEW
     except Exception as exc:                  # offline, site change: never break the refresh
         log(f"challenger boards: download failed ({exc}); keeping {len(have)} games")
         why = "error"
+    if failed and not rec.answered and not _l6_running(data_dir, time.time()):
+        try:
+            why = control() or why
+        except challengers.RateLimited as exc:
+            limited = max(LIMITED_RETRY_H * 3600, exc.wait)
+            why = "rate limit"
     if calls and not rec.answered:
         why = "offline"
     meta = {"fetched_at": now}

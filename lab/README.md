@@ -20,6 +20,8 @@ docker run --rm --network none -v "${PWD}/data:/data" tft-lab python -m tftlab.t
 | `rules.py` | Tests a rule inside one game: same spot, same lobby, choice A against choice B. Opens no file: give it rows from `lock.games`, one patch period. Print `say(result)`, which puts the warning about better players under the verdict |
 | `madeup.py` | Made-up games with a known effect, to prove `rules.py` finds it and nothing else |
 | `madeup_spots.py` | Made-up games with a known effect, to prove `samespot.py` finds it and nothing else |
+| `strength.py` | Board strength from fights: which board wins, and why |
+| `stage1.py` | Learns the fight explainer and the place model on older open games, judges both on later ones against marks fixed beforehand, and leaves a trace of every run in `data/lab/stage1/runs.jsonl` |
 | `daily.py` | One `fights fetch` a day from 26 December, ends by itself on 10 January 2027. Needs a written `go`; `status` says why it is off |
 | `table.py` | Counts all of it, for the plan's data table |
 

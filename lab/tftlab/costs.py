@@ -9,6 +9,22 @@ from tftcoach import metatft
 
 SET = "TFTSet19"
 
+# Other names of a unit that has a price: the same unit after it changed form.
+FORMS = {"DA_SeraphineRisingStar19": "DA_Seraphine19_Indie", "DA_SeraphineSuperstar19": "DA_Seraphine19_Indie",
+         "DA_SeraphineIndie19": "DA_Seraphine19_Indie", "DA_Ahri19": "DA_19_Ahri", "DA_Sona19_Heartsteel": "DA_Sona19",
+         "DA_Sona19_KDA": "DA_Sona19", "DA_Sona19_IonicSpark": "DA_Sona19", "DA_Sona19_Pentakill": "DA_Sona19",
+         "DA_Sona19_TrueDamage": "DA_Sona19"}
+# On the board, but never bought: summons, dummies, instruments, idols.
+FREE = ("DA_3StarPyke_InfernalIdol", "DA_Demonvision19_InfernalIdol", "DA_TrainingDummy", "DA_TheTower_TrainingDummy",
+        "DA_VoidSpawn", "DA_19_Pentakill_Ghoul", "DA_19_Pentakill_Maiden", "DA_OceanSong19_Rainstick", "DA_OceanSong19_Maracas",
+        "DA_OceanSong19_Bongos", "DA_OceanSong19_Panflute", "DA_OceanSong19_Steeldrum", "DA_OceanSong19_Ukelele")
+
+
+def prices(cost):
+    """The cost list with forms at the price of their unit and things nobody buys at 0. A unit still missing has no known
+    price: the caller must stop, not count it as free."""
+    return {**dict.fromkeys(FREE, 0), **{form: cost[unit] for form, unit in FORMS.items() if unit in cost}, **cost}
+
 
 def path(data_dir):
     return Path(data_dir) / "lab" / "costs.json"

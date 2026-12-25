@@ -81,14 +81,20 @@ class Strength:
                     rows.append(i), cols.append(j), vals.append(v * GROUP_SCALE[k[0]])
         return sparse.csr_matrix((vals, (rows, cols)), shape=(len(feats), len(self.index)))
 
-    def fit(self, fights, hints=None):
+    def fit(self, fights, hints=None, named=None):
         """fights: [(label, my board, my traits, their board, their traits, won)].
 
         hints: MetaTFT's win chance per fight (or None). A result is one yes/no; a chance says how close the fight
         was. The target is a mix of both (HINT of the chance), so the model needs far fewer fights.
+        named: False for a fight from an older patch. Its boards teach costs, stars, items and traits, but not the units
+        by name, so a unit has no term of its own until it is seen min_seen times in the current patch.
         """
         a = [features(f[1], f[2], f[0], self.cost) for f in fights]
         b = [features(f[3], f[4], f[0], self.cost) for f in fights]
+        for f, ok in zip(a + b, [*named, *named] if named is not None else ()):
+            if not ok:
+                for k in [k for k in f if k[0] == "units"]:
+                    del f[k]
         seen = {}
         for f in a + b:
             for k in f:

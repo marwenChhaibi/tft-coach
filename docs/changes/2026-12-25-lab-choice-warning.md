@@ -8,4 +8,4 @@ players may pick one side more often, so "confirmed" means "players who do A fin
 **Checked:** in Docker, on made-up games: the 62 tests of the file pass, and those for this line failed before the change. They check it on
 all five rules in both steps, and that it is absent when nothing was opened.
 
-**Limits:** words only. No number, verdict, limit or rule changed, and `TFT rules to test.md` was not touched.
+**Limits:** words only. No number, verdict, limit or rule changed, and the frozen rules file was not touched.

@@ -129,6 +129,23 @@ class Shop(unittest.TestCase):
             s.one_shop(0, gone)
         self.assertLessEqual(set(s.own - before), {"DA_U1b19"})
 
+    def settled(self, own, **more):
+        a, b, c, d = "DA_U4a19", "DA_U4b19", "DA_U4c19", "DA_U3a19"
+        s = season.Season(world(), start([[a, 1, []]]), plan({a: [2, ["DA_Sword"]], d: [2, []]}, **more), 1)
+        s.own = collections.Counter({u: n for u, n in zip((a, b, c, d), own) if n})
+        s.settle()
+        return s.want
+
+    def test_a_pair_found_takes_the_place_of_a_unit_with_fewer_copies(self):
+        self.assertEqual(self.settled((1, 2, 0, 0), fixed=[]), {"DA_U4b19": [2, ["DA_Sword"]], "DA_U3a19": [2, []]})
+        self.assertEqual(self.settled((1, 2, 3, 0), fixed=[]), {"DA_U4c19": [2, ["DA_Sword"]], "DA_U3a19": [2, []]})
+
+    def test_a_plan_unit_stays_when_it_is_core_or_as_far(self):
+        kept = {"DA_U4a19": [2, ["DA_Sword"]], "DA_U3a19": [2, []]}
+        for own, more in (((1, 2, 0, 0), {}), ((1, 2, 0, 0), {"fixed": ["DA_U4a19"]}), ((2, 2, 0, 0), {"fixed": []}),
+                          ((3, 5, 0, 0), {"fixed": []}), ((0, 1, 0, 0), {"fixed": []})):
+            self.assertEqual(self.settled(own, **more), kept)
+
     def test_level_is_bought_when_there_is_gold(self):
         for gold, level in ((200, 7), (0, 5)):
             s = season.Season(world(), start([[UNITS[0], 1, []]], gold=gold), plan(level={"2-6": 7}), 1)

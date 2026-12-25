@@ -188,7 +188,8 @@ class World:
 
 class Season:
     """One simulated game. plan = {"want": {unit: [stars, [items]]}, "level": {round: level}, "rolls": {round: rolls},
-    "keep": {round: gold not to go below while rolling}}. A round the plan does not name: the level stays, no rolls."""
+    "keep": {round: gold not to go below while rolling}, "fixed": [units that stay whatever the shop brings]}. A round the plan
+    does not name: the level stays, no rolls. No "fixed": every unit of the plan stays."""
 
     def __init__(self, world, start, plan, seed):
         self.w, self.plan, self.rnd = world, plan, random.Random(seed)
@@ -203,6 +204,7 @@ class Season:
         self.luck = self.rnd.choice(others)                                 # one game's loot, so it hangs together
         self.phase = strength.phase(self.label)
         self.want = {form(u): v for u, v in plan["want"].items()}
+        self.fixed = {form(u) for u in plan.get("fixed", plan["want"])}
         self.board_ = [[u[0], u[1], list(u[2])] for u in r["me"]]           # the first fight is with the real board
         self.last_ = None, []
         self.log, self.place, self.rolls = [], None, r["rolls"]
@@ -245,7 +247,17 @@ class Season:
             best = max(best, self.adds(unit, star, has) - self.adds(u, stars(self.own[u]), has))
         return best > GAIN
 
+    def settle(self):
+        """Players go with what they find: a pair takes the place in the plan of a unit of the same cost with fewer copies."""
+        price = self.w.price
+        for u in sorted((u for u, n in self.own.items() if n >= 2 and u not in self.want), key=lambda u: (-self.own[u], u)):
+            less = [x for x in self.want if x not in self.fixed and price.get(x) == price[u]
+                    and self.own[x] < min(3, self.own[u])]
+            if less:
+                self.want[u] = self.want.pop(min(less, key=lambda x: (self.own[x], x)))
+
     def one_shop(self, keep, gone):
+        self.settle()
         out, price = [], self.w.price
         for _ in range(shop.SLOTS):
             c = self.rnd.choices(range(1, 6), shop.ODDS[min(self.level, 10)])[0]
@@ -262,6 +274,7 @@ class Season:
                     or self.gold - price[u] >= keep and self.own[u] < 3 and self.useful(u, on)):
                 self.own[u] += 1
                 self.gold -= price[u]
+        self.settle()
 
     def sell(self, label):
         """Sold: what would not make the board even with a second star, then the least gold in copies, down to the bench
@@ -457,14 +470,15 @@ def start_of(game, at):
 
 
 def same_choices(game, price):
-    """The plan that does what this player did: their last board, their levels, and rolling down to the gold they kept."""
+    """The plan that does what this player did: their last board, their levels, and rolling down to the gold they kept. No unit
+    is fixed: their last board is what they found, not what they had planned."""
     rs = [r for r in game["rounds"] if real_round(r["r"]) and known(r)]
     want = {}
     for u in rs[-1]["me"]:
         if u[0] in price and u[1] >= want.get(u[0], [0])[0]:
             want[u[0]] = [min(u[1], 3), whole(u[2])]
     rounds = [f"{s}-{k}" for s in range(2, 9) for k in range(1, 8)]
-    return {"want": want, "level": {r["r"]: r["lvl"] for r in rs}, "rolls": dict.fromkeys(rounds, 99),
+    return {"want": want, "fixed": [], "level": {r["r"]: r["lvl"] for r in rs}, "rolls": dict.fromkeys(rounds, 99),
             "keep": {**dict.fromkeys(rounds, LATE), **{r["r"]: r["gold"] for r in rs}}}
 
 

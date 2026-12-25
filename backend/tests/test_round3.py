@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -144,6 +145,84 @@ class BoardJob(unittest.TestCase):
     def test_max_counts_game_files_only(self):
         out = self.run_job(FakeSite(self.files), max_new=2)
         self.assertEqual(len(out["games"]), 2)
+
+    def rec(self, *what):
+        return [e for e in challengers.read_record(self.d) if e["what"] in what]
+
+    def test_an_address_is_kept_before_its_file_is_fetched(self):
+        class Broken(FakeSite):
+            def __call__(self, url):
+                if url.endswith("u0.json"):
+                    self.calls.append(url)
+                    raise OSError("broken line")
+                return super().__call__(url)
+
+        site = Broken(self.files)
+        out = self.run_job(site)
+        self.assertNotIn("u0", out["games"])
+        self.assertEqual(out["url"]["u0"], "https://files/u0.json")
+        self.assertEqual({e["id"]: e["url"] for e in self.rec("game")}["u0"], "https://files/u0.json")
+        self.assertEqual([(e["id"], e["code"]) for e in self.rec("failed")], [("u0", None)])
+        self.assertEqual(site.calls.count("https://files/u0.json"), 1)
+        self.run_job(site)                                    # same day: tried again, written down once
+        self.assertEqual(site.calls.count("https://files/u0.json"), 2)
+        self.assertEqual(len(self.rec("failed")), 1)
+
+    def test_an_address_the_other_download_saw_needs_no_profile(self):
+        rec = challengers.Record(self.d, "games", 1)
+        for u in self.files:
+            rec.game(u, f"https://files/{u}.json")
+        site = FakeSite(self.files)
+        self.assertEqual(set(self.run_job(site)["games"]), set(self.files))
+        self.assertEqual([u for u in site.calls if "files/" not in u], [])
+
+    def test_a_player_gone_from_the_ladder_or_a_page_without_the_game_is_a_failed_try(self):
+        l6 = challengers.load(self.d)
+        l6["games"]["u0"]["player"] = "Left"
+        challengers._save(self.d, l6)
+        class Full(FakeSite):
+            def __call__(self, url):
+                out = super().__call__(url)
+                return out if "leaderboard" not in url or out["data"] else {"data": [{"riot_id": "Z#Z", "summoner_region": "kr"}]}
+
+        site = Full({k: v for k, v in self.files.items() if k not in ("u0", "u1")})
+        self.run_job(site)
+        self.assertEqual({(e["id"], e["code"]) for e in self.rec("failed")}, {("u0", None), ("u1", None)})
+        self.assertEqual(self.rec("finish")[-1]["why"], "complete")
+
+    def test_a_failed_player_page_is_no_answer_about_the_games(self):
+        class NoPage(FakeSite):
+            def __call__(self, url):
+                if "lookup_by_riotid" in url:
+                    raise urllib.error.HTTPError(url, 404, "no page", None, None)
+                return super().__call__(url)
+
+        self.run_job(NoPage(self.files))
+        self.assertEqual({(e["id"], e["code"]) for e in self.rec("failed")}, {(k, None) for k in self.files})
+
+    def test_the_record_says_why_a_run_stopped(self):
+        def offline(url):
+            raise OSError("offline")
+
+        self.run_job(offline)
+        self.assertEqual([(e["why"], e["answered"]) for e in self.rec("finish")], [("offline", False)])
+        self.run_job(FakeSite(self.files), max_new=2)
+        self.assertEqual(self.rec("finish")[-1]["why"], "game cap")
+        self.assertEqual(self.rec("failed"), [])              # not tried is not failed
+        self.run_job(FakeSite(self.files, limit_after=2))
+        self.assertEqual(self.rec("finish")[-1]["why"], "rate limit")
+        self.assertEqual(self.rec("failed"), [])
+
+    def test_nothing_to_do_is_written_down_once(self):
+        self.run_job(FakeSite(self.files))
+        for _ in range(3):
+            self.run_job(FakeSite(self.files))
+        ends = self.rec("finish")
+        self.assertEqual(ends[-1]["why"], "complete")
+        self.assertLessEqual(len(ends), 2)
+        challengers.Record(self.d, "games", fx.T0 + 7 * fx.DAY).finish("complete")
+        self.run_job(FakeSite(self.files))
+        self.assertEqual(len(self.rec("finish")), len(ends) + 2)   # the other download's, and ours after it
 
 
 class MetaApi(unittest.TestCase):

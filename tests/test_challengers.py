@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+import urllib.error
 
 from tftcoach import challengers
 
@@ -173,6 +174,146 @@ class RefreshTest(unittest.TestCase):
             challengers._save(d, dead)
             store = challengers.refresh(d, now=NOW, get=FakeSite(), log=logs.append, pause=0, top=100)
             self.assertEqual(len(store["games"]), 2)
+
+    def rec(self, d, *what):
+        return [e for e in challengers.read_record(d) if e["what"] in what]
+
+    def test_the_record_keeps_every_game_with_its_address(self):
+        with tempfile.TemporaryDirectory() as d:
+            challengers.refresh(d, now=NOW, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            games = {e["id"]: e for e in self.rec(d, "game")}
+            self.assertEqual({k: g["url"] for k, g in games.items()}, {f"u{i}": f"https://m/u{i}.json" for i in (1, 2, 4)})
+            self.assertEqual(games["u1"]["created"], NOW - 7200)
+            self.assertEqual({e["id"]: e["ended"] for e in self.rec(d, "got")}, {"u1": NOW - 3600, "u2": NOW - 3600})
+            self.assertEqual([e["id"] for e in self.rec(d, "unusable")], ["u4"])
+            end = self.rec(d, "finish")[0]
+            self.assertEqual((end["why"], end["answered"], end["failed_pages"], end["unnamed"]), ("complete", True, 0, 1))
+            # weeks later the cache forgets the games, the record does not; nothing is written twice
+            challengers.refresh(d, now=NOW + 20 * 86400, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            self.assertEqual(challengers.load(d)["games"], {})
+            self.assertEqual({e["id"] for e in self.rec(d, "game")}, {"u1", "u2", "u4"})
+            self.assertEqual(len(self.rec(d, "game")), 3)
+
+    def test_the_record_keeps_failed_games_once_a_day(self):
+        class Gone(FakeSite):
+            def __call__(self, url):
+                if url.endswith("u1.json"):
+                    raise urllib.error.HTTPError(url, 404, "gone", None, None)
+                if url.endswith("u2.json"):
+                    raise OSError("broken line")
+                return super().__call__(url)
+
+        with tempfile.TemporaryDirectory() as d:
+            for hours in (0, 1, 24):
+                challengers.refresh(d, now=NOW + hours * 3600, get=Gone(), log=lambda m: None, pause=0, top=100, max_age_h=0)
+            fails = [(e["id"], e["code"], int(e["t"] // 86400) - int(NOW // 86400)) for e in self.rec(d, "failed")]
+            self.assertEqual(sorted(fails, key=str), sorted([("u1", 404, 0), ("u1", 404, 1), ("u2", None, 0), ("u2", None, 1)], key=str))
+            self.assertEqual({e["id"] for e in self.rec(d, "game")}, {"u1", "u2", "u4"})
+
+    def test_an_unreadable_end_is_kept_as_none(self):
+        class NoEnd(FakeSite):
+            def __call__(self, url):
+                g = super().__call__(url)
+                return dict(g, datetime=None) if url.endswith("u1.json") else g
+
+        with tempfile.TemporaryDirectory() as d:
+            store = challengers.refresh(d, now=NOW, get=NoEnd(), log=lambda m: None, pause=0, top=100)
+            self.assertNotIn("u1", store["games"])       # the page still leaves it out
+            self.assertEqual({e["id"]: e["ended"] for e in self.rec(d, "got")}, {"u1": None, "u2": NOW - 3600})
+
+    def test_the_record_says_why_a_run_was_not_complete(self):
+        class Limited(FakeSite):
+            def __call__(self, url):
+                if "/KR/Pro" in url:
+                    raise challengers.RateLimited(url, 30)
+                return super().__call__(url)
+
+        class Offline(FakeSite):
+            def __call__(self, url):
+                raise OSError("offline")
+
+        class Empty(FakeSite):
+            def __call__(self, url):
+                return {"data": []} if "offset=100" in url else super().__call__(url)
+
+        def why(site, **kw):
+            with tempfile.TemporaryDirectory() as d:
+                challengers.refresh(d, now=NOW, get=site, log=lambda m: None, pause=0, **dict({"top": 100}, **kw))
+                e = self.rec(d, "finish")[-1]
+                return e["why"], e["answered"], {g["id"] for g in self.rec(d, "game")}
+
+        self.assertEqual(why(Limited()), ("rate limit", True, set()))
+        self.assertEqual(why(Offline()), ("no ladder", False, set()))
+        self.assertEqual(why(Empty(), top=200)[0], "empty ladder page")
+        # full: the games it had no room for are still known
+        self.assertEqual(why(FakeSite(), max_new=1), ("200-game cap", True, {"u1", "u2", "u4"}))
+
+    def test_one_failed_player_page_in_twenty_is_let_through(self):
+        class Many(FakeSite):
+            def __init__(self, bad):
+                super().__init__()
+                self.bad = bad
+
+            def __call__(self, url):
+                if "leaderboard" in url:
+                    return {"data": [{"riot_id": f"P{i}#A", "summoner_region": "kr"} for i in range(40)]}
+                if "lookup_by_riotid" in url and any(f"/P{i}/" in url for i in range(self.bad)):
+                    raise OSError("broken page")
+                return {"app_matches": []}
+
+        for bad, why in ((2, "complete"), (3, "player pages failed")):
+            with tempfile.TemporaryDirectory() as d:
+                challengers.refresh(d, now=NOW, get=Many(bad), log=lambda m: None, pause=0, top=100)
+                e = self.rec(d, "finish")[0]
+                self.assertEqual((e["why"], e["failed_pages"], e["pages"]), (why, bad, 40))
+
+    def test_recordings_beyond_the_newest_are_counted_until_taken(self):
+        with tempfile.TemporaryDirectory() as d:
+            challengers.refresh(d, now=NOW, get=FakeSite(), log=lambda m: None, pause=0, top=100, per_player=2)
+            self.assertEqual([e["id"] for e in self.rec(d, "beyond")], ["u1"])
+            self.assertEqual({e["id"] for e in self.rec(d, "game")}, {"u2", "u4"})
+
+    def test_games_from_before_the_record_are_added(self):
+        with tempfile.TemporaryDirectory() as d:
+            challengers.refresh(d, now=NOW, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            challengers.record_path(d).unlink()
+            challengers.Record(d, "boards", NOW).game("u1", "https://m/u1.json")   # the boards job came first
+            challengers.refresh(d, now=NOW + 13 * 3600, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            self.assertEqual({e["id"] for e in self.rec(d, "got")}, {"u1", "u2"})
+            self.assertEqual(challengers.Record(d, "x", NOW, start=False).urls["u2"], "https://m/u2.json")
+
+    def test_a_line_cut_short_by_a_crash_loses_only_itself(self):
+        with tempfile.TemporaryDirectory() as d:
+            challengers.Record(d, "games", NOW).game("a", "https://m/a.json")
+            with open(challengers.record_path(d), "a", encoding="utf-8") as f:
+                f.write('{"t":1,"what":"ga')
+            challengers.Record(d, "games", NOW).game("b", "https://m/b.json")
+            self.assertEqual([e.get("id") for e in challengers.read_record(d)], [None, "a", None, "b"])
+
+    def test_a_record_that_cannot_be_written_does_not_stop_the_download(self):
+        with tempfile.TemporaryDirectory() as d:
+            challengers.record_path(d).mkdir(parents=True)
+            store = challengers.refresh(d, now=NOW, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            self.assertEqual(set(store["games"]), {"u1", "u2"})
+
+    def test_a_run_was_online_as_soon_as_one_request_was_answered(self):
+        def answers(what):
+            if isinstance(what, Exception):
+                raise what
+            return what
+
+        for reply, online in (({}, True), (json.JSONDecodeError("not JSON", "<html>", 0), True), (OSError("offline"), False),
+                              (urllib.error.HTTPError("u", 503, "busy", None, None), True), (ValueError("bad address"), False)):
+            with tempfile.TemporaryDirectory() as d:
+                rec = challengers.Record(d, "games", NOW)
+                for _ in range(2):
+                    try:
+                        rec.ask(answers, reply)
+                    except Exception:
+                        pass
+                # no finish line: the run crashed after this, and the answer is still known
+                self.assertEqual(challengers.heard(challengers.read_record(d)), {("games", NOW)} if online else set())
+                self.assertEqual(len(self.rec(d, "answer")), int(online))
 
     def test_summoner_info_as_a_string(self):
         g = dict(recording(), summoner_info=json.dumps({"region": "KR", "platform_id": "KR", "tier": "CHALLENGER"}))

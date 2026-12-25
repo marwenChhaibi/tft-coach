@@ -101,6 +101,12 @@ def refresh(data_dir, now=None, get=challengers._get, log=print, max_new=MAX_NEW
     want = [k for k in games if k not in have and k not in skip]
     if not want:
         _save(data_dir, {"_meta": dict(meta, fetched_at=now), "games": have, "url": urls, "skip": sorted(skip & set(games))})
+        rec = challengers.Record(data_dir, "boards", now, log, start=False)
+        done, seen = rec.last.get("boards"), rec.last.get("games")
+        # runs every few minutes: written down only once after each run that could have changed something
+        if not done or done["why"] != "complete" or (seen and seen["t"] > done["run"]):
+            rec.add("start")
+            rec.finish("complete", new=0, left=0)
         log(f"challenger boards: all {len(have)} games have boards")
         return
     if now < meta.get("limited_until", 0):
@@ -110,33 +116,52 @@ def refresh(data_dir, now=None, get=challengers._get, log=print, max_new=MAX_NEW
         log("challenger boards: the L6 download is running; skipped")
         return
 
-    new, limited = 0, 0
+    rec = challengers.Record(data_dir, "boards", now, log)
+    for uid, url in urls.items():             # addresses found before the record existed
+        rec.game(uid, url)
+    for uid in want:                          # the L6 download saw most addresses already
+        if uid in rec.urls:
+            urls.setdefault(uid, rec.urls[uid])
+    new, limited, why = 0, 0, "complete"
+    tried, failed = {}, set()
 
     calls = 0
 
     def fetch(url):
         nonlocal calls
         try:
-            return get(url)
+            return rec.ask(get, url)
         finally:
             calls += 1
             sleep(pause)
 
     def keep(uid, url):
         nonlocal new
+        if tried.get(uid) == url:             # this very address failed a moment ago
+            return
+        tried[uid] = url
+        urls[uid] = url
+        rec.game(uid, url)                    # before the download: a failed one keeps its address
         new += 1                              # only game files count against max_new, as in L6
         try:
-            b = boards_of(fetch(url))
+            raw = fetch(url)
         except challengers.RateLimited:
             raise
         except Exception as exc:
+            failed.add(uid)
+            rec.failed(uid, exc)
+            log(f"  {uid}: game failed ({exc})")
+            return
+        try:
+            b = boards_of(raw)
+        except Exception as exc:
+            failed.add(uid)                   # it came: not a failed download, and not tried twice in a run
             log(f"  {uid}: game failed ({exc})")
             return
         if b is None:
             skip.add(uid)
         else:
             have[uid] = {"rounds": b}
-            urls[uid] = url
 
     try:
         # games whose file is already known need no profile call
@@ -149,7 +174,10 @@ def refresh(data_dir, now=None, get=challengers._get, log=print, max_new=MAX_NEW
         board = []
         if missing:
             for offset in range(0, challengers.TOP, 100):
-                board += (fetch(challengers.LEADERBOARD.format(offset=offset)) or {}).get("data") or []
+                page = (fetch(challengers.LEADERBOARD.format(offset=offset)) or {}).get("data") or []
+                if not page:
+                    why = "empty ladder page"
+                board += page
         for p in board:
             if new >= max_new or not missing:
                 break
@@ -164,6 +192,10 @@ def refresh(data_dir, now=None, get=challengers._get, log=print, max_new=MAX_NEW
                 raise
             except Exception as exc:
                 log(f"  {p.get('riot_id')}: profile failed ({exc})")
+                for k in missing:             # a failed try for each of this player's games, not an answer about them
+                    if _norm(games[k].get("player")) == _norm(name) and k not in failed:
+                        failed.add(k)
+                        rec.failed(k)
                 continue
             for a in (prof or {}).get("app_matches") or []:
                 uid = a.get("uuid") or a.get("match_data_url")
@@ -173,16 +205,28 @@ def refresh(data_dir, now=None, get=challengers._get, log=print, max_new=MAX_NEW
             _save(data_dir, {"_meta": meta, "games": have, "url": urls, "skip": sorted(skip)})
             if _l6_running(data_dir, time.time()):
                 log("challenger boards: the L6 download started; stopping")
+                why = "the other download started"
                 break
+        if new >= max_new and missing:
+            why = "game cap"
+        if why == "complete":                 # looked everywhere: the player left the ladder, or the page dropped it
+            for k in missing:
+                if k not in failed:
+                    rec.failed(k)
     except challengers.RateLimited as exc:
         limited = max(LIMITED_RETRY_H * 3600, exc.wait)
+        why = "rate limit"
     except Exception as exc:                  # offline, site change: never break the refresh
         log(f"challenger boards: download failed ({exc}); keeping {len(have)} games")
+        why = "error"
+    if calls and not rec.answered:
+        why = "offline"
     meta = {"fetched_at": now}
     if limited:
         meta["limited_until"] = now + limited
     _save(data_dir, {"_meta": meta, "games": have, "url": urls, "skip": sorted(skip)})
     left = len([k for k in games if k not in have and k not in skip])
+    rec.finish(why, new=new, left=left)
     log(f"challenger boards: {len(have)} of {len(games)} games have boards ({new} games and {calls} requests this run, {left} left)"
         + (f"; stopped by MetaTFT's rate limit, next try in {limited / 3600:.1f} h" if limited else ""))
 

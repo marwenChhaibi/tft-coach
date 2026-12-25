@@ -93,6 +93,127 @@ def _save(data_dir, store):
     tmp.replace(p)
 
 
+def record_path(data_dir):
+    return Path(data_dir) / "challengers" / "record.jsonl"
+
+
+def read_record(data_dir):
+    """Every line of the lasting record (see Record), oldest first. A line cut short by a crash is passed over."""
+    out = []
+    try:
+        lines = record_path(data_dir).read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return out
+    for x in lines:
+        try:
+            out.append(json.loads(x))
+        except ValueError:
+            pass
+    return out
+
+
+def heard(events):
+    """The runs, as (job, run), in which the site answered at least one request. The others were offline."""
+    return {(e["job"], e["run"]) for e in events if e["what"] == "answer" or e.get("answered") or e.get("code")}
+
+
+class Record:
+    """What one download run did, added line by line to data/challengers/record.jsonl. Nothing is ever removed there:
+    games.json forgets a game after WINDOW_DAYS and never knew the ones that failed.
+
+    Each line has t (time), run (start of the run), job ("games", or "boards" for jobs.challenger_boards), and what:
+      start    the run started
+      answer   the first time the site answered a request of this run; without it the run was offline
+      game     first time this game was taken from a player's page: id, url, created (s). A game that was in
+               games.json before this record existed has no url
+      beyond   a recording on a page that is older than the newest PER_PLAYER: id, created
+      url      its address, found later
+      got      downloaded and usable: id, ended (s, null when unreadable)
+      unusable downloaded, but not ranked or too little recorded: id
+      failed   not downloaded, or no address found: id, code (the site's answer, null without one)
+      finish   why ("complete", or what cut the run short), answered (false: no request got an answer, so its failures
+               are the connection's), and counts
+    A run without a finish line crashed.
+    """
+
+    def __init__(self, data_dir, job, now, log=print, start=True):
+        self.path, self.job, self.now, self.log = record_path(data_dir), job, now, log
+        self.began, self.answered = time.time(), False
+        try:
+            old = read_record(data_dir)
+        except OSError as exc:
+            log(f"the download record could not be read ({exc})")
+            old = []
+        self.known = {e["id"] for e in old if e["what"] == "game"}
+        self.older = {e["id"] for e in old if e["what"] == "beyond"}
+        self.got = {e["id"] for e in old if e["what"] == "got"}
+        self.urls = {e["id"]: e["url"] for e in old if e.get("url")}
+        ran = heard(old)
+        self.told = {(e["id"], int(e["t"] // 86400), e["code"]) for e in old
+                     if e["what"] == "failed" and (e["job"], e["run"]) in ran}      # one line per game, UTC day and answer
+        self.last = {e["job"]: e for e in old if e["what"] == "finish"}
+        self.cut = self._cut_short()
+        if start:
+            self.add("start")
+
+    def _cut_short(self):
+        """Did a crash leave half a line at the end? The next line must not be glued to it."""
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(-1, 2)
+                return f.read(1) != b"\n"
+        except OSError:                          # no file yet, or an empty one
+            return False
+
+    def add(self, what, **more):
+        line = {"t": round(self.now + time.time() - self.began, 3), "run": self.now, "job": self.job, "what": what, **more}
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write("\n" * self.cut + json.dumps(line, separators=(",", ":")) + "\n")
+            self.cut = False
+        except OSError as exc:                   # the pages must not suffer; the run then has no finish line or a gap
+            self.log(f"the download record could not be written ({exc})")
+
+    def ask(self, get, url):
+        """get(url), writing down at once that the site answered: a crash later in the run must not hide it.
+        A page that is not JSON is an answer too."""
+        try:
+            out = get(url)
+        except (RateLimited, urllib.error.HTTPError, json.JSONDecodeError, UnicodeDecodeError):
+            self._heard()
+            raise
+        self._heard()
+        return out
+
+    def _heard(self):
+        if not self.answered:
+            self.answered = True
+            self.add("answer")
+
+    def game(self, uid, url=None, created=None):
+        if uid not in self.known:
+            self.known.add(uid)
+            self.add("game", id=uid, url=url, created=created)
+        elif url and uid not in self.urls:
+            self.add("url", id=uid, url=url)
+        if url:
+            self.urls[uid] = url
+
+    def beyond(self, uid, created):
+        if uid not in self.known and uid not in self.older:
+            self.older.add(uid)
+            self.add("beyond", id=uid, created=created)
+
+    def failed(self, uid, exc=None):
+        code = getattr(exc, "code", None)
+        if (uid, int((self.now + time.time() - self.began) // 86400), code) not in self.told:
+            self.add("failed", id=uid, code=code)
+
+    def finish(self, why, **counts):
+        self.add("finish", why=why, answered=self.answered, **counts)
+
+
 def main_carry(t):
     """The carry: on the last recorded board, the unit holding the most items (ties: more stars)."""
     for r in reversed(t.get("rounds") or []):
@@ -154,63 +275,96 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
     skip = set(store.get("skip") or [])
     meta = dict(meta, running=now)           # the auto-refresh ticks every 5 min; a first run is longer
     _save(data_dir, {"_meta": meta, "games": games, "skip": sorted(skip)})
+    rec = Record(data_dir, "games", now, log)
+    for uid, g in games.items():
+        if uid not in rec.got:               # downloaded before the record existed
+            rec.game(uid)
+            rec.add("got", id=uid, ended=g.get("ended_at") or None)
     since_ms = (now - WINDOW_DAYS * 86400) * 1000
-    new, players, recording = 0, 0, 0
+    new, players, recording, pages, lost, unnamed = 0, 0, 0, 0, 0, 0
+    capped = empty = False
     try:
         board = []
         for offset in range(0, top, 100):
-            board += (get(LEADERBOARD.format(offset=offset)) or {}).get("data") or []
+            page = (rec.ask(get, LEADERBOARD.format(offset=offset)) or {}).get("data") or []
+            empty = empty or not page
+            board += page
             time.sleep(pause)
     except Exception as exc:                 # offline, site change: never break the reports
         log(f"MetaTFT leaderboard download failed ({exc}); keeping {len(games)} cached games")
+        rec.finish("rate limit" if isinstance(exc, RateLimited) else "no ladder")
         _save(data_dir, store)               # as it was: not running, retried next tick
         return store
     limited = False
     try:
         for p in board[:top]:
             if new >= max_new:
+                capped = True
                 break
             name, _, tag = (p.get("riot_id") or "").partition("#")
             region = REGIONS.get(p.get("summoner_region") or "")
             if not name or not tag or not region:
+                unnamed += 1
                 continue
             players += 1
             try:
-                prof = get(PROFILE.format(region=region, name=urllib.parse.quote(name),
-                                          tag=urllib.parse.quote(tag)))
+                pages += 1
+                prof = rec.ask(get, PROFILE.format(region=region, name=urllib.parse.quote(name),
+                                                   tag=urllib.parse.quote(tag)))
             except RateLimited:
                 raise
             except Exception as exc:
+                lost += 1
                 log(f"  {p.get('riot_id')}: profile failed ({exc})")
                 continue
             finally:
                 time.sleep(pause)
             apps = sorted((a for a in (prof or {}).get("app_matches") or []
                            if (a.get("created_timestamp") or 0) >= since_ms and a.get("match_data_url")),
-                          key=lambda a: -(a.get("created_timestamp") or 0))[:per_player]
+                          key=lambda a: -(a.get("created_timestamp") or 0))
+            for a in apps[per_player:]:
+                rec.beyond(a.get("uuid") or a["match_data_url"], a["created_timestamp"] / 1000)
+            apps = apps[:per_player]
             recording += bool(apps)
             for a in apps:
                 uid = a.get("uuid") or a["match_data_url"]
-                if uid in games or uid in skip or new >= max_new:
+                if uid not in skip:          # also the ones a full run has no room for
+                    rec.game(uid, a["match_data_url"], a["created_timestamp"] / 1000)
+                if uid in games or uid in skip:
+                    continue
+                if new >= max_new:
+                    capped = True
                     continue
                 try:
-                    c = _game(get(a["match_data_url"]))
+                    raw = rec.ask(get, a["match_data_url"])
                 except RateLimited:
                     raise
                 except Exception as exc:
+                    rec.failed(uid, exc)
                     log(f"  {p.get('riot_id')}: game failed ({exc})")
                     continue
                 finally:
                     time.sleep(pause)
+                try:
+                    c = _game(raw)
+                except Exception as exc:     # it came, but not in a form we can read: tried again next time
+                    log(f"  {p.get('riot_id')}: game failed ({exc})")
+                    continue
                 new += 1
                 if c is None:            # not ranked, or too little recorded: never fetched again
                     skip.add(uid)
+                    rec.add("unusable", id=uid)
                     continue
+                rec.add("got", id=uid, ended=c.get("ended_at") or None)
                 c["rating"] = p.get("rating")
                 games[uid] = c
             _save(data_dir, {"_meta": meta, "games": games, "skip": sorted(skip)})
     except RateLimited as exc:
         limited = max(LIMITED_RETRY_H * 3600, exc.wait)
+    # failed player pages may hide games nobody knows of: up to 1 in 20 is let through
+    why = ("rate limit" if limited else "offline" if not rec.answered else "200-game cap" if capped else
+           "empty ladder page" if empty else "player pages failed" if lost * 20 > pages else "complete")
+    rec.finish(why, pages=pages, failed_pages=lost, unnamed=unnamed, new=new)
     cut = now - WINDOW_DAYS * 86400
     games = {k: g for k, g in games.items() if (g.get("ended_at") or 0) >= cut}
     # stopped by the rate limit: the next try comes when the site allows (1 h at least), not MAX_AGE_H later

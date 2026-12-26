@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from tftlab import season, shop
 
 PRICE = {f"DA_U{c}{chr(97 + i)}19": c for c in range(1, 6) for i in range(8)}
+LATE = dict.fromkeys(season.ROUNDS, 33)
 UNITS = sorted(PRICE)
 LABELS = [f"{s}-{k}" for s in (2, 3, 4) for k in range(1, 8)]
 
@@ -252,10 +253,18 @@ class Check(unittest.TestCase):
         self.assertEqual(season.misses({"4-2": {**row, "most": {"gold": 8}}}), [("4-2", "gold", 9, 8)])
         self.assertEqual(season.misses({"4-2": {**row, "most": {"gold": 99}}}), [])
 
+    def test_gold_kept_late_comes_from_who_is_still_in(self):
+        on = [[UNITS[0], 1, []]]
+        games = [ends(f"g{i}", on, on, 0, gold=i) for i in range(season.ENOUGH + 1)]                    # 50 at 3-2, 0 to 20 at 3-3
+        games[0]["rounds"].append(round_("3-5", on, lvl=9, gold=900))                                   # one player is too few
+        got = season.kept(games)
+        self.assertEqual((got["3-2"], got["3-3"], got["3-5"], got["8-7"]), (50, 10, 10, 10))
+        self.assertNotIn("3-1", got)
+
     def test_same_choices(self):
-        got = season.same_choices(game(1, items=["DA_Bow", "DA_Component_Rod"]), PRICE)
+        got = season.same_choices(game(1, items=["DA_Bow", "DA_Component_Rod"]), PRICE, LATE)
         self.assertEqual(got["level"]["2-1"], 5)
-        self.assertEqual((got["keep"]["2-1"], got["keep"]["8-1"]), (20, season.LATE))
+        self.assertEqual((got["keep"]["2-1"], got["keep"]["8-1"]), (20, 33))
         self.assertIn([1, ["DA_Bow"]], got["want"].values())
 
     def test_traits_are_read_off_boards(self):
@@ -279,7 +288,7 @@ class NoHindsight(unittest.TestCase):
     FAR = 10 * 3600
 
     def past(self, *games):
-        return season.Past(games, PRICE, "3-2")
+        return season.Past(games, PRICE, "3-2", LATE)
 
     def test_the_plan_comes_from_games_that_held_the_same(self):
         a, b, c, d = self.A, self.B, self.C, self.D
@@ -288,7 +297,7 @@ class NoHindsight(unittest.TestCase):
         me = season.start_of(ends("me", [[a, 1, []]], [[d, 3, []]], 50 * self.FAR), "3-2")
         plan = self.past(*games).plan(me)
         self.assertEqual(plan["want"], {c: [2, ["DA_Bow"]]})
-        self.assertEqual((plan["level"]["3-3"], plan["keep"]["3-3"], plan["keep"]["7-1"]), (7, 10, season.LATE))
+        self.assertEqual((plan["level"]["3-3"], plan["keep"]["3-3"], plan["keep"]["7-1"]), (7, 10, 33))
         self.assertEqual(plan["fixed"], [])
 
     def test_the_own_game_and_its_lobby_are_never_used(self):
@@ -322,7 +331,7 @@ class NoHindsight(unittest.TestCase):
             ({a: [2, ["DA_Bow", "DA_Bow"]], b: [1, []]}, {"3-3": 7, "3-4": 7}, {"3-3": 0, "3-4": 5}),
             ({a: [3, ["DA_Bow", "DA_Bow"]], b: [2, []]}, {"3-3": 7}, {"3-3": 30}),
             ({a: [2, ["DA_Sword"]], c: [2, []]}, {"3-3": 6, "3-4": 6}, {"3-3": 20, "3-4": 5}))]
-        plan = season.blend([(1, x) for x in rows])
+        plan = season.blend([(1, x) for x in rows], LATE)
         self.assertEqual(plan["want"], {a: [2, ["DA_Bow", "DA_Bow"]], b: [1, []]})
         self.assertEqual((plan["level"]["3-3"], plan["level"]["3-4"]), (7, 7))              # never down again
         self.assertEqual((plan["keep"]["3-3"], plan["keep"]["3-4"]), (20, 5))

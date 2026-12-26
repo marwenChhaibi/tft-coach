@@ -33,10 +33,11 @@ import numpy as np
 from . import costs, lock, shop, stage1, strength
 
 PERIOD = "19.2b"
+ROUNDS = [f"{s}-{k}" for s in range(2, 9) for k in range(1, 8)]
 WANTED = .2              # points a unit of the plan gets on top when the player chooses whom to field
 GAIN = 0.0               # a unit outside the plan is bought when, with two stars, it would add more points than this
 WORST = 30               # more health than this in one defeat is a recording that ends the game, not a fight
-LATE = 10                # gold a player keeps once the recorded game is over
+ENOUGH = 20              # real players a round needs before anything is read off it
 ALIKE = 10               # similar games a plan is made of
 ITEMS = .3               # what the same finished items count for, next to the same units, when games are compared
 TRIAL = "4-2"             # from here on a plan from similar games beats a random one; before it, it does not
@@ -501,17 +502,32 @@ def start_of(game, at):
     return None
 
 
-def same_choices(game, price):
+def kept(games):
+    """{round: the middle gold of the players still in}. A round with too few of them takes the one before it."""
+    gold = collections.defaultdict(list)
+    for g in games:
+        for r in g["rounds"]:
+            if real_round(r["r"]) and known(r):
+                gold[r["r"]].append(r["gold"])
+    out, last = {}, None
+    for k in ROUNDS:
+        if len(gold[k]) >= ENOUGH:
+            last = statistics.median_low(gold[k])
+        if last is not None:
+            out[k] = last
+    return out
+
+
+def same_choices(game, price, late):
     """The plan that does what this player did: their last board, their levels, and rolling down to the gold they kept. No unit
-    is fixed: their last board is what they found, not what they had planned."""
+    is fixed: their last board is what they found, not what they had planned. `late` (see `kept`) goes on where the recording stops."""
     rs = [r for r in game["rounds"] if real_round(r["r"]) and known(r)]
     want = {}
     for u in rs[-1]["me"]:
         if u[0] in price and u[1] >= want.get(u[0], [0])[0]:
             want[u[0]] = [min(u[1], 3), whole(u[2])]
-    rounds = [f"{s}-{k}" for s in range(2, 9) for k in range(1, 8)]
-    return {"want": want, "fixed": [], "level": {r["r"]: r["lvl"] for r in rs}, "rolls": dict.fromkeys(rounds, 99),
-            "keep": {**dict.fromkeys(rounds, LATE), **{r["r"]: r["gold"] for r in rs}}}
+    return {"want": want, "fixed": [], "level": {r["r"]: r["lvl"] for r in rs}, "rolls": dict.fromkeys(ROUNDS, 99),
+            "keep": {**late, **{r["r"]: r["gold"] for r in rs}}}
 
 
 def normed(counts):
@@ -522,12 +538,12 @@ def normed(counts):
 class Past:
     """Plans without hindsight: from what is held at the start, and what other games that held much the same there ended on."""
 
-    def __init__(self, games, price, at):
-        self.price, self.rows = price, []
+    def __init__(self, games, price, at, late):
+        self.price, self.late, self.rows = price, late, []
         for g in games:
             s = start_of(g, at)
             if s:
-                p = same_choices(g, price)
+                p = same_choices(g, price, late)
                 there = {r["r"] for r in g["rounds"] if real_round(r["r"]) and known(r)}
                 self.rows.append({"id": g["id"], "ended": g["ended"], "held": self.held(s["round"]), "want": p["want"],
                                   "level": p["level"], "keep": {k: v for k, v in p["keep"].items() if k in there}})
@@ -550,12 +566,12 @@ class Past:
         return sorted(((near(x), x) for x in self.others(start)), key=lambda y: (-y[0], y[1]["id"]))[:ALIKE]
 
     def plan(self, start, some=None):
-        return blend(some or self.alike(start))
+        return blend(some or self.alike(start), self.late)
 
 
-def blend(some):
+def blend(some, late):
     """One plan from several games, [(weight, game)]: the units most of them ended on, as many as they had, each with its usual
-    stars and items, and the middle level and gold at every round."""
+    stars and items, and the middle level and gold at every round. `late` (see `kept`) is the gold where none of them was still in."""
     votes, seen = collections.Counter(), collections.defaultdict(list)
     for w, x in some:
         for u, v in x["want"].items():
@@ -569,14 +585,14 @@ def blend(some):
             items.update({(i, k) for i, m in collections.Counter(its).items() for k in range(m)})
         most = sorted((x for x in items if 2 * items[x] >= n), key=lambda x: (-items[x], x))
         want[u] = [int(statistics.median_low(v[0] for v in seen[u])), [i for i, _ in most[:3]]]
-    rounds, level, top = [f"{s}-{k}" for s in range(2, 9) for k in range(1, 8)], {}, 0
-    keep = dict.fromkeys(rounds, LATE)
-    for k in rounds:
+    level, top = {}, 0
+    keep = dict(late)
+    for k in ROUNDS:
         lv = [x["level"][k] for _, x in some if k in x["level"]]
         if lv:
             top = level[k] = max(top, statistics.median_low(lv))
             keep[k] = statistics.median_low(x["keep"][k] for _, x in some if k in x["keep"])
-    return {"want": want, "fixed": [], "level": level, "rolls": dict.fromkeys(rounds, 99), "keep": keep}
+    return {"want": want, "fixed": [], "level": level, "rolls": dict.fromkeys(ROUNDS, 99), "keep": keep}
 
 
 def middle(v):
@@ -596,7 +612,7 @@ def compare(real, sims, price, labels):
         for j, s in enumerate(sims):
             b[j // times].extend(x for x in s.log if x["r"] == k)
         both = [i for i in a if b[i]]
-        if len(both) >= 20:
+        if len(both) >= ENOUGH:
             every = [x for v in b.values() for x in v]
             out[k] = {"left": (len(a) / len(real), len(every) / len(sims)), "spots": len(both), "all": {}, "most": {}}
             for w in SHOWN:
@@ -695,12 +711,13 @@ def main():
         return make_list(a.data, games)
     price = costs.load(a.data)
     old, spots = older(a.data, games)
-    past = Past(old + spots, price, a.at)
+    late = kept(old)
+    past = Past(old + spots, price, a.at, late)
     spots = [g for g in spots if g["place"] and start_of(g, a.at)]
     model, table = Explainer(a.data).model, trait_table(old)
     fight, world = Quick(model, table), World(old, price, Eye(model, table))
     starts = [start_of(g, a.at) for g in spots]
-    plans = [same_choices(g, price) if a.plan == "now" else past.plan(s) for g, s in zip(spots, starts)]
+    plans = [same_choices(g, price, late) if a.plan == "now" else past.plan(s) for g, s in zip(spots, starts)]
     sims = play(world, [s for s in starts for _ in range(a.times)], [p for p in plans for _ in range(a.times)], fight, a.draw)
     how = ("that player's levels, gold kept and last board (hindsight)" if a.plan == "now"
            else "a plan from similar games, by what was held at the start")

@@ -1,4 +1,4 @@
-"""One `fights fetch` a day, 26 December to 5 January, then only retries of games known by then. Ends on 10 January.
+"""One `fights fetch` a day, 26 December to 5 January, then only games known by then or on a fixed list. Ends on 10 January.
 
     ... tftlab.daily go --who NAME --terms "what the terms page said, with its date"
     ... tftlab.daily run [--alive FILE]        (network; started by scripts/daily.vbs)
@@ -6,6 +6,8 @@
 
 Nothing is downloaded without a `go`: a person read MetaTFT's terms and wrote down what they say. A new `go` is needed
 from 1 January on, and after every stop by MetaTFT (401, 403, 451, or a second "too many requests" in one day).
+From 6 January on it may still ask for games of the last count's list (samespot.last_list) that ended before its
+deadline, 5 January 13:00 UTC. That list is made once and never grows.
 `--alive` is the file daily.vbs keeps writing to. It deletes the file when a game starts; the download then stops.
 """
 from __future__ import annotations
@@ -18,11 +20,11 @@ from pathlib import Path
 
 from tftcoach import challengers
 
-from . import fights
+from . import fights, lock, samespot
 from .patches import utc
 
 START = utc(2026, 12, 26)      # the Stage 0 download already ran on the 25th
-LIST_END = utc(2027, 1, 6)     # later than this only games known by then are asked for
+LIST_END = utc(2027, 1, 6)     # later than this only games known by then, or on the fixed list, are asked for
 END = utc(2027, 1, 10)         # nothing after this moment
 REREAD = utc(2026, 12, 31)     # from 1 January on, the terms must have been read after this
 NEW_YEAR = utc(2027, 1, 1)
@@ -95,6 +97,20 @@ class Alive:
         return "stopped for a game" if self.clock() - self.seen > SILENT else ""
 
 
+def _late(data_dir, events, log):
+    """The games on the last count's fixed list that surely ended before its deadline."""
+    try:
+        listed = set((samespot.last_list(data_dir) or {"games": []})["games"])
+    except (lock.Locked, OSError) as exc:
+        log(f"daily: no games from the fixed list, {exc}")
+        return set()
+    ends = {}
+    for e in events:
+        if e["what"] in ("game", "got"):
+            ends.setdefault(e["id"], []).append(e.get("ended") or e.get("created"))
+    return {i for i in listed if (t := [x for x in ends.get(i, []) if x]) and max(t) < samespot.deadline()}
+
+
 def run(data_dir, stop=lambda: "", now=time.time, get=challengers._get, sleep=time.sleep, log=print):
     """Today's download, if it may run. Returns the number of new games, or None if it did not start."""
     why = closed(data_dir, now()) or stop()
@@ -127,7 +143,8 @@ def run(data_dir, stop=lambda: "", now=time.time, get=challengers._get, sleep=ti
 
     only = None
     if now() >= LIST_END:
-        only = {e["id"] for e in challengers.read_record(data_dir) if e.get("url") and e["t"] < LIST_END}
+        events = challengers.read_record(data_dir)
+        only = {e["id"] for e in events if e.get("url") and e["t"] < LIST_END} | _late(data_dir, events, log)
     sleep(fights.PAUSE)                          # another MetaTFT job may have ended a moment ago
     new = fights.fetch(data_dir, get=once, sleep=sleep, log=log, now=now, only=only,
                        stop=lambda: stop() or ("ended on 10 January" if now() >= END else ""))

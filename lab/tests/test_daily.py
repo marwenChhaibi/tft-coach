@@ -5,7 +5,7 @@ from pathlib import Path
 
 from tests.test_fights import recording, refused
 from tftcoach import challengers
-from tftlab import daily, fights
+from tftlab import daily, fights, samespot
 from tftlab.patches import utc
 
 DAY = 86400
@@ -99,6 +99,50 @@ class Daily(unittest.TestCase):
         self.event(daily.LIST_END + 5, "boards", "game", id="g2", url="http://x/2")
         self.assertEqual(self.run_(daily.LIST_END + 20 * 3600), 1)
         self.assertEqual(self.asked, ["http://x/1"])
+
+    def test_the_list_is_held_back_until_the_same_moment(self):
+        self.assertEqual(challengers.LAST_COUNT, samespot.LAST_COUNT)
+
+    def late(self, fixed=True):
+        """After the deadline: a whole refresh on 6 January fixes the last count's list, then g5 turns up."""
+        z, first = samespot.deadline(), daily.LIST_END + 9 * 3600
+        self.go(utc(2027, 1, 2))
+        self.urls(0)
+        self.event(first, "games", "start")
+        for i, created in ((1, z - 1), (2, z), (3, None), (4, z - DAY)):
+            self.event(first, "games", "game", id=f"g{i}", url=f"http://x/{i}", created=created)
+        self.event(first, "games", "finish", why="complete" if fixed else "rate limit", pages=1, failed_pages=0)
+        self.event(first + 60, "boards", "start")
+        self.event(first + 60, "boards", "finish", why="complete")
+        self.event(first + 120, "games", "game", id="g5", url="http://x/5", created=z - 1)
+        return first + 10 * 3600
+
+    def test_late_games_come_only_from_the_fixed_list(self):
+        t = self.late()
+        self.assertEqual(self.run_(t), 2)
+        self.assertEqual(sorted(self.asked), ["http://x/1", "http://x/4"],
+                         "not g2 (ended too late), g3 (no end time) or g5 (not on the list)")
+        path = self.d / "lab" / "last-list.json"
+        before = path.read_bytes()
+        self.assertEqual(json.loads(before)["games"], ["g1", "g3", "g4"])
+        self.refuses(t + 60, "already ran today")
+        self.listed(t + DAY - 600)
+        self.assertEqual(self.run_(t + DAY), 0)
+        self.assertEqual((self.asked, path.read_bytes()), ([], before))
+        self.refuses(daily.END, "ended")
+
+    def test_no_late_games_without_a_sound_fixed_list(self):
+        self.assertEqual(self.run_(self.late(fixed=False)), 0)
+        self.assertEqual(self.asked, [])
+        for text in ("{", "[]", '{"games": ["g1"]}'):
+            with self.subTest(text):
+                self.setUp()
+                t = self.late()
+                self.event(daily.LIST_END - 5, "boards", "game", id="g0", url="http://x/0")
+                (self.d / "lab" / "last-list.json").write_text(text, encoding="utf-8")
+                self.assertEqual(self.run_(t), 1)
+                self.assertEqual(self.asked, ["http://x/0"], "games known by then are still tried again")
+                self.assertEqual((self.d / "lab" / "last-list.json").read_text(encoding="utf-8"), text)
 
     def test_stops_on_a_refusal_until_a_new_go(self):
         for code in fights.REFUSED:

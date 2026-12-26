@@ -36,6 +36,7 @@ PER_PLAYER = 15      # newest recorded games taken per player
 MAX_NEW = 200        # downloads per run at most; the rest is written down (id, url) and comes next run
 WINDOW_DAYS = 14
 MAX_AGE_H = 12
+LAST_COUNT = 1799154000  # 5 January 2027, 13:00 UTC (the lab's samespot.LAST_COUNT): its last list must start after this
 PAUSE = 2.0          # seconds between requests: MetaTFT bans for ~1 h when hurried
 RETRIES = 3          # tries after "too many requests" before the run stops
 RETRY_WAIT = 60      # seconds to wait then, when the site does not say
@@ -269,6 +270,9 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
     meta = store.get("_meta") or {}
     if now - meta.get("fetched_at", 0) < max_age_h * 3600:
         log(f"challenger games are {(now - meta['fetched_at']) / 3600:.1f} h old, kept")
+        return store
+    if LAST_COUNT - max_age_h * 3600 <= now <= LAST_COUNT:   # a list now would push that one past 5 January
+        log("challenger games: the next list waits until 5 January, 13:00 UTC")
         return store
     if now - meta.get("running", 0) < RUNNING_H * 3600:
         log("another challenger download is running; skipped")

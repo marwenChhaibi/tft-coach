@@ -248,6 +248,22 @@ class RefreshTest(unittest.TestCase):
         # full: the games it had no room for are still known, and the other players are still looked at
         self.assertEqual(why(FakeSite(), max_new=1), ("complete", True, {"u1", "u2", "u4"}))
 
+    def test_the_last_list_waits_for_its_moment(self):
+        z, hour = challengers.LAST_COUNT, 3600
+        def runs(last, now):
+            with tempfile.TemporaryDirectory() as d:
+                challengers._save(d, {"_meta": {"fetched_at": last}, "games": {}, "skip": []})
+                site = FakeSite()
+                challengers.refresh(d, now=now, get=site, log=lambda m: None, pause=0, top=100)
+                return bool(site.calls)
+        self.assertFalse(runs(z - 13 * hour, z - 0.5 * hour), "a list now would push the next one to 6 January")
+        self.assertFalse(runs(z - 40 * hour, z - 12 * hour))
+        self.assertFalse(runs(z - 40 * hour, z))
+        self.assertTrue(runs(z - 40 * hour, z + 1))
+        self.assertTrue(runs(z - 40 * hour, z - 12 * hour - 1), "12 hours old again right at the moment")
+        self.assertTrue(runs(z - 12 * hour - 1, z + 1))
+        self.assertFalse(runs(z - 11 * hour, z + 1), "still never two within 12 hours")
+
     def test_a_full_run_still_looks_at_every_player(self):
         class Two(FakeSite):
             def __call__(self, url):

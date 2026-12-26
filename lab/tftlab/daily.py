@@ -27,6 +27,7 @@ END = utc(2027, 1, 10)         # nothing after this moment
 REREAD = utc(2026, 12, 31)     # from 1 January on, the terms must have been read after this
 NEW_YEAR = utc(2027, 1, 1)
 EVENING = 18                   # hour, UTC: from here on, do not wait for today's list of games any more
+LISTED = ("complete", "200-game cap")   # a list cut at its limit is a list too: what it left out comes with the next one
 SILENT = 20                    # seconds without a sign from daily.vbs before the download stops
 DAY = 86400
 
@@ -70,7 +71,8 @@ def closed(data_dir, now):
 
 def _list_ready(events, now):
     """Are today's games listed, and their addresses looked up after that?"""
-    ends = {j: [e["t"] for e in events if e["job"] == j and e["what"] == "finish" and e["why"] == "complete"] for j in ("games", "boards")}
+    ends = {j: [e["t"] for e in events if e["job"] == j and e["what"] == "finish" and e["why"] in ok]
+            for j, ok in (("games", LISTED), ("boards", ("complete",)))}
     today = [t for t in ends["games"] if t // DAY == now // DAY]
     return bool(today) and any(t >= today[-1] for t in ends["boards"])
 

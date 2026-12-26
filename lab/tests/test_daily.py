@@ -227,6 +227,26 @@ class Daily(unittest.TestCase):
         self.refuses(t, "list of games")
         self.assertEqual(self.run_(utc(2026, 12, 27, daily.EVENING)), 10)
 
+    def test_a_list_cut_at_200_games_counts_and_the_rest_comes_the_next_day(self):
+        t = self.t + DAY
+        self.event(t - 600, "games", "finish", why="200-game cap")
+        self.refuses(t, "list of games")                  # their addresses are not looked up yet
+        self.event(t - 500, "boards", "finish", why="complete")
+        self.assertEqual(self.run_(t), 10)
+        self.urls(13)
+        self.event(t + 3600, "games", "finish", why="complete")
+        self.event(t + 3700, "boards", "finish", why="complete")
+        self.refuses(t + 7200, "already ran today")
+        self.listed(t + DAY - 600)
+        self.assertEqual(self.run_(t + DAY), 3)
+
+    def test_a_list_that_broke_off_is_still_waited_for(self):
+        t = self.t + DAY
+        for why in ("rate limit", "offline", "no ladder", "empty ladder page", "player pages failed"):
+            self.event(t - 600, "games", "finish", why=why)
+            self.event(t - 500, "boards", "finish", why="complete")
+            self.refuses(t, "list of games")
+
     def test_not_beside_the_other_download(self):
         (self.d / "challengers" / "games.json").write_text(json.dumps({"_meta": {"running": self.t - 60}}), encoding="utf-8")
         self.refuses(self.t, "challenger download")

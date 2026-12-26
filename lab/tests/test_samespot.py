@@ -236,6 +236,12 @@ class Folder(unittest.TestCase):
         self.save("list.json", raw)
         self.put("LIST", ("list.json", hashlib.sha256(raw.encode()).hexdigest()[:16]))
 
+    def stored_then(self, games):
+        """The open old games that were stored when the 25 December list was finished."""
+        raw = json.dumps(sorted(g["id"] for g in games))
+        self.save("step1.json", raw)
+        self.put("STEP1", ("step1.json", hashlib.sha256(raw.encode()).hexdigest()[:16]))
+
     def lock(self, start, stores=("challengers", "mine"), ids=()):
         locked = {"from": start, "of": 200, "ids": list(ids)}
         lock.path(self.d).write_text(json.dumps({"stores": {s: locked for s in stores}}))
@@ -282,6 +288,7 @@ class Files(Folder):
         fights.write(self.d, "mine", [dict(g, id="my" + g["id"], src="mine") for g in self.old])
         self.lock(self.old[150]["ended"], ids=[g["id"] for g in self.old[150:]])
         self.listed([g["id"] for g in self.old])
+        self.stored_then(self.old[:150])
         self.fetched()
 
     def go(self, step, now=samespot.CLEAN_FROM, **k):
@@ -338,6 +345,31 @@ class Files(Folder):
             with self.assertRaisesRegex(lock.Locked, "already"):
                 self.go(step)
         self.assertEqual(json.loads(samespot.result_path(self.d, 3, 2).read_text())["verdict"], two["verdict"])
+
+    def test_step_1_uses_only_the_games_stored_when_the_list_was_finished(self):
+        """An old game that a later download brings in stays out: of the result, of the lobbies, and of the log's count."""
+        later = [dict(g, id="later" + g["id"], ended=g["ended"] + 30, place=8) for g in self.old[:40]]
+        fights.write(self.d, "challengers", self.old + self.new + later)
+        seen, real = [], samespot.verdict
+
+        def verdict(*a):
+            seen.append((samespot.result_path(self.d, 3, 1).with_suffix(".begun").exists(), lock.openings(self.d)[-1]))
+            return real(*a)
+        with mock.patch.object(samespot, "verdict", verdict):
+            one = self.go(1)
+        self.assertEqual(one["games"], sorted(g["id"] for g in self.old[:150]))
+        self.assertEqual(sum(one["result"][s] for s in "AB"), 150)
+        [(begun, line)] = seen
+        self.assertTrue(begun, "the ids are saved before any comparison")
+        self.assertEqual((line["why"], line["games"], line["locked"]), ("rule 3, step 1", 150, False), "and so is the log line")
+
+    def test_step_1_refuses_other_games_than_those_stored_then(self):
+        self.stored_then(self.old[:151])                     # one of them is locked, so it is not an open old game
+        self.refused("1 of the 151 games of step 1", 1)
+        self.stored_then(self.old[:150])
+        self.save("step1.json", "[]")
+        with self.assertRaisesRegex(ValueError, "not the file"):
+            self.go(1)
 
     def test_a_crash_after_the_opening_does_not_open_twice(self):
         self.go(1)
@@ -800,6 +832,7 @@ class EveryRule(Folder):
         fights.write(self.d, "mine", [dict(g, src="mine") for g in mine])
         self.lock(samespot.CLEAN_FROM)
         self.listed([g["id"] for g in old])
+        self.stored_then(old)
         self.fetched()
 
     def shown(self, n, a, b):

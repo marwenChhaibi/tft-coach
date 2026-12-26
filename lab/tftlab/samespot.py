@@ -38,6 +38,9 @@ PRICES = "costs-2026-12-25.json", "e7113ca0721e03ef"
 REROLL_COPIES = 6
 PERIOD = "19.2b"               # the clean games of step 2
 LIST = "list-2026-12-25.json", "5102164992926d31"  # the ids of the 25 December download list
+# "on the games stored at that moment": the open old games stored when that list was finished. Games of an earlier date
+# that a later download brought in stay out. Settled before any place was read, and saved before the first run.
+STEP1 = "step1-games-2026-12-25.json", "d64eb404659a74bc"
 LIST_BY = 1798718400           # 31 December 2026, 12:00 UTC: step 1 may run even if that list is not finished
 LAST_COUNT = 1799154000        # 5 January 2027, 13:00 UTC: patches.py marks games uncertain from here on
 ROUND = "r", "lvl", "hp0", "hp1", "gold", "xp", "xpm", "rolls", "me", "bench"
@@ -591,6 +594,11 @@ def run(data_dir, n, step, who, last=False, now=time.time, ok=None):
     own = compare(_placed(own, own, rule, cost), "place")    # your open games: beside the result, never in it
     old = [g for g in lock.games(data_dir, "challengers") if g["ended"] < CLEAN_FROM]
     present = {g["id"] for g in (old if step == 1 else blind(data_dir))}
+    if step == 1:
+        stored = set(_pinned(data_dir, *STEP1))
+        if ok is None and (gone := stored - present):
+            raise lock.Locked(f"{len(gone)} of the {len(stored)} games of step 1 are no longer here as open old games")
+        present &= stored
     if ok is None:
         begin = {"at": at, "who": who, "games": sorted(present), "code": code(), "recordings": rec,
                  "only": last_list(data_dir)["games"] if final else None}

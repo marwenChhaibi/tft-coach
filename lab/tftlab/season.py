@@ -7,7 +7,8 @@
 It uses the older half of the games only. The later half was judged once and is not to be judged again.
 `--plan now` levels when that player did, rolls down to the gold they kept and wants their last board: that is hindsight.
 `--plan start` knows only what was held at the start: units, levels and gold come from similar games (`Past`).
-NOT PROVEN: until that check and the fight check both pass, nothing from here is advice.
+NOT PROVEN: until that check and the fight check both pass, nothing from here is advice. `ranking` says what may be said about comps:
+no order from a start before 4-2, only a trial from 4-2 on. Whatever hands on a comp's place from here must print it.
 
 What is exact: income, interest, streaks, experience and shop odds (`shop.py`). What is taken from recorded games: loot and other
 extra gold, how many items come in, the seven rivals (whole games of recorded players, own boards only), health lost.
@@ -38,6 +39,7 @@ WORST = 30               # more health than this in one defeat is a recording th
 LATE = 10                # gold a player keeps once the recorded game is over
 ALIKE = 10               # similar games a plan is made of
 ITEMS = .3               # what the same finished items count for, next to the same units, when games are compared
+TRIAL = "4-2"             # from here on a plan from similar games beats a random one; before it, it does not
 SHOWN = ("gold", "lvl", "hp0", "board", "rolls", "third")
 JUDGED = ("gold", "lvl", "hp0")     # these three decide: the average gap, at every round up to UNTIL, is at most PART of the
 PART, UNTIL = .25, "6-1"            # distance between the real 10% and 90% (at least 1)
@@ -611,6 +613,14 @@ def parts(real, sims, times, price, labels):
     return out
 
 
+def ranking(at):
+    """What may be said about comps from this start. (may they be put in order, the line to print)."""
+    if at < TRIAL:
+        return False, (f"NO RANKING OF COMPS from {at}: the simulator does not tell a good plan from a random one there, "
+                       "and a comp without shared traits does as well as a real one.")
+    return True, f"TRIAL ONLY from {at}: an order of comps from here is not proven."
+
+
 def list_path(data_dir):
     return Path(data_dir) / "lab" / "season-games.json"
 
@@ -665,6 +675,7 @@ def main():
     how = ("that player's levels, gold kept and last board (hindsight)" if a.plan == "now"
            else "a plan from similar games, by what was held at the start")
     print(f"NOT PROVEN. {len(spots)} real spots at {a.at}, older half of the games, each played {a.times} times with {how}.")
+    print(ranking(a.at)[1])
     print("round  still in      " + "".join(f"{w + ' real / simulated (10%, half, 90%), gap':<58}" for w in SHOWN))
     labels = [k for k in world.labels if k > a.at]
     table = compare(spots, sims, price, labels)

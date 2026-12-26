@@ -304,6 +304,16 @@ class Report(unittest.TestCase):
         got = season.parts(real, sims, 2, PRICE, ["3-3"])
         self.assertEqual([x[1:4] for x in got], [(1, 1, 3), (2, 6, 7)])
 
+    def test_no_ranking_of_comps_before_the_trial_round(self):
+        for at in ("2-1", "3-2", "3-5", "4-1"):
+            may, line = season.ranking(at)
+            self.assertFalse(may)
+            self.assertIn(f"NO RANKING OF COMPS from {at}", line)
+        for at in ("4-2", "5-1"):
+            may, line = season.ranking(at)
+            self.assertTrue(may)
+            self.assertIn("TRIAL ONLY", line)
+
     def test_the_list_of_games_is_made_once_and_new_games_do_not_enter(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "lab").mkdir()

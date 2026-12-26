@@ -178,6 +178,8 @@ def cmd_stats(args, db, data_dir):
 
 
 def cmd_challengers(args, db, data_dir):
+    if args.running:                                # for scripts/refresh.vbs: exit code 3 while a list job is at work
+        sys.exit(3 if challengers.running(data_dir) else 0)
     challengers.refresh(data_dir, top=args.top, max_age_h=args.max_age_hours)
 
 
@@ -239,6 +241,7 @@ def main(argv=None):
     ch = sub.add_parser("challengers")
     ch.add_argument("--top", type=int, default=challengers.TOP, help="leaderboard places looked at")
     ch.add_argument("--max-age-hours", type=float, default=challengers.MAX_AGE_H)
+    ch.add_argument("--running", action="store_true", help="download nothing; exit code 3 while a list job is running")
     co = sub.add_parser("collect")
     co.add_argument("--riot", action="store_true", help="download the raw-game sample instead (Riot key)")
     co.add_argument("--report", action="store_true", help="only print what the database holds")

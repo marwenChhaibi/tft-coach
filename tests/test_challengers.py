@@ -58,6 +58,75 @@ class FakeSite:
         return recording(place=1 if "u1" in url else 6)
 
 
+class SpacingTest(unittest.TestCase):
+    """Every request to MetaTFT starts at least 3 seconds after the one before it, retries included."""
+
+    def run_job(self, site):
+        """One run of the list job on a made-up time. Returns when each request started, and when the job ended."""
+        import io
+        from unittest import mock
+        passed, asked = [NOW], []
+
+        def sleep(s):
+            passed[0] += s
+
+        def urlopen(req, timeout=None):
+            asked.append(passed[0])
+            passed[0] += 0.1                       # the site answers fast
+            out = site(req.full_url)
+            return io.BytesIO(json.dumps(out).encode())
+
+        with tempfile.TemporaryDirectory() as d, mock.patch("urllib.request.urlopen", urlopen), \
+                mock.patch.object(challengers.time, "sleep", sleep):
+            challengers.refresh(d, now=NOW, get=lambda u: challengers._get(u, sleep=sleep), log=lambda m: None)
+        return asked, passed[0]
+
+    def check(self, asked, end, n):
+        self.assertEqual(len(asked), n)
+        self.assertGreaterEqual(asked[0] - NOW, 3)          # another job may have asked a moment ago
+        self.assertGreaterEqual(min(b - a for a, b in zip(asked, asked[1:] + [end])), 3)     # and one may follow
+
+    def test_ladder_players_and_games(self):
+        asked, end = self.run_job(FakeSite())
+        self.check(asked, end, 3 + 6 + 3)       # the made-up ladder gives the same three rows on each page
+
+    def test_after_a_failed_page_or_game(self):
+        site = FakeSite()
+
+        def broken(url):
+            if "Quiet" in url or url.endswith("u2.json"):
+                raise urllib.error.HTTPError(url, 500, "broken", {}, None)
+            return site(url)
+        asked, end = self.run_job(broken)
+        self.assertGreater(len(asked), 10)
+        self.check(asked, end, len(asked))
+
+    def test_when_the_ladder_fails(self):
+        asked, end = self.run_job(FakeSite(fail_board=True))
+        self.check(asked, end, 1)
+
+    def test_when_the_site_asks_for_less_than_3_seconds(self):
+        def busy(url):
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {"Retry-After": "0"}, None)
+        asked, end = self.run_job(busy)
+        self.check(asked, end, 1 + challengers.RETRIES)
+
+    def test_running_is_told_apart(self):
+        """scripts/refresh.vbs asks this before its other MetaTFT steps: the list job outlives the task that started it."""
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(challengers.running(d, NOW))
+            seen = []
+
+            def site(url):
+                seen.append(challengers.running(d, NOW + 1700))
+                return FakeSite()(url)
+            challengers.refresh(d, now=NOW, get=site, log=lambda m: None, pause=0, top=100)
+            self.assertTrue(seen and all(seen))
+            self.assertFalse(challengers.running(d, NOW + 1700))
+            challengers._save(d, {"_meta": {"running": NOW}, "games": {}})      # a crash: not forever
+            self.assertFalse(challengers.running(d, NOW + challengers.RUNNING_H * 3600))
+
+
 class RefreshTest(unittest.TestCase):
     def test_downloads_new_ranked_games_once(self):
         with tempfile.TemporaryDirectory() as d:

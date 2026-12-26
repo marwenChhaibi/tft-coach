@@ -20,7 +20,7 @@ If WScript.Arguments.Named.Exists("look") Then WScript.Quit Abs(procs.Count > 0)
 If procs.Count > 0 Then WScript.Quit 0          ' in a game: never compete with it for the CPU
 
 repo = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
-Dim daily, sign                                  ' the daily download (scripts\daily.vbs) is running: MetaTFT gets one job at a time
+Dim daily, sign                                  ' the daily download (scripts\daily.vbs) or L6 is running: MetaTFT gets one job at a time
 daily = False
 sign = repo & "\data\lab\daily-alive"
 On Error Resume Next                             ' the file may go away while we look
@@ -43,10 +43,14 @@ sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\stats-last.log"" 2>&1"
 If Not daily Then
     cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach challengers"
     sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\challengers-last.log"" 2>&1""", 0, True
+    ' That job takes up to half an hour, but the scheduled task ends this script after 15 minutes and the job goes
+    ' on without it. So it may still be running from an earlier tick: then the MetaTFT steps below wait for a later one.
+    cmd = """" & docker & """ run --rm --network none --cpus 1 -v """ & repo & "\data:/data:ro"" tft-coach challengers --running"
+    daily = (sh.Run("cmd.exe /s /c """ & cmd & """", 0, True) = 3)
 End If
 
 ' The units on every round of those challenger games (L6 keeps only numbers), for the web app's meta
-' page: each game file once, one request every 2 s, waits out the rate limit. Right after L6, never
+' page: each game file once, as slowly as L6, waits out the rate limit. Right after L6, never
 ' at the same time.
 If Not daily Then
     cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.challenger_boards"

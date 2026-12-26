@@ -37,7 +37,7 @@ MAX_NEW = 200        # downloads per run at most; the rest is written down (id, 
 WINDOW_DAYS = 14
 MAX_AGE_H = 12
 LAST_COUNT = 1799154000  # 5 January 2027, 13:00 UTC (the lab's samespot.LAST_COUNT): its last list must start after this
-PAUSE = 2.0          # seconds between requests: MetaTFT bans for ~1 h when hurried
+PAUSE = 3.0          # seconds between the end of one request and the start of the next, as in the lab's daily download
 RETRIES = 3          # tries after "too many requests" before the run stops
 RETRY_WAIT = 60      # seconds to wait then, when the site does not say
 MAX_WAIT = 120       # a longer "come back in" ends the run instead of waiting
@@ -69,7 +69,7 @@ def _get(url, sleep=time.sleep):
             if exc.code != 429:
                 raise
             told = exc.headers.get("Retry-After") if exc.headers else None
-            wait = int(told) if told and told.isdigit() else RETRY_WAIT
+            wait = max(int(told) if told and told.isdigit() else RETRY_WAIT, PAUSE)
             if wait > MAX_WAIT or attempt == RETRIES:     # a long ban ends the run; never sit on it
                 raise RateLimited(url, wait) from exc
             sleep(wait)
@@ -262,6 +262,12 @@ def _game(g):
     return dict(compact(t), set=g.get("set"))
 
 
+def running(data_dir, now=None):
+    """Is a list job at work? A crashed one stops counting after RUNNING_H."""
+    now = time.time() if now is None else now
+    return now - (load(data_dir).get("_meta") or {}).get("running", 0) < RUNNING_H * 3600
+
+
 def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLAYER,
             max_new=MAX_NEW, max_age_h=MAX_AGE_H, pause=PAUSE):
     """Download new recorded games of top-ladder players. Never raises: a failure keeps the cache."""
@@ -274,7 +280,7 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
     if LAST_COUNT - max_age_h * 3600 <= now <= LAST_COUNT:   # a list now would push that one past 5 January
         log("challenger games: the next list waits until 5 January, 13:00 UTC")
         return store
-    if now - meta.get("running", 0) < RUNNING_H * 3600:
+    if running(data_dir, now):
         log("another challenger download is running; skipped")
         return store
     games = store.get("games") or {}
@@ -291,11 +297,14 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
     waiting, empty = 0, False
     try:
         board = []
+        time.sleep(pause)                    # another MetaTFT job may have ended a moment ago
         for offset in range(0, top, 100):
-            page = (rec.ask(get, LEADERBOARD.format(offset=offset)) or {}).get("data") or []
+            try:
+                page = (rec.ask(get, LEADERBOARD.format(offset=offset)) or {}).get("data") or []
+            finally:
+                time.sleep(pause)
             empty = empty or not page
             board += page
-            time.sleep(pause)
     except Exception as exc:                 # offline, site change: never break the reports
         log(f"MetaTFT leaderboard download failed ({exc}); keeping {len(games)} cached games")
         rec.finish("rate limit" if isinstance(exc, RateLimited) else "no ladder")

@@ -149,13 +149,14 @@ class Shop(unittest.TestCase):
         s.settle()
         return s.want
 
-    def test_a_pair_found_takes_the_place_of_a_unit_with_fewer_copies(self):
-        self.assertEqual(self.settled((1, 2, 0, 0), fixed=[]), {"DA_U4b19": [2, ["DA_Sword"]], "DA_U3a19": [2, []]})
-        self.assertEqual(self.settled((1, 2, 3, 0), fixed=[]), {"DA_U4c19": [2, ["DA_Sword"]], "DA_U3a19": [2, []]})
+    def test_a_pair_found_takes_the_place_of_a_unit_not_held(self):
+        self.assertEqual(self.settled((0, 2, 0, 0), fixed=[]), {"DA_U4b19": [2, ["DA_Sword"]], "DA_U3a19": [2, []]})
+        self.assertEqual(self.settled((0, 2, 3, 0), fixed=[]), {"DA_U4c19": [2, ["DA_Sword"]], "DA_U3a19": [2, []]})
 
-    def test_a_plan_unit_stays_when_it_is_core_or_as_far(self):
+    def test_a_plan_unit_stays_when_it_is_core_or_held(self):
         kept = {"DA_U4a19": [2, ["DA_Sword"]], "DA_U3a19": [2, []]}
-        for own, more in (((1, 2, 0, 0), {}), ((1, 2, 0, 0), {"fixed": ["DA_U4a19"]}), ((2, 2, 0, 0), {"fixed": []}),
+        for own, more in (((0, 2, 0, 0), {}), ((1, 2, 0, 0), {"fixed": []}),
+                          ((1, 5, 3, 0), {"fixed": []}), ((0, 2, 0, 0), {"fixed": ["DA_U4a19"]}), ((2, 2, 0, 0), {"fixed": []}),
                           ((3, 5, 0, 0), {"fixed": []}), ((0, 1, 0, 0), {"fixed": []})):
             self.assertEqual(self.settled(own, **more), kept)
 

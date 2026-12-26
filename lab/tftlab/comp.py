@@ -9,7 +9,8 @@ health, gold, level and experience one round earlier, and for how good each play
 
 A gap is in places, minus is better. Each raw gap is pulled towards what is normal for a unit at that round
 (`normal`): with few games most of a big gap is luck. A simulator's forecast can move that starting point, by as much
-as it has earned on the other units: a useless simulator gets little weight, not always exactly 0.
+as it has earned on the other units: a useless simulator gets little weight, not always exactly 0. With a forecast, the
+answer also carries what may be said about comps from that round (`season.ranking`).
 
 `skill` tells how well the check foretells players it has not seen. Without skill at that round it never says "works".
 
@@ -25,7 +26,7 @@ import re
 
 import numpy as np
 
-from . import lock
+from . import lock, season
 
 SAME = 0.3            # places: a gap smaller than this makes no practical difference
 SURE = 0.9
@@ -250,6 +251,8 @@ def ask(games, units, at, period, copies=1, sim=None, sim_gap=None, **conditions
     mine = [s for s, m in zip(rows, mark) if m]
     out = {"units": units, "at": at, "period": period, "games": len(mine), "others": len(rows) - len(mine),
            "players": len({s["player"] for s in mine})}
+    if sim is not None or sim_gap is not None:
+        out["simulator_note"] = season.ranking(at)[1]
     if mine:
         out["place"] = float(np.mean([s["place"] for s in mine]))
         out["ended_on_it"] = float(np.mean([set(units) <= s["final"] for s in mine]))
@@ -316,6 +319,8 @@ def say(a):
         lines.append(f"  the simulator's say: {a['simulator_weight']:.2f} (0 = none)")
     if a.get("why"):
         lines.append(f"  {a['why']}")
+    if a.get("simulator_note"):
+        lines.append(f"  simulator: {a['simulator_note']}")
     return "\n".join([*lines, "  Players who hold this finish so. It does not prove holding it is the reason."])
 
 
@@ -346,6 +351,8 @@ def main():
         with open(a.sim, encoding="utf-8") as f:
             sim = json.load(f)
     if a.what == "grade":
+        if sim is not None:
+            print("simulator:", season.ranking(a.at)[1])
         for seed in [None, *range(a.splits)]:
             print("older/newer" if seed is None else f"players {seed}", json.dumps(
                 grade(games, a.at, a.period, sim, seed=seed), default=lambda v: round(v, 3)))

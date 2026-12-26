@@ -261,13 +261,12 @@ class Season:
         return best > GAIN
 
     def settle(self):
-        """Players go with what they find: a pair takes the place in the plan of a unit of the same cost with fewer copies."""
+        """Players go with what they find: a pair takes the place in the plan of a unit of the same cost they hold none of."""
         price = self.w.price
         for u in sorted((u for u, n in self.own.items() if n >= 2 and u not in self.want), key=lambda u: (-self.own[u], u)):
-            less = [x for x in self.want if x not in self.fixed and price.get(x) == price[u]
-                    and self.own[x] < min(3, self.own[u])]
+            less = [x for x in self.want if x not in self.fixed and price.get(x) == price[u] and not self.own[x]]
             if less:
-                self.want[u] = self.want.pop(min(less, key=lambda x: (self.own[x], x)))
+                self.want[u] = self.want.pop(min(less))
 
     def one_shop(self, keep, gone):
         self.settle()

@@ -138,6 +138,15 @@ class Simulator(unittest.TestCase):
             weights.append(comp.average(comp.normal(self.gaps, dict(zip(MIXED, values))), 1))
         self.assertLess(sorted(weights)[10], .35)
 
+    def test_a_forecast_never_comes_without_what_may_be_said_from_that_round(self):
+        few = games(40, MIXED)
+        for at, line in (("3-2", "NO RANKING OF COMPS from 3-2"), ("4-2", "TRIAL ONLY from 4-2")):
+            for more in ({"sim": MIXED}, {"sim_gap": -1.0}):
+                self.assertIn(line, comp.say(comp.ask(few, ["ua"], at, "19.2b", **more)))
+        full = games(1200, MIXED)
+        self.assertIn("NO RANKING OF COMPS", comp.say(comp.ask(full, ["ua"], "3-2", "19.2b", copies=2, sim=MIXED)))
+        self.assertNotIn("simulator: ", comp.say(comp.ask(full, ["ua"], "3-2", "19.2b", copies=2)))
+
     def test_pull(self):
         mean, error = comp.middle(comp.pull(-1, .5, [(1, 0, .5)]))
         self.assertAlmostEqual(mean, -.5)

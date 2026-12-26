@@ -41,8 +41,8 @@ ALIKE = 10               # similar games a plan is made of
 ITEMS = .3               # what the same finished items count for, next to the same units, when games are compared
 TRIAL = "4-2"             # from here on a plan from similar games beats a random one; before it, it does not
 SHOWN = ("gold", "lvl", "hp0", "board", "rolls", "third")
-JUDGED = ("gold", "lvl", "hp0")     # these three decide: the average gap, at every round up to UNTIL, is at most PART of the
-PART, UNTIL = .25, "6-1"            # distance between the real 10% and 90% (at least 1)
+JUDGED = ("gold", "lvl", "hp0")     # these three decide: the average gap on the spots still in on both sides, at every
+PART, UNTIL = .25, "6-1"            # round up to UNTIL, is at most PART of the distance between the real 10% and 90% (at least 1)
 
 
 def form(unit):
@@ -221,6 +221,7 @@ class Season:
         self.board_ = [[u[0], u[1], list(u[2])] for u in r["me"]]           # the first fight is with the real board
         self.last_ = None, []
         self.log, self.place, self.rolls = [], None, r["rolls"]
+        self.coming = self.label                                            # the round whose shop is open
 
     # ---------- the shop ----------
 
@@ -260,6 +261,21 @@ class Season:
             best = max(best, self.adds(unit, star, has) - self.adds(u, stars(self.own[u]), has))
         return best > GAIN
 
+    def spare(self, on):
+        """What is not on the board, in the order it is sold: outside the plan first, then the least gold in copies."""
+        c = self.w.price
+        return sorted((u for u, n in self.own.items() if n and u not in on), key=lambda u: (u in self.want, c[u] * self.own[u], u))
+
+    def room(self, unit):
+        """Would one more copy of it stay? Not if the bench players hold is full of what is sold after it: then buying it only
+        to sell it again changes nothing."""
+        self.own[unit] += 1
+        on, c = self.fielded(), self.w.price
+        off = self.spare(on)
+        stays = unit in on or sum(c[u] * self.own[u] for u in off[off.index(unit):]) <= self.w.bench.get(self.coming, 0)
+        self.own[unit] -= 1
+        return stays
+
     def settle(self):
         """Players go with what they find: a pair takes the place in the plan of a unit of the same cost they hold none of."""
         price = self.w.price
@@ -283,7 +299,7 @@ class Season:
                 continue
             on = self.fielded()
             if (self.missing(u) > 0 or len(on) < self.level
-                    or self.gold - price[u] >= keep and self.own[u] < 3 and self.useful(u, on)):
+                    or self.gold - price[u] >= keep and self.own[u] < 3 and self.useful(u, on) and self.room(u)):
                 self.own[u] += 1
                 self.gold -= price[u]
         self.settle()
@@ -294,7 +310,7 @@ class Season:
         is a main unit."""
         on = self.fielded()
         c = self.w.price
-        off = sorted((u for u, n in self.own.items() if n and u not in on), key=lambda u: (u in self.want, c[u] * self.own[u], u))
+        off = self.spare(on)
         held = sum(c[u] * self.own[u] for u in off)
         for u in off:
             n = self.own[u]
@@ -309,7 +325,7 @@ class Season:
     # ---------- a round ----------
 
     def shop_phase(self, label, won):
-        was, self.phase = fought(self.label), strength.phase(label)
+        was, self.phase, self.coming = fought(self.label), strength.phase(label), label
         if label not in self.luck.board:                                    # that game is over: go on with one that is not
             self.luck = self.rnd.choice([d for d in self.others if label in d.board] or [self.luck])
         self.gold = paid(self.gold, self.streak, was, won) + round(self.luck.extra.get(label, 0))
@@ -568,17 +584,32 @@ def middle(v):
 
 
 def compare(real, sims, price, labels):
-    """{round: {what: (real 10/50/90%, simulated 10/50/90%, average gap)}} over the players still in the game."""
-    out = {}
+    """{round: {what: (real 10/50/90%, simulated 10/50/90%, average gap)}}. `sims` holds the plays of the first real game, then
+    those of the second... A round counts the spots that are still in on both sides, each of them once: a play that outlives
+    its recorded game has no gold to follow there, so its number says nothing. "left" is how many are in on each side, "all" the
+    gap between everybody who is, "most" the widest limit: the one all the real games would give."""
+    out, times = {}, len(sims) // max(1, len(real))
     for k in labels:
-        a = [dict(r, board=value(r["me"], price), third=third(r["me"], price)) for g in real for r in g["rounds"] if r["r"] == k and known(r)]
-        b = [x for s in sims for x in s.log if x["r"] == k]
-        if min(len(a), len(b)) >= 20:
-            out[k] = {"left": (len(a) / len(real), len(b) / len(sims))}
+        a = {i: dict(r, board=value(r["me"], price), third=third(r["me"], price))
+             for i, g in enumerate(real) for r in g["rounds"] if r["r"] == k and known(r)}
+        b = collections.defaultdict(list)
+        for j, s in enumerate(sims):
+            b[j // times].extend(x for x in s.log if x["r"] == k)
+        both = [i for i in a if b[i]]
+        if len(both) >= 20:
+            every = [x for v in b.values() for x in v]
+            out[k] = {"left": (len(a) / len(real), len(every) / len(sims)), "spots": len(both), "all": {}, "most": {}}
             for w in SHOWN:
-                p, q = [x[w] for x in a], [x[w] for x in b]
-                out[k][w] = middle(p), middle(q), statistics.mean(q) - statistics.mean(p)
+                p, q = [a[i][w] for i in both], [x[w] for i in both for x in b[i]]
+                out[k][w] = middle(p), middle(q), statistics.mean(statistics.mean(x[w] for x in b[i]) - a[i][w] for i in both)
+                theirs = [x[w] for x in a.values()]
+                out[k]["all"][w] = statistics.mean(x[w] for x in every) - statistics.mean(theirs)
+                out[k]["most"][w] = allowed(middle(theirs))
     return out
+
+
+def allowed(spread):
+    return PART * max(1, spread[2] - spread[0])
 
 
 def misses(table):
@@ -587,9 +618,9 @@ def misses(table):
     for k, x in table.items():
         for w in JUDGED:
             p, _, gap = x[w]
-            allowed = PART * max(1, p[2] - p[0])
-            if k <= UNTIL and abs(gap) > allowed:
-                out.append((k, w, round(gap, 1), round(allowed, 1)))
+            most = min(allowed(p), x.get("most", {}).get(w, math.inf))
+            if k <= UNTIL and abs(gap) > most:
+                out.append((k, w, round(gap, 1), round(most, 1)))
     return out
 
 
@@ -675,16 +706,19 @@ def main():
            else "a plan from similar games, by what was held at the start")
     print(f"NOT PROVEN. {len(spots)} real spots at {a.at}, older half of the games, each played {a.times} times with {how}.")
     print(ranking(a.at)[1])
-    print("round  still in      " + "".join(f"{w + ' real / simulated (10%, half, 90%), gap':<58}" for w in SHOWN))
+    print("The gaps are those of the spots still in on both sides, each counted once.")
+    print("round  still in     spots  " + "".join(f"{w + ' real / simulated (10%, half, 90%), gap':<58}" for w in SHOWN))
     labels = [k for k in world.labels if k > a.at]
     table = compare(spots, sims, price, labels)
     for k, x in table.items():
-        print(f"{k}   {x['left'][0]:4.0%} /{x['left'][1]:4.0%}   " + "".join(
+        print(f"{k}   {x['left'][0]:4.0%} /{x['left'][1]:4.0%}  {x['spots']:5}  " + "".join(
             f"{' '.join(f'{v:.0f}' for v in p) + ' / ' + ' '.join(f'{v:.0f}' for v in q) + f'  {d:+.1f}':<58}"
             for p, q, d in (x[w] for w in SHOWN)))
     far = misses(table)
     print("gold, level and health: " + ("close enough at every round" if not far else "too far off at " + ", ".join(
         f"{k} {w} {g:+} (allowed {b})" for k, w, g, b in far)))
+    print("gold gap between everybody still in, not judged (many plays outlive their recorded game): "
+          + ", ".join(f"{k} {x['all']['gold']:+.1f}" for k, x in table.items() if "5-1" <= k <= UNTIL))
     got = [statistics.mean(s.place for s in sims[i * a.times:(i + 1) * a.times]) for i in range(len(spots))]
     real = [g["place"] for g in spots]
     print(f"average place: real {statistics.mean(real):.2f}, simulated {statistics.mean(got):.2f}; "

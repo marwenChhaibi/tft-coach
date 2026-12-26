@@ -170,6 +170,19 @@ class Shop(unittest.TestCase):
             s.sell("2-6")
             self.assertEqual((s.own[weak], weak in s.want, s.gold), (0, False, gold + 3) if sold else (copies, True, gold))
 
+    def test_no_buy_that_would_be_sold_again_for_want_of_room(self):
+        strong, planned, extra = "DA_U5a19", "DA_U1a19", "DA_U2a19"
+        for bench, unit, stays in ((1, extra, False), (2, extra, True), (0, extra, False), (3, planned, True), (0, "DA_U5b19", True)):
+            w = world()
+            w.bench["2-6"] = bench
+            s = season.Season(w, start([[strong, 1, []]], lvl=2 if unit == "DA_U5b19" else 1), plan({planned: [2, []]}), 1)
+            s.coming, before = "2-6", +s.own
+            self.assertEqual(s.room(unit), stays, (bench, unit))
+            self.assertEqual(+s.own, before)
+            s.own[unit] += 1
+            s.sell("2-6")                                                    # what the rule expects is what happens
+            self.assertEqual(s.own[unit] > 0, stays)
+
     def test_level_is_bought_when_there_is_gold(self):
         for gold, level in ((200, 7), (0, 5)):
             s = season.Season(world(), start([[UNITS[0], 1, []]], gold=gold), plan(level={"2-6": 7}), 1)
@@ -219,6 +232,25 @@ class Check(unittest.TestCase):
     def test_a_gap_is_reported_only_when_judged_and_too_big(self):
         row = {"gold": ([10, 20, 50], None, 11), "lvl": ([5, 5, 5], None, .2), "hp0": ([20, 50, 100], None, -19)}
         self.assertEqual(season.misses({"4-2": row, "6-2": row}), [("4-2", "gold", 11, 10.0)])
+
+    def test_only_the_same_spots_are_compared_and_each_counts_once(self):
+        def play(*gold):                                                    # no gold: out before 3-3
+            return SimpleNamespace(place=4, log=[{"r": "3-3", "gold": g, "lvl": 6, "hp0": 100, "rolls": 0, "board": 0, "third": 0}
+                                                 for g in gold])
+        real = [ends(f"g{i}", [], [[UNITS[0], 1, []]], 0, gold=20 + 40 * (i % 2)) for i in range(20)]       # 20 and 60 gold
+        over = dict(ends("over", [], [], 0), rounds=[])                     # recorded game over, play goes on with 0 gold
+        gone = ends("gone", [], [[UNITS[0], 1, []]], 0, gold=900)           # still in, but none of its plays is
+        sims = [play(19), play()] + [play(19 + 40 * (i % 2)) for i in range(1, 20) for _ in "ab"] + [play(0), play(0), play(), play()]
+        got = season.compare([*real, over, gone], sims, PRICE, ["3-3"])["3-3"]
+        self.assertAlmostEqual(got["gold"][2], -1)
+        self.assertEqual((got["spots"], got["left"]), (20, (21 / 22, 41 / 44)))
+        self.assertLess(got["all"]["gold"], -40)
+
+    def test_the_limit_is_never_wider_than_with_all_real_games(self):
+        row = {"gold": ([10, 20, 50], None, 9), "lvl": ([5, 5, 5], None, 0), "hp0": ([20, 50, 100], None, 0)}
+        self.assertEqual(season.misses({"4-2": row}), [])
+        self.assertEqual(season.misses({"4-2": {**row, "most": {"gold": 8}}}), [("4-2", "gold", 9, 8)])
+        self.assertEqual(season.misses({"4-2": {**row, "most": {"gold": 99}}}), [])
 
     def test_same_choices(self):
         got = season.same_choices(game(1, items=["DA_Bow", "DA_Component_Rod"]), PRICE)

@@ -33,6 +33,7 @@ Every container gets `--memory`: 2g for tests and scripts, 4g at most for a trai
 | `fightmix.py` | Who wins a fight between two boards: a fight simulator and version 2 together. The simulators stay outside this repo. Not proven until its judging |
 | `mixjudge.py` | The single judging of `fightmix.py`, in the same opening as version 2: run this one, not `stage1b judge`, or the only opening is used up without the mix |
 | `season.py` | Plays a game forward from a real spot: gold, shops, units, items, fights, health. `check` compares it with real games of the older half, on the spots still in on both sides (`--plan start`: without knowing the last board). Not proven. No ranking of comps from 3-2: it cannot tell a good plan from a random one there. From 4-2 only a trial |
+| `choice.py` | What challengers do at round 4-2 (level, roll, both, save): a small model against a simple table. `count`, then `freeze` and one `judge`, ever. Rules in `docs/tests/choice-at-4-2.md`. Says what is usual, never what is better |
 | `blocks.py` | Long work in small saved blocks: stopped at any moment, it goes on later with the same result. `scripts/idle.ps1` runs such work only while the PC is free |
 | `table.py` | Counts all of it, for the plan's data table |
 

@@ -245,8 +245,48 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(why(Limited()), ("rate limit", True, set()))
         self.assertEqual(why(Offline()), ("no ladder", False, set()))
         self.assertEqual(why(Empty(), top=200)[0], "empty ladder page")
-        # full: the games it had no room for are still known
-        self.assertEqual(why(FakeSite(), max_new=1), ("200-game cap", True, {"u1", "u2", "u4"}))
+        # full: the games it had no room for are still known, and the other players are still looked at
+        self.assertEqual(why(FakeSite(), max_new=1), ("complete", True, {"u1", "u2", "u4"}))
+
+    def test_a_full_run_still_looks_at_every_player(self):
+        class Two(FakeSite):
+            def __call__(self, url):
+                if "/EUW1/Quiet/EUW" in url:
+                    self.calls.append(url)
+                    return {"app_matches": [{"uuid": "v1", "created_timestamp": (NOW - 50) * 1000, "match_data_url": "https://m/v1.json"}]}
+                return super().__call__(url)
+
+        def files(site):
+            return [c for c in site.calls if c.endswith(".json")]
+
+        with tempfile.TemporaryDirectory() as d:
+            site = Two()
+            store = challengers.refresh(d, now=NOW, get=site, log=lambda m: None, pause=0, top=100, max_new=1)
+            self.assertEqual((files(site), list(store["games"]) + store["skip"]), (["https://m/u4.json"], ["u4"]), "the limit holds")
+            self.assertEqual({e["id"]: e["url"] for e in self.rec(d, "game")},
+                             {i: f"https://m/{i}.json" for i in ("u1", "u2", "u4", "v1")})
+            e = self.rec(d, "finish")[-1]
+            self.assertEqual((e["why"], e["pages"], e["new"], e["waiting"]), ("complete", 2, 1, 3))
+            site = Two()                                     # the next run brings the rest, each game once
+            store = challengers.refresh(d, now=NOW + 13 * 3600, get=site, log=lambda m: None, pause=0, top=100)
+            self.assertEqual(sorted(files(site)), [f"https://m/{i}.json" for i in ("u1", "u2", "v1")])
+            self.assertEqual((sorted(store["games"]), self.rec(d, "finish")[-1]["waiting"]), (["u1", "u2", "v1"], 0))
+
+    def test_a_full_run_that_broke_off_is_not_complete(self):
+        class Bad(FakeSite):
+            def __init__(self, exc):
+                super().__init__()
+                self.exc = exc
+
+            def __call__(self, url):
+                if "/EUW1/Quiet/EUW" in url:
+                    raise self.exc
+                return super().__call__(url)
+
+        for exc, why in ((OSError("broken page"), "player pages failed"), (challengers.RateLimited("u", 30), "rate limit")):
+            with self.subTest(why), tempfile.TemporaryDirectory() as d:
+                challengers.refresh(d, now=NOW, get=Bad(exc), log=lambda m: None, pause=0, top=100, max_new=1)
+                self.assertEqual(self.rec(d, "finish")[-1]["why"], why)
 
     def test_one_failed_player_page_in_twenty_is_let_through(self):
         class Many(FakeSite):

@@ -573,6 +573,27 @@ class Files(Folder):
             self.assertFalse(fixed(*runs), runs)
         self.assertTrue(fixed(("games", z + 1, ok), ("boards", z + 2, "offline"), ("boards", z + 3, ok)))
 
+    def test_a_refresh_with_more_games_than_it_downloads_fixes_the_list(self):
+        z = samespot.LAST_COUNT
+        now, urls = z + 60, {i: f"https://m/{i}.json" for i in "abc"}
+
+        def get(url):
+            if "leaderboard" in url:
+                return {"data": [{"riot_id": f"{n}#A", "summoner_region": "kr"} for n in ("P1", "P2")]}
+            mine = "ab" if "/P1/" in url else "c" if "/P2/" in url else None
+            if mine is None:
+                raise OSError("no such file")                # a failed game does not cut a refresh short
+            return {"app_matches": [{"uuid": i, "match_data_url": urls[i], "created_timestamp": (z - 3600) * 1000} for i in mine]}
+
+        def one(url):                                        # the file of a is there: downloaded, but not usable
+            return {} if url == urls["a"] else get(url)
+        with mock.patch.object(challengers, "_game", return_value=None):
+            challengers.refresh(self.d, now=now, get=one, log=lambda m: None, pause=0, top=100, max_new=1)
+        self.assertIsNone(samespot.last_list(self.d), "the address refresh is still to come")
+        self.events("boards", now + 60)
+        self.assertEqual(samespot.last_list(self.d)["games"], ["b", "c"])
+        self.assertEqual(samespot.recordings(self.d)["waiting"], ["b", "c"], "known, and still to download")
+
     def test_an_earlier_patch_ends_the_period(self):
         self.assertEqual(samespot.deadline(), samespot.LAST_COUNT)
         row = ("19.3", "19.3", 2026, 12, 30, "made up")

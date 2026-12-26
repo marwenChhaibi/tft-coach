@@ -1,0 +1,9 @@
+# The list of challenger games now covers every player, even when 200 games are downloaded
+
+**What:** The games download takes 200 games a run at most. When it reached 200 it also stopped reading the pages of the players still to come. Now it stops downloading but reads the rest of the pages, and writes down the games it had no room for (id and address). The run then ends as "complete", because every player was looked at. The run's last line in the record says how many games are waiting.
+
+**Why:** The last same-spot count, due after 5 January, needs one list made by a run that finished completely. The written rule says a run stopped by the 200-game limit does not count. The only run in the record so far stopped at 200, and about 290 games end on a day, so the list could be held up by several more such runs. The written rule, the lock and the one-try rule are not touched, and neither is what makes a game count: the download was changed, not the count.
+
+**Checked:** The added tests failed first: a full run reads every player and downloads no more than its limit, the next run brings the rest once, and a run that broke off (rate limit, too many failed pages) is still not complete. In the lab: after such a run and the address search, the last list is fixed with all its games. One older test expected "200-game cap" for a full run; it now expects "complete", since the run is no longer cut short. The test that a record line with "200-game cap" does not fix the list is unchanged. All tests of the package, the web app and the lab pass.
+
+**Limits:** A full run asks for the remaining player pages too: 21 more in the only run seen so far, 2 seconds apart. The 200 downloads, the 12 hours between runs and the stop on a rate limit are as before. Not solved here: a list fixed after 6 January, 00:00 UTC could name games that the daily download no longer asks for, because it then only asks for games it knew before that moment.

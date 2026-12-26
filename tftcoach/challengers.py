@@ -33,7 +33,7 @@ REGIONS = {"kr": "KR", "euw1": "EUW1", "eun1": "EUN1", "na1": "NA1", "vn2": "VN2
            "me1": "ME1"}
 TOP = 300            # leaderboard places looked at
 PER_PLAYER = 15      # newest recorded games taken per player
-MAX_NEW = 200        # downloads per run at most; the rest comes next run
+MAX_NEW = 200        # downloads per run at most; the rest is written down (id, url) and comes next run
 WINDOW_DAYS = 14
 MAX_AGE_H = 12
 PAUSE = 2.0          # seconds between requests: MetaTFT bans for ~1 h when hurried
@@ -132,7 +132,8 @@ class Record:
       unusable downloaded, but not ranked or too little recorded: id
       failed   not downloaded, or no address found: id, code (the site's answer, null without one)
       control  no request was answered, so one more went out for a recording that is already here: id
-      finish   why ("complete", or what cut the run short), answered (false: no request got an answer, so its failures
+      finish   why ("complete": every player was looked at, or what cut the run short; until 26 December 2026 a run
+               stopped looking at MAX_NEW games, "200-game cap"), answered (false: no request got an answer, so its failures
                are the connection's), and counts
     A run without a finish line crashed.
     """
@@ -283,7 +284,7 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
             rec.add("got", id=uid, ended=g.get("ended_at") or None)
     since_ms = (now - WINDOW_DAYS * 86400) * 1000
     new, players, recording, pages, lost, unnamed = 0, 0, 0, 0, 0, 0
-    capped = empty = False
+    waiting, empty = 0, False
     try:
         board = []
         for offset in range(0, top, 100):
@@ -299,9 +300,6 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
     limited = False
     try:
         for p in board[:top]:
-            if new >= max_new:
-                capped = True
-                break
             name, _, tag = (p.get("riot_id") or "").partition("#")
             region = REGIONS.get(p.get("summoner_region") or "")
             if not name or not tag or not region:
@@ -334,7 +332,7 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
                 if uid in games or uid in skip:
                     continue
                 if new >= max_new:
-                    capped = True
+                    waiting += 1             # no room: known, and downloaded by a later run
                     continue
                 try:
                     raw = rec.ask(get, a["match_data_url"])
@@ -363,9 +361,9 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
     except RateLimited as exc:
         limited = max(LIMITED_RETRY_H * 3600, exc.wait)
     # failed player pages may hide games nobody knows of: up to 1 in 20 is let through
-    why = ("rate limit" if limited else "offline" if not rec.answered else "200-game cap" if capped else
-           "empty ladder page" if empty else "player pages failed" if lost * 20 > pages else "complete")
-    rec.finish(why, pages=pages, failed_pages=lost, unnamed=unnamed, new=new)
+    why = ("rate limit" if limited else "offline" if not rec.answered else "empty ladder page" if empty else
+           "player pages failed" if lost * 20 > pages else "complete")
+    rec.finish(why, pages=pages, failed_pages=lost, unnamed=unnamed, new=new, waiting=waiting)
     cut = now - WINDOW_DAYS * 86400
     games = {k: g for k, g in games.items() if (g.get("ended_at") or 0) >= cut}
     # stopped by the rate limit: the next try comes when the site allows (1 h at least), not MAX_AGE_H later

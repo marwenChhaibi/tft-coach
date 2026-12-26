@@ -36,6 +36,7 @@ Every container gets `--memory`: 2g for tests and scripts, 4g at most for a trai
 | `choice.py` | What challengers do at round 4-2 (level, roll, both, save): a small model against a simple table. `count`, then `freeze` and one `judge`, ever. Rules in `docs/tests/choice-at-4-2.md`. Says what is usual, never what is better |
 | `choices.py` | The 4-2 test, unchanged, at 3-2, 3-5, 4-1, 4-5 and 5-1. `count`, then `freeze` and one `judge` for all five, ever. Rules in `docs/tests/choice-at-five-rounds.md` |
 | `holders.py` | A new finished item is on the board: which unit wears it? A small model against the unit that most often holds it. `count`, `examples`, then `freeze` and one `judge`, ever. Rules in `docs/tests/who-holds-the-item.md`, with why "build or wait" cannot be asked |
+| `join.py` | The tested parts joined into one plan for one round that the gold in hand can pay, against the simple tables joined by the same rules. `count`, `cost` (shuffled answers), then `freeze` and one `judge`, ever. Six rounds, one round ahead: not a full-game brain. Rules in `docs/tests/one-brain.md` |
 | `blocks.py` | Long work in small saved blocks: stopped at any moment, it goes on later with the same result. `scripts/idle.ps1` runs such work only while the PC is free |
 | `table.py` | Counts all of it, for the plan's data table |
 

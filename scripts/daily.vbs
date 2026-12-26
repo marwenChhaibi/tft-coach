@@ -8,6 +8,7 @@ Dim sh, fso, repo, docker, alive, cmd, n
 
 If Now >= DateSerial(2027, 1, 11) Then WScript.Quit 0
 Set sh = CreateObject("WScript.Shell")
+If WScript.Arguments.Named.Exists("look") Then WScript.Quit Abs(Playing())   ' only looks: exit code 1 in a game, else 0
 Set fso = CreateObject("Scripting.FileSystemObject")
 repo = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
 alive = repo & "\data\lab\daily-alive"
@@ -33,9 +34,10 @@ For n = 1 To 1440                                ' two hours at most
 Next
 fso.DeleteFile alive, True
 
+' The games as in idle.ps1. The game runs as TFTClient.exe, with TFTClient-Win64-Shipping.exe beside it.
 Function Playing()
     Dim procs
     Set procs = GetObject("winmgmts:\\.\root\cimv2").ExecQuery( _
-        "select ProcessId from Win32_Process where Name = 'League of Legends.exe'")
+        "select ProcessId from Win32_Process where Name = 'League of Legends.exe' or Name like 'TFTClient%'")
     Playing = procs.Count > 0
 End Function

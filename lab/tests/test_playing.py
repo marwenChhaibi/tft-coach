@@ -1,0 +1,42 @@
+"""The scheduled scripts must know a running game by the same names as the idle runner."""
+import re
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path("/repo/scripts")
+RUNNING = "League of Legends.exe", "TFTClient.exe", "TFTClient-Win64-Shipping.exe"
+NOT_A_GAME = "Riot Client.exe", "RiotClientServices.exe", "LeagueClient.exe", "LeagueClientUx.exe", "wscript.exe"
+
+
+def seen(script, program):
+    """Whether the script's question to Windows finds this program. It understands only equal and like."""
+    asked = re.findall(r'from Win32_Process where ([^"]+)"', (SCRIPTS / script).read_text())
+    assert len(asked) == 1, script
+    found = False
+    for part in asked[0].split(" or "):
+        how, name = re.fullmatch(r"name (=|like) '([^']+)'", part, re.I).groups()
+        rule = re.escape(name).replace("%", ".*") if how == "like" else re.escape(name)
+        found = found or bool(re.fullmatch(rule, program, re.I))
+    return found
+
+
+@unittest.skipUnless(SCRIPTS.exists(), "the repository is not mounted")
+class Playing(unittest.TestCase):
+    def test_both_scripts_know_the_games(self):
+        for script in "daily.vbs", "refresh.vbs":
+            for program in RUNNING:
+                self.assertTrue(seen(script, program), f"{script}: {program}")
+            for program in NOT_A_GAME:
+                self.assertFalse(seen(script, program), f"{script}: {program}")
+
+    def test_same_names_as_the_idle_runner(self):
+        line = re.search(r"^\$GAMES = (.+)$", (SCRIPTS / "idle.ps1").read_text(), re.M).group(1)
+        riot = [n for n in re.findall(r"'([^']+)'", line) if re.match("League|TFTClient", n)]
+        self.assertEqual(len(riot), 2)
+        for script in "daily.vbs", "refresh.vbs":
+            for name in riot:
+                self.assertTrue(seen(script, name + ".exe"), f"{script}: {name}")
+
+
+if __name__ == "__main__":
+    unittest.main()

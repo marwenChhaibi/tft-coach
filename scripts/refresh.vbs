@@ -15,7 +15,8 @@ Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 
 Set procs = GetObject("winmgmts:\\.\root\cimv2").ExecQuery( _
-    "select ProcessId from Win32_Process where Name = 'League of Legends.exe'")
+    "select ProcessId from Win32_Process where Name = 'League of Legends.exe' or Name like 'TFTClient%'")   ' as in idle.ps1
+If WScript.Arguments.Named.Exists("look") Then WScript.Quit Abs(procs.Count > 0)   ' only looks: exit code 1 in a game, else 0
 If procs.Count > 0 Then WScript.Quit 0          ' in a game: never compete with it for the CPU
 
 repo = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))

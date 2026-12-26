@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import io
+import itertools
 import json
 import re
 import tempfile
@@ -174,6 +175,89 @@ class Comparison(unittest.TestCase):
         self.assertIn("later half: gap -1.00, range by lobby -2.00 to -0.10, by player -2.00 to +0.40, games A 50 / B 50", lines)
 
 
+FEW, ZERO, LATE = "too few games on one side", "a range includes zero", "it does not hold in the later half"
+
+
+def verdict_before(main, passed, late, step):
+    """(verdict, why, note) as the code gave them until 26 December 2026, when it stopped at the first reason."""
+    no = "can't say yet"
+    if main is None or min(main["A"], main["B"]) < samespot.MIN_SIDE:
+        return no, FEW, ""
+    if not all(passed.values()):
+        return no, "the two sides already differed: " + ", ".join(k for k, v in passed.items() if not v), ""
+    if min(main["lobby"][0], main["player"][0]) > 0:
+        return "rejected", "B finished better", ""
+    if max(main["lobby"][1], main["player"][1]) >= 0:
+        return no, ZERO, ""
+    if late is None or late["gap"] >= 0:
+        return no, LATE, ""
+    if step == 1:
+        return no, "A finished better, but old games can only reject", ""
+    return "confirmed", "A finished better", samespot.NOTE if max(late["lobby"][1], late["player"][1]) >= 0 else ""
+
+
+class Reasons(unittest.TestCase):
+    """Every mix of too few games, ranges, checks and later half. Settled after step 1, point 3: step 2 prints every
+    reason that applies, in the page's order, and no verdict moves."""
+
+    RANGES = {"below": [-2.0, -0.5], "touches from below": [-2.0, 0.0], "across": [-1.0, 1.0],
+              "touches from above": [0.0, 2.0], "above": [0.5, 2.0]}
+
+    def mixes(self):
+        """(rule, main, {value: check result}, late, the same in words)"""
+        def c(gap, lobby, player, a=50, b=50):
+            return {"gap": gap, "lobby": lobby, "player": player, "A": a, "B": b}
+        r = self.RANGES
+        mains = [(("no group", None, None), None)]
+        for (x, lobby), (y, player), (a, b) in itertools.product(r.items(), r.items(), ((50, 50), (30, 30), (29, 50), (50, 29))):
+            mains.append(((min(a, b) < 30, x, y), c(0.1, lobby, player, a, b)))
+        checks = [("pass", c(0.0, r["across"], r["across"])), ("pass", c(0.5, r["touches from above"], r["across"])),
+                  ("fail", c(1.0, r["above"], r["across"])), ("fail", c(-1.0, r["across"], r["below"])), ("fail", None)]
+        lates = [(True, c(-1.0, r["below"], r["below"])), (True, c(-0.1, r["across"], r["below"])), (False, c(0.0, r["across"], r["across"])),
+                 (False, c(1.0, r["above"], r["above"])), (False, None)]
+        for n, values in ((1, ("two_stars", "gold")), (3, ("early_hp", "two_stars"))):
+            for (mw, main), (w1, c1), (w2, c2), (lw, late) in itertools.product(mains, checks, checks, lates):
+                yield n, main, dict(zip(values, (c1, c2))), late, (mw, w1, w2, lw)
+
+    def test_every_reason_in_page_order_and_no_verdict_moves(self):
+        seen = {}
+        for n, main, checks, late, ((few, x, y), one, two, holds) in self.mixes():
+            with mock.patch.object(samespot, "compare", lambda rs, v: main if v == "place" else checks[v]), \
+                    mock.patch.object(samespot, "halves", lambda rs: (None, late)):
+                got = {step: samespot.verdict([], samespot.RULES[n], step) for step in (1, 2)}
+            for step, v in got.items():
+                was = verdict_before(main, v["passed"], late, step)
+                self.assertEqual((v["verdict"], v["note"]), (was[0], was[2]))
+                if step == 1 or v["verdict"] != "can't say yet":
+                    self.assertEqual(v["why"], was[1], "only the words of step 2's can't say yet change")
+            v = got[2]
+            seen[v["verdict"]] = seen.get(v["verdict"], 0) + 1
+            if v["verdict"] != "can't say yet":
+                continue
+            want = [FEW] if few else []
+            if main and not (x == y == "above" or x == y == "below"):
+                want.append(ZERO)
+            if n == 3 and one == "fail":
+                want.append("check 4 failed: earlier health")
+            same = [k for k, w in (("two_stars", one), ("gold", two)) if w == "fail"] if n == 1 else ["two_stars"] * (two == "fail")
+            if same:
+                want.append("check 5 failed: same boards, " + " and ".join(same))
+            if not holds and not x == y == "above":
+                want.append(LATE)
+            self.assertTrue(want, "a can't say yet always has a reason")
+            self.assertEqual(v["why"], "; ".join(want))
+        self.assertEqual(set(seen), {"can't say yet", "confirmed", "rejected"})
+
+    def test_all_of_them_printed(self):
+        across, bad = ({"gap": 0.5, "lobby": self.RANGES[k], "player": self.RANGES[k], "A": 9, "B": 50} for k in ("across", "above"))
+        with mock.patch.object(samespot, "compare", lambda rs, v: across if v == "place" else bad), \
+                mock.patch.object(samespot, "halves", lambda rs: (across, across)):
+            v = samespot.verdict([], samespot.RULES[3], 2)
+        self.assertEqual(samespot.report(dict(v, rule=3, step=2, mine=None, recordings=None))[0],
+                         "rule 3, pay for level 7 at 3-5, step 2: can't say yet (too few games on one side; a range includes zero; "
+                         "check 4 failed: earlier health; check 5 failed: same boards, two_stars; it does not hold in the later half)")
+
+
 class Known(unittest.TestCase):
     """Made-up games with a known answer, 12 seeds each: checks 4 and 5 each stop about 1 fair rule in 15 by chance, so
     no single seed is trusted. The rates over 200 runs: python -m tftlab.madeup_spots"""
@@ -198,7 +282,7 @@ class Known(unittest.TestCase):
 
     def test_too_few(self):
         for v in self.results("one side rare", 400):
-            self.assertEqual((v["verdict"], v["why"]), ("can't say yet", "too few games on one side"))
+            self.assertEqual((v["verdict"], v["why"].split("; ")[0]), ("can't say yet", "too few games on one side"))
 
     def test_differences_before_the_choice(self):
         for case, check in (("health decided before", "earlier health"), ("boards decide", "same boards, two_stars")):
@@ -208,7 +292,7 @@ class Known(unittest.TestCase):
 
     def test_it_must_hold_later(self):
         vs = self.results("effect that fades")
-        self.assertIn("it does not hold in the later half", [v["why"] for v in vs])
+        self.assertIn("it does not hold in the later half", [v["why"] for v in vs], "for some it is the only reason")
 
 
 class Folder(unittest.TestCase):
@@ -390,7 +474,13 @@ class Files(Folder):
             n, by_rule = samespot.count(self.d)
             self.assertEqual((n, sum(by_rule[3].values())), (100, 100))
             self.go(1)
-            self.assertEqual(set(self.go(2)["used"]), {g["id"] for g in self.new})
+            with mock.patch.object(samespot, "lobbies", wraps=samespot.lobbies) as numbered:
+                samespot.count(self.d)
+                self.assertEqual(set(self.go(2)["used"]), {g["id"] for g in self.new})
+            clean = {g["id"] for g in self.new + later}
+            with_clean = [ids for c in numbered.call_args_list if (ids := {g["id"] for g in c.args[0]}) & clean]
+            self.assertEqual(with_clean, [clean] * len(with_clean), "lobbies are numbered over every clean game, before the period")
+            self.assertGreaterEqual(len(with_clean), 2, "in the count and in the opening")
 
     def test_step_one_waits_for_the_list(self):
         self.listed(["never tried", *(g["id"] for g in self.old)])
@@ -900,12 +990,13 @@ class EveryRule(Folder):
             with self.subTest(rule=n):
                 self.setUp()
                 self.fill(n, 0)
-                self.through(n, 0, "can't say yet (a range includes zero)")
+                self.through(n, 0, f"can't say yet ({ZERO}; {LATE})")
 
     def test_the_last_count(self):
         """72 a side is too few before 5 January. Then the rule opens, and only the games of the last list count."""
         for n in samespot.RULES:
-            for gap, verdict in ((-1, "confirmed (A finished better)"), (0, "can't say yet (a range includes zero)")):
+            none = ZERO if n == 2 else f"{ZERO}; {LATE}"     # worked out by hand: rule 2's later half is at -0.047, the others above 0
+            for gap, verdict in ((-1, "confirmed (A finished better)"), (0, f"can't say yet ({none})")):
                 with self.subTest(rule=n, gap=gap):
                     self.setUp()
                     self.fill(n, gap, blocks=(3, 1))

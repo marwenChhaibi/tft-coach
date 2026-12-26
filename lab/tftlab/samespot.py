@@ -247,21 +247,28 @@ def verdict(rs, rule, step):
     early, late = halves(rs)
     out = {"verdict": "can't say yet", "why": "", "note": "", "result": main, "earlier_half": early, "later_half": late,
            "checks": checks, "passed": passed}
-    if main is None or min(main["A"], main["B"]) < MIN_SIDE:
-        return dict(out, why="too few games on one side")
-    if not all(passed.values()):
-        return dict(out, why="the two sides already differed: " + ", ".join(k for k, v in passed.items() if not v))
-    if min(main["lobby"][0], main["player"][0]) > 0:
+    few = main is None or min(main["A"], main["B"]) < MIN_SIDE
+    above = main is not None and min(main["lobby"][0], main["player"][0]) > 0
+    below = main is not None and max(main["lobby"][1], main["player"][1]) < 0
+    holds = late is not None and late["gap"] < 0
+    if not few and above and all(passed.values()):
         return dict(out, verdict="rejected", why="B finished better")
-    if max(main["lobby"][1], main["player"][1]) >= 0:
-        return dict(out, why="a range includes zero")
-    if late is None or late["gap"] >= 0:
-        return dict(out, why="it does not hold in the later half")
-    if step == 1:
-        return dict(out, why="A finished better, but old games can only reject")
-    # the later half only has to point the same way: an effect that ended halfway still passes 4 times in 10
-    note = NOTE if max(late["lobby"][1], late["player"][1]) >= 0 else ""
-    return dict(out, verdict="confirmed", why="A finished better", note=note)
+    if not few and below and all(passed.values()) and holds:
+        if step == 1:
+            return dict(out, why="A finished better, but old games can only reject")
+        # the later half only has to point the same way: an effect that ended halfway still passes 4 times in 10
+        note = NOTE if max(late["lobby"][1], late["player"][1]) >= 0 else ""
+        return dict(out, verdict="confirmed", why="A finished better", note=note)
+    failed = [k for k, v in passed.items() if not v]
+    small = ["too few games on one side"] if few else []
+    zero = ["a range includes zero"] if main is not None and not above and not below else []
+    later = ["it does not hold in the later half"] if not holds and not above else []
+    if step == 1:                                            # as step 1 was run: the first reason only
+        return dict(out, why=[*small, *["the two sides already differed: " + ", ".join(failed)] * bool(failed), *zero, *later][0])
+    same = [k.removeprefix("same boards, ") for k in failed if k != "earlier health"]
+    four = ["check 4 failed: earlier health"] if "earlier health" in failed else []
+    five = ["check 5 failed: same boards, " + " and ".join(same)] if same else []
+    return dict(out, why="; ".join([*small, *zero, *four, *five, *later]))    # every reason, in the page's order
 
 
 def line(name, c):

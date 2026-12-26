@@ -116,7 +116,11 @@ class Once(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(choice.lock, "games", lambda *_: games), \
                 mock.patch.object(choice, "DRAWS", 200):
             page = Path(d) / "page.md"
-            page.write_text("the rules " + choice.save_list(d)["sha256"], encoding="utf-8")
+            named = "the rules " + choice.save_list(d)["sha256"]
+            sums = choices.contents(games)
+            self.assertEqual(len(set(sums.values())), 5)
+            good = named + "".join(f"\n| {r} | {s} |" for r, s in sums.items())
+            page.write_text(good, encoding="utf-8")
             old = choice.folder(d) / "frozen.json"
             old.write_text(json.dumps({"marks": {**choice.marks(page), "choice.py": "other"}}), encoding="utf-8")
             with self.assertRaises(lock.Locked):            # not the code of the 4-2 test
@@ -124,6 +128,12 @@ class Once(unittest.TestCase):
             old.write_text(json.dumps({"marks": {**choice.marks(page), "page": "another page"}}), encoding="utf-8")
             with self.assertRaises(lock.Locked):            # not frozen yet
                 choices.judge(d, page)
+            swapped = {**sums, "3-2": sums["3-5"], "3-5": sums["3-2"]}
+            for wrong in ({**sums, "5-1": "0" * 64}, swapped):
+                page.write_text(named + "".join(f"\n| {r} | {s} |" for r, s in wrong.items()), encoding="utf-8")
+                with self.assertRaisesRegex(lock.Locked, "spots"):
+                    choices.freeze(d, page, "someone", "abc")
+            page.write_text(good, encoding="utf-8")
             choices.freeze(d, page, "someone", "abc")
             with self.assertRaises(FileExistsError):
                 choices.freeze(d, page, "someone", "abc")
@@ -132,6 +142,12 @@ class Once(unittest.TestCase):
             with self.assertRaises(lock.Locked):
                 choices.judge(d, page)
             page.write_text(text, encoding="utf-8")
+            row = next(r for r in games[7]["rounds"] if r["r"] == "4-3")
+            row["hp1"] += 1                                 # same ids, one recording read differently
+            with self.assertRaisesRegex(lock.Locked, "spots.*4-5"):
+                choices.judge(d, page)
+            row["hp1"] -= 1
+            self.assertFalse((choices.folder(d) / "results").exists())
             out = choices.judge(d, page)
             self.assertEqual(list(out), list(choices.ROUNDS))
             for r, x in out.items():

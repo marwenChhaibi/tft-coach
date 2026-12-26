@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import collections
 import contextlib
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -95,14 +96,30 @@ def same_code(data_dir):
         raise lock.Locked("the code is not the one the 4-2 test was run with")
 
 
+def contents(games_):
+    """A fingerprint of every round's spots: the ids alone would not show that a recording was read differently."""
+    return {r: hashlib.sha256(json.dumps(spots(games_, r)[0], sort_keys=True).encode()).hexdigest() for r in ROUNDS}
+
+
+def same_spots(games_, page):
+    """Each round's fingerprint must stand in the page, on the line of its own round."""
+    lines = Path(page).read_text(encoding="utf-8").splitlines()
+    now = contents(games_)
+    other = [r for r, sha in now.items() if not any(line.startswith(f"| {r} |") and sha in line for line in lines)]
+    if other:
+        raise lock.Locked(f"the spots are not the ones the page names: {', '.join(other)}")
+    return now
+
+
 def freeze(data_dir, page, who, commit, now=time.time):
     if not who.strip() or not commit.strip():
         raise lock.Locked("freezing needs who and the commit of the page")
-    sha = choice.listed(data_dir)[1]
+    ids, sha = choice.listed(data_dir)
     if sha not in Path(page).read_text(encoding="utf-8"):
         raise lock.Locked("the page does not name this list of games")
     same_code(data_dir)
-    out = {"at": now(), "who": who, "commit": commit, "marks": marks(page), "games": sha}
+    out = {"at": now(), "who": who, "commit": commit, "marks": marks(page), "games": sha,
+           "spots": same_spots(choice.games(data_dir, set(ids)), page)}
     folder(data_dir).mkdir(parents=True, exist_ok=True)
     with open(folder(data_dir) / "frozen.json", "x", encoding="utf-8") as f:       # never a second time
         json.dump(out, f)
@@ -122,6 +139,8 @@ def judge(data_dir, page, now=time.time):
     if sha != kept["games"]:
         raise lock.Locked("the list of games is not the frozen one")
     games_ = choice.games(data_dir, set(ids))
+    if same_spots(games_, page) != kept["spots"]:
+        raise lock.Locked("the spots are not the frozen ones")
     (folder(data_dir) / "results").mkdir()                                          # taken before the first score: one run
     out = {}
     for r in ROUNDS:
@@ -140,7 +159,7 @@ def main():
     a = ap.parse_args()
     if a.what == "count":
         games_ = choice.games(a.data, set(choice.listed(a.data)[0]))
-        out = {r: count(games_, r) for r in ROUNDS}
+        out = {**{r: count(games_, r) for r in ROUNDS}, "fingerprints": contents(games_)}
     else:
         out = freeze(a.data, a.page, a.who, a.commit)["marks"] if a.what == "freeze" else judge(a.data, a.page)
     print(json.dumps(out, indent=1))

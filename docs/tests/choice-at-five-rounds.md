@@ -21,6 +21,18 @@ the small model, and what is shown but not judged. **Nothing was changed after s
 - These games were used before, also for the 4-2 test. So a pass is a **trial pass** until it holds on newer games.
 - The five rounds come from the same games and the same players. **They are not five independent proofs.**
 
+**Fingerprint of the spots.** The ids alone would not show that a recording was read differently. So each round's used spots (inputs, choice, player,
+game) also have a sha256. The freeze and the run compute it again and refuse if one differs, before any score. The person who freezes the page computed the
+same five values.
+
+| Round | sha256 of the spots |
+|---|---|
+| 3-2 | `dfa441bd134d5a9fea6b0fb6dd7fd15dd964966e79d8a25af45d27c3fd7b32b1` |
+| 3-5 | `28d3899d329c9867bfa2f3c668c918a0cad765d45ea584846c61900d9500b782` |
+| 4-1 | `c185ac902401f36586f41e973e5ec3723eaae5bfa34924b6752a09d2f4cb6328` |
+| 4-5 | `cdf7e3cf1fee2afeebb5dc3dbbde1f8cc3267dbf894440a9fe7eb5e56df50c65` |
+| 5-1 | `a43ee8a1597efa799a65de0356f5479cf4eb59e179c943929609bb8f222bb344` |
+
 ## The round before
 
 Rounds 3-4 and 4-4 are carousels and are not in the recordings.
@@ -84,6 +96,7 @@ At 3-2 the unsure rounds also differ in the choice itself: 3 of 84 rolled, again
 - It runs once. A second run is refused, also after a failure in the middle.
 - **All five answers are reported together: passes, fails and "can't say yet", with the sentence "five rounds were tried".** No round is reported alone,
   and there is no average over the five.
+- For each round we name the chance bands that were judged and those that were not (under 100 spots). We claim nothing for a band that was not judged.
 - With five tries, one is more likely to pass by luck than with one. We do not change the mark for that; we say it next to the result.
 - **Fail:** the table stays for that round. No tuning and no second try on these games. A pass in one round does not help another.
 - Also shown for each round, not judged: the small model (level, missing experience and gold only) and players at level 8 or more, with the number of spots.

@@ -13,3 +13,6 @@
 - The last-game answer stays off for a game whose patch is not sure.
 - A game on the day of the patch itself is labelled "played around the change": the hour differs per server. Sure labels start at 09:00 UTC the next day.
 - If the patch changes a fixed number in the habit rule (free XP, XP price, income, interest), the rule must be changed too; this script does not do that.
+
+Later the same day: the comment above `NEXT` in `backend/app/periods.py` now says that 6 January is an estimate, not a
+known date.

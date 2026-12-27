@@ -52,6 +52,7 @@ class IdleRunner(unittest.TestCase):
         text = (SCRIPTS / "lab.vbs").read_text()
         self.assertIn(r"\scripts\idle.ps1", text)
         self.assertIn("log -1 --format=%H -- lab tftcoach", text)
+        self.assertIn("ps -q --filter ancestor=tft-lab", text)      # never while a lab run is going
         self.assertIn("-t tft-lab ", (SCRIPTS / "setup.ps1").read_text())
 
     @unittest.skipUnless(SCRIPTS.exists(), "the repository is not mounted")

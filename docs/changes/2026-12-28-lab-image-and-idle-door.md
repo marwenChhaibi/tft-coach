@@ -4,6 +4,7 @@
 - Added `scripts/lab.vbs`, started hidden by `refresh.vbs` every 5 minutes, never with a game open, never waited for:
   - The `tft-lab` image carries the commit it was built from as a label. When `lab/` or `tftcoach/` has a newer commit, the
     image is built again from that commit. Uncommitted work never gets in. A failed build waits 20 minutes.
+    It is not built while a lab container runs.
   - When a job in `data/lab/idle/jobs` is not done, it starts `idle.ps1`, which decides when the job may run.
 - `idle.ps1`: at most 11 processors while the PC is free and 6 in `while-working` mode (it took all but 2 before, 18 on a
   PC with 20). When the mode changes during a job, the job is stopped and goes on with fewer.

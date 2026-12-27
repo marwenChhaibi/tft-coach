@@ -3,6 +3,7 @@
 '
 ' 1. The image. It carries the commit it was built from as a label. When lab\ or tftcoach\ has a newer commit, it is built
 '    again from that commit, so work that is not committed yet never gets in. Log: data\lab\image-last.log.
+'    Not while a lab container runs: a run of many containers in a row must not change its image halfway.
 ' 2. Heavy runs. scripts\idle.ps1 is the only door for them: it decides when they may run and stops them. It is started
 '    here when a job in data\lab\idle\jobs has no done.txt and no failed.txt, and it ends by itself when none is left.
 Option Explicit
@@ -23,7 +24,8 @@ note = repo & "\data\lab\image-note.txt"
 record = repo & "\data\lab\image-last.log"
 commit = Answer(git & "log -1 --format=%H -- lab tftcoach")
 If Len(commit) = 40 Then
-    If Answer(docker & "image ls -q --filter label=tft.commit=" & commit & " tft-lab:latest") = "" And Not Recent(record) Then
+    If Answer(docker & "image ls -q --filter label=tft.commit=" & commit & " tft-lab:latest") = "" And Not Recent(record) _
+            And Answer(docker & "ps -q --filter ancestor=tft-lab") = "" Then
         sh.Run "cmd.exe /s /c ""(" & git & "archive " & commit & " lab tftcoach | " & docker & _
             "build -q -f lab/Dockerfile -t tft-lab --label tft.commit=" & commit & " -) > """ & record & """ 2>&1""", 0, True
     End If

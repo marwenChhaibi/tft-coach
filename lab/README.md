@@ -40,6 +40,7 @@ Every container gets `--memory`: 2g for tests and scripts, 4g at most for a trai
 | `walk.py` | One finished game of your own, round by round, for after the game only: the start, what challengers did there, the plan of `join.py` with its average miss, what was done. Says usual, unusual or can't say, never better. Output is private |
 | `places.py` | Where units stand at 2-5, 3-2, 4-2 and 5-1: row and side of the main carry and tank, corners, spacing. Challengers by round and by player, next to your own open games. Usual, never better. Output is private |
 | `papers.py` | Which exam paper a newer challenger game belongs to, A or B, from its id alone. Fixed before those games were opened for the exam: never change it |
+| `pairs.py` | For the exam: pairs of similar spots from two players, picked from the facts alone, with the choices closed. `count` says how many there are |
 | `blocks.py` | Long work in small saved blocks: stopped at any moment, it goes on later with the same result. `scripts/idle.ps1` runs such work only while the PC is free |
 | `table.py` | Counts all of it, for the plan's data table |
 

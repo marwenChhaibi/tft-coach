@@ -1,8 +1,7 @@
 # Test page: how good is this spot?
 
-**DRAFT of 27 December 2026. Approved to build, not frozen, not run.** No model was fitted on real games and no input was compared with a final place for this page.
-The code is `lab/tftlab/value.py`. This page becomes final when a second person freezes it by commit, with the code and the fingerprints.
-After that nothing changes, and all six rounds run once, together.
+**FROZEN on 27 December 2026 by a second person (KARIM), by the commit that holds this line. Not run.** No model was fitted on real games and no input was compared with a final place for this page.
+The code is `lab/tftlab/value.py`. From here on nothing changes, and all six rounds run once, together.
 
 **Question, for each round alone:** does the whole spot (gold, streak, board, stars, items, pairs) tell us more about the final place than health, level and health
 rank do, for players the model never saw?
@@ -188,7 +187,20 @@ sha256 of the spots of each round. The code compares them before freezing and be
 
 Frozen with this page: `value.py`, `choice.py`, `choices.py`, `holders.py`, `fights.py`, `season.py`, `shop.py`, `costs.py`, `patches.py`, `lock.py` in `lab/tftlab/`, and `tftcoach/metatft.py`.
 
+## The second person's check, before the freeze
+
+- All six fingerprints and every count in the tables were computed again and match.
+- A second reader, written apart from this code, read all 5,822 spots: 0 differences in any fact.
+- Changing the asked round itself (all but the health it starts with), every later round and the final place moved 0 of the 5,822 spots.
+- A judged player's own places never changed what was predicted for them (3-2, 4-2 and 5-1).
+- **Made-up places, nothing to learn beyond health, level and rank:** 0 passes in 6 rounds x 31 tries.
+- **Made-up places, a strong effect** (error about 10 to 16% lower): 59 passes in 60. **A weaker one** (about 3 to 6% lower): 14 passes in 60.
+  So a round that fails may still hold a small real effect. A fail means "not shown to be big enough", never "it does not matter".
+- Not solved, only known: two of the players can have been in the same lobby, so their spots are not fully apart. The redraws are by player.
+
+No model was fitted on real places for any of this.
+
 ## Left to do
 
-1. A second person freezes this page and the code by commit, after computing the fingerprints again.
+1. `freeze` with the id of this commit.
 2. A written OK for the single run.

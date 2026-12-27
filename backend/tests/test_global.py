@@ -2,6 +2,8 @@
 import json
 import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -10,6 +12,7 @@ from app import global_stats as gs
 from app import state
 from app.main import create_app
 from jobs import global_stats as job
+from tftcoach import gate
 
 from . import fixtures_api as fx
 
@@ -129,6 +132,34 @@ class Job(unittest.TestCase):
         run(self.d, f, now=2e6 + 600)
         self.assertEqual(f.urls, [])
         self.assertIsNone(run(self.d, f, now=2e6 + 4000)["error"])
+
+    def test_a_refusal_or_rate_limit_ends_the_run_at_once(self):
+        def error(code, wait=None):
+            return urllib.error.HTTPError("u", code, "no", {"Retry-After": wait} if wait else {}, None)
+        for exc, again in ((error(403), 3600), (error(429, "20000"), 20000), (gate.Closed("shut"), 3600)):
+            with self.subTest(exc), tempfile.TemporaryDirectory() as d:
+                asked, good = [], Fetch()
+
+                def fetch(url):
+                    asked.append(url)
+                    if "comp_details" in url:
+                        raise exc
+                    return good(url)
+                run(d, fetch, now=1e6)
+                self.assertEqual(sum("comp_details" in u for u in asked), 1, "not the other comps too")
+                f = Fetch()
+                run(d, f, now=1e6 + again - 60)
+                self.assertEqual(f.urls, [])
+                run(d, f, now=1e6 + again + 60)
+                self.assertTrue(f.urls)
+
+    def test_without_a_go_nothing_is_asked_and_the_copy_stays(self):
+        run(self.d, Fetch(), now=1e6)
+        before = {p: p.read_bytes() for p in Path(self.d).rglob("*") if p.is_file()}
+        with mock.patch("urllib.request.urlopen") as ask:
+            run(self.d, None, now=1e6 + 13 * 3600)
+        ask.assert_not_called()
+        self.assertEqual({p: p.read_bytes() for p in Path(self.d).rglob("*") if p.is_file()}, before)
 
     def test_one_comp_may_fail_but_not_all(self):
         out = run(self.d, Fetch(fail=("2",)), now=1e6)

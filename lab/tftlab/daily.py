@@ -6,6 +6,7 @@
 
 Nothing is downloaded without a `go`: a person read MetaTFT's terms and wrote down what they say. A new `go` is needed
 from 1 January on, and after every stop by MetaTFT (401, 403, 451, or a second "too many requests" in one day).
+The same go and the same stop hold for every other job that asks MetaTFT (tftcoach/gate.py).
 From 6 January on it may still ask for games of the last count's list (samespot.last_list) that ended before its
 deadline, 5 January 13:00 UTC. That list is made once and never grows.
 `--alive` is the file daily.vbs keeps writing to. It deletes the file when a game starts; the download then stops.
@@ -18,49 +19,26 @@ import time
 import urllib.error
 from pathlib import Path
 
-from tftcoach import challengers
+from tftcoach import challengers, gate
 
 from . import fights, lock, samespot
 from .patches import utc
 
 START = utc(2026, 12, 26)      # the Stage 0 download already ran on the 25th
 LIST_END = utc(2027, 1, 6)     # later than this only games known by then, or on the fixed list, are asked for
-END = utc(2027, 1, 10)         # nothing after this moment
-REREAD = utc(2026, 12, 31)     # from 1 January on, the terms must have been read after this
-NEW_YEAR = utc(2027, 1, 1)
+END = gate.END                 # 10 January: nothing after this moment
 EVENING = 18                   # hour, UTC: from here on, do not wait for today's list of games any more
 LISTED = ("complete", "200-game cap")   # a list cut at its limit is a list too: what it left out comes with the next one
 SILENT = 20                    # seconds without a sign from daily.vbs before the download stops
 DAY = 86400
 
 
-def _file(data_dir, name):
-    return Path(data_dir) / "lab" / f"daily-{name}.json"
-
-
-def _read(data_dir, name):
-    try:
-        out = json.loads(_file(data_dir, name).read_text(encoding="utf-8"))
-        return out if isinstance(out, dict) and isinstance(out.get("at"), (int, float)) else None
-    except (OSError, ValueError):
-        return None
-
-
 def closed(data_dir, now):
     """Why no download may start now, or ""."""
     if now < START:
         return "starts on 26 December"
-    if now >= END:
-        return "ended on 10 January"
-    go = _read(data_dir, "go")
-    if go is None or go["at"] > now:
-        return "nobody has written down what the terms say"
-    if now >= NEW_YEAR and go["at"] < REREAD:
-        return "the terms must be read again"
-    if _file(data_dir, "stopped").exists():
-        stop = _read(data_dir, "stopped")
-        if stop is None or stop["at"] >= go["at"]:
-            return "MetaTFT stopped the last download; waiting for a new go"
+    if why := gate.closed(data_dir, now):
+        return why
     events = challengers.read_record(data_dir)
     if any(e["job"] == "fights" and e["what"] == "start" and e["run"] // DAY == now // DAY for e in events):
         return "already ran today"
@@ -111,16 +89,17 @@ def _late(data_dir, events, log):
     return {i for i in listed if (t := [x for x in ends.get(i, []) if x]) and max(t) < samespot.deadline()}
 
 
-def run(data_dir, stop=lambda: "", now=time.time, get=challengers._get, sleep=time.sleep, log=print):
+def run(data_dir, stop=lambda: "", now=time.time, get=None, sleep=time.sleep, log=print):
     """Today's download, if it may run. Returns the number of new games, or None if it did not start."""
     why = closed(data_dir, now()) or stop()
     if why:
         log(f"daily: not now, {why}")
         return None
+    get = get or challengers.through(data_dir, "fights", now)
     waits = []
 
     def halted(what):
-        _file(data_dir, "stopped").write_text(json.dumps({"at": now(), "what": what}), encoding="utf-8")
+        gate.stop(data_dir, what, now())
         log(f"daily: STOPPED by MetaTFT ({what}). It stays stopped until someone gives a new go")
 
     def once(url):
@@ -147,7 +126,7 @@ def run(data_dir, stop=lambda: "", now=time.time, get=challengers._get, sleep=ti
         only = {e["id"] for e in events if e.get("url") and e["t"] < LIST_END} | _late(data_dir, events, log)
     sleep(fights.PAUSE)                          # another MetaTFT job may have ended a moment ago
     new = fights.fetch(data_dir, get=once, sleep=sleep, log=log, now=now, only=only,
-                       stop=lambda: stop() or ("ended on 10 January" if now() >= END else ""))
+                       stop=lambda: stop() or gate.closed(data_dir, now()))
     last = [e for e in challengers.read_record(data_dir) if e["job"] == "fights" and e["what"] == "finish"][-1]
     log(f"daily: {new} new games, {last['failed']} failed, ended: {last['why']}")
     return new
@@ -164,7 +143,7 @@ def main():
     if a.what == "go":
         if not a.who.strip() or not a.terms.strip():
             ap.error("go needs --who and --terms")
-        _file(a.data, "go").write_text(json.dumps({"at": time.time(), "who": a.who, "terms": a.terms}), encoding="utf-8")
+        gate.go_file(a.data).write_text(json.dumps({"at": time.time(), "who": a.who, "terms": a.terms}), encoding="utf-8")
     elif a.what == "run":
         run(a.data, Alive(a.alive) if a.alive else lambda: "")
         return

@@ -1,35 +1,24 @@
 """Round-by-round boards of the challenger games -> data/challengers/boards.json.
 
-The L6 download (tftcoach.challengers) keeps a few numbers per round (level, gold, HP, rolls), not the
-units, and its store does not record where each game file lives. The meta page needs the boards
-(the opener at 2-1, the final board, the first finished item), so this job fetches the same MetaTFT game
-files again, once per game, and keeps only {round: [unit, stars, items]}. It only fetches games that are
-already in games.json and have no boards yet, so it never widens what L6 downloads.
+The list job (tftcoach.challengers) only writes down which games there are, and the lab's daily download fetches each
+game file once, into data/raw/challengers/. This job asks nobody for anything (scripts/refresh.vbs runs it without
+network, right after the list job): it reads those files and keeps {round: [unit, stars, items]} for the meta page
+(the opener at 2-1, the final board, the first finished item). It first has the list job's own summaries filled in
+from the same files (challengers.fill). A game whose file is not here yet waits.
+Until 28 December 2026 it downloaded every game file a second time.
 
-It is as polite as L6: one request every PAUSE seconds, it stops at MetaTFT's rate limit and tries again
-LIMITED_RETRY_H later, and it waits while an L6 download is running. scripts/refresh.vbs runs it right
-after L6, in the same chain, so the two never send requests at the same time. A run with failures and no answer at all
-ends with one control request, for a game whose boards are already here. When L6 keeps boards
-itself (NEEDS-FROM-TFTCOACH.md), this job can go.
-
-Usage: python -m jobs.challenger_boards [--data /data] [--max N]
-File: {"_meta": {fetched_at, limited_until}, "games": {uid: {"rounds": {"2-1": [{name, stars, items}]}}},
-       "url": {uid: match_data_url}, "skip": [uid]}
+Usage: python -m jobs.challenger_boards [--data /data]
+File: {"_meta": {fetched_at}, "games": {uid: {"rounds": {"2-1": [{name, stars, items}]}}},
+       "url": {uid: address of the file}, "skip": [uid]}
 """
 from __future__ import annotations
 
 import argparse
 import json
 import time
-import urllib.parse
 from pathlib import Path
 
 from tftcoach import challengers, metatft
-
-PAUSE = challengers.PAUSE
-MAX_NEW = 200
-LIMITED_RETRY_H = challengers.LIMITED_RETRY_H
-REFUSED = (401, 403, 451)  # the site says no, as in the lab
 
 
 def path(data_dir):
@@ -77,196 +66,53 @@ def boards_of(g):
     return out or None
 
 
-def _norm(name):
-    return (name or "").split("#")[0].strip().lower()
-
-
-def _l6_running(data_dir, now):
-    meta = challengers.load(data_dir).get("_meta") or {}
-    return now - meta.get("running", 0) < challengers.RUNNING_H * 3600
-
-
-def refresh(data_dir, now=None, get=challengers._get, log=print, max_new=MAX_NEW, pause=PAUSE,
-            sleep=time.sleep):
-    """Fetch boards for challenger games that have none. Never raises: a failure keeps the file."""
+def refresh(data_dir, now=None, log=print):
+    """Boards for the challenger games that have none yet, from the files the lab downloaded. No network."""
     now = time.time() if now is None else now
-    l6 = challengers.load(data_dir)
-    games = l6.get("games") or {}
+    if challengers.running(data_dir, now):
+        log("challenger boards: the list job is running; skipped")
+        return
+    challengers.fill(data_dir, now, log)
+    listed = challengers.load(data_dir)
+    games, waiting = listed.get("games") or {}, listed.get("waiting") or {}
     store = load(data_dir)
-    meta = store.get("_meta") or {}
-    have = store.get("games") or {}
-    urls = store.get("url") or {}
-    skip = set(store.get("skip") or [])
-    # games L6 dropped (older than its window) are dropped here too
-    have = {k: v for k, v in have.items() if k in games}
-    urls = {k: v for k, v in urls.items() if k in games}
-    want = [k for k in games if k not in have and k not in skip]
-    if not want:
-        _save(data_dir, {"_meta": dict(meta, fetched_at=now), "games": have, "url": urls, "skip": sorted(skip & set(games))})
-        rec = challengers.Record(data_dir, "boards", now, log, start=False)
-        done, seen = rec.last.get("boards"), rec.last.get("games")
-        # runs every few minutes: written down only once after each run that could have changed something
-        if not done or done["why"] != "complete" or (seen and seen["t"] > done["run"]):
-            rec.add("start")
-            rec.finish("complete", new=0, left=0)
-        log(f"challenger boards: all {len(have)} games have boards")
-        return
-    if now < meta.get("limited_until", 0):
-        log(f"challenger boards: MetaTFT rate limit, next try in {(meta['limited_until'] - now) / 60:.0f} min")
-        return
-    if _l6_running(data_dir, now):
-        log("challenger boards: the L6 download is running; skipped")
-        return
-
-    rec = challengers.Record(data_dir, "boards", now, log)
-    for uid, url in urls.items():             # addresses found before the record existed
-        rec.game(uid, url)
-    for uid in want:                          # the L6 download saw most addresses already
-        if uid in rec.urls:
-            urls.setdefault(uid, rec.urls[uid])
-    new, limited, why = 0, 0, "complete"
-    tried, failed = {}, set()
-
-    calls = 0
-
-    def control():
-        """Every request of this run failed without an answer: was it offline, or do only these files time out?
-
-        Asks once more for a game whose boards are here. Any answer makes the run an online one (rec.answered), so its
-        failures count. What comes back is thrown away. Returns why the run was stopped, or None.
-        """
-        uid = next((u for u in reversed(have) if u in urls), None)
-        if uid is None:
-            log("challenger boards: no answer at all, and no game here to compare with")
-            return None
-        rec.add("control", id=uid)
-        try:
-            fetch(urls[uid])
-        except challengers.RateLimited:
-            raise
-        except Exception as exc:
-            log(f"challenger boards: control {uid}: {exc!r}")
-            if getattr(exc, "code", None) in REFUSED:
-                return "refused"
-        log(f"challenger boards: a game we already have {'was answered: online' if rec.answered else 'got no answer either: offline'}")
-        return None
-
-    def fetch(url):
-        nonlocal calls
-        try:
-            return rec.ask(get, url)
-        finally:
-            calls += 1
-            sleep(pause)
-
-    def keep(uid, url):
-        nonlocal new
-        if tried.get(uid) == url:             # this very address failed a moment ago
-            return
-        tried[uid] = url
-        urls[uid] = url
-        rec.game(uid, url)                    # before the download: a failed one keeps its address
-        new += 1                              # only game files count against max_new, as in L6
-        try:
-            raw = fetch(url)
-        except challengers.RateLimited:
-            raise
-        except Exception as exc:
-            failed.add(uid)
-            rec.failed(uid, exc)
-            log(f"  {uid}: game failed ({exc})")
-            return
+    # games that left the list (older than its window) leave here too
+    have = {k: v for k, v in (store.get("games") or {}).items() if k in games}
+    skip = set(store.get("skip") or []) & set(games)
+    rec = challengers.Record(data_dir, "boards", now, log, start=False)
+    urls = {**(store.get("url") or {}), **rec.urls}
+    urls = {k: v for k, v in urls.items() if k in games or k in waiting}
+    new = 0
+    for uid in [k for k in games if k not in have and k not in skip]:
+        raw = challengers.read_raw(data_dir, uid)
+        if raw is None:
+            continue
         try:
             b = boards_of(raw)
-        except Exception as exc:
-            failed.add(uid)                   # it came: not a failed download, and not tried twice in a run
+        except Exception as exc:                  # here, but not in a form we can read
             log(f"  {uid}: game failed ({exc})")
-            return
+            b = None
         if b is None:
             skip.add(uid)
         else:
             have[uid] = {"rounds": b}
-
-    try:
-        # games whose file is already known need no profile call
-        for uid in [k for k in want if k in urls]:
-            if new >= max_new:
-                break
-            keep(uid, urls[uid])
-        missing = [k for k in want if k not in have and k not in skip]
-        players = {_norm(games[k].get("player")) for k in missing}
-        board = []
-        if missing:
-            for offset in range(0, challengers.TOP, 100):
-                page = (fetch(challengers.LEADERBOARD.format(offset=offset)) or {}).get("data") or []
-                if not page:
-                    why = "empty ladder page"
-                board += page
-        for p in board:
-            if new >= max_new or not missing:
-                break
-            name, _, tag = (p.get("riot_id") or "").partition("#")
-            region = challengers.REGIONS.get(p.get("summoner_region") or "")
-            if not name or not tag or not region or _norm(name) not in players:
-                continue
-            try:
-                prof = fetch(challengers.PROFILE.format(region=region, name=urllib.parse.quote(name),
-                                                        tag=urllib.parse.quote(tag)))
-            except challengers.RateLimited:
-                raise
-            except Exception as exc:
-                log(f"  {p.get('riot_id')}: profile failed ({exc})")
-                for k in missing:             # a failed try for each of this player's games, not an answer about them
-                    if _norm(games[k].get("player")) == _norm(name) and k not in failed:
-                        failed.add(k)
-                        rec.failed(k)
-                continue
-            for a in (prof or {}).get("app_matches") or []:
-                uid = a.get("uuid") or a.get("match_data_url")
-                if uid in missing and a.get("match_data_url") and new < max_new:
-                    keep(uid, a["match_data_url"])
-            missing = [k for k in missing if k not in have and k not in skip]
-            _save(data_dir, {"_meta": meta, "games": have, "url": urls, "skip": sorted(skip)})
-            if _l6_running(data_dir, time.time()):
-                log("challenger boards: the L6 download started; stopping")
-                why = "the other download started"
-                break
-        if new >= max_new and missing:
-            why = "game cap"
-        if why == "complete":                 # looked everywhere: the player left the ladder, or the page dropped it
-            for k in missing:
-                if k not in failed:
-                    rec.failed(k)
-    except challengers.RateLimited as exc:
-        limited = max(LIMITED_RETRY_H * 3600, exc.wait)
-        why = "rate limit"
-    except Exception as exc:                  # offline, site change: never break the refresh
-        log(f"challenger boards: download failed ({exc}); keeping {len(have)} games")
-        why = "error"
-    if failed and not rec.answered and not _l6_running(data_dir, time.time()):
-        try:
-            why = control() or why
-        except challengers.RateLimited as exc:
-            limited = max(LIMITED_RETRY_H * 3600, exc.wait)
-            why = "rate limit"
-    if calls and not rec.answered:
-        why = "offline"
-    meta = {"fetched_at": now}
-    if limited:
-        meta["limited_until"] = now + limited
-    _save(data_dir, {"_meta": meta, "games": have, "url": urls, "skip": sorted(skip)})
-    left = len([k for k in games if k not in have and k not in skip])
-    rec.finish(why, new=new, left=left)
-    log(f"challenger boards: {len(have)} of {len(games)} games have boards ({new} games and {calls} requests this run, {left} left)"
-        + (f"; stopped by MetaTFT's rate limit, next try in {limited / 3600:.1f} h" if limited else ""))
+            new += 1
+    after = {"games": have, "url": urls, "skip": sorted(skip)}
+    if any(after[k] != store.get(k) for k in after):    # runs every few minutes, mostly with nothing new
+        _save(data_dir, {"_meta": {"fetched_at": now}, **after})
+    left = sum(1 for k in games if k not in have and k not in skip) + len(waiting)
+    # the lab waits for this line after each list: the addresses are looked up
+    done, seen = rec.last.get("boards"), rec.last.get("games")
+    if not done or done["why"] != "complete" or (seen and seen["t"] > done["run"]):
+        rec.add("start")
+        rec.finish("complete", new=new, left=left)
+    log(f"challenger boards: {len(have)} of {len(games)} games have boards ({new} new; {left} listed games wait for the lab's file)")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--data", default="/data")
-    ap.add_argument("--max", type=int, default=MAX_NEW)
-    a = ap.parse_args(argv)
-    refresh(a.data, max_new=a.max)
+    refresh(ap.parse_args(argv).data)
 
 
 if __name__ == "__main__":

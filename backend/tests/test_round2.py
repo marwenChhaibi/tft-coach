@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
@@ -136,6 +137,21 @@ class FakeClient:
 
 
 class RankJobTest(unittest.TestCase):
+    def test_a_refused_key_is_asked_about_once_a_day(self):
+        env = {"RIOT_API_KEY": "k", "TFT_RIOT_ID": "Me#EUW"}
+        no = urllib.error.HTTPError("u", 401, "no", {}, None)
+        with tempfile.TemporaryDirectory() as d, mock.patch("tftcoach.riot.RiotClient._get", autospec=True) as get:
+            def refused(client, *a, **k):
+                client._mark.refused(client.key)
+                raise RiotAuthError("no") from no
+            get.side_effect = refused
+            for _ in range(3):
+                out = rank.run(d, env=env, log=lambda *a: None, force=True)
+            self.assertEqual(get.call_count, 1)
+            self.assertIn("rejected", out["error"])
+            rank.run(d, env={**env, "RIOT_API_KEY": "new"}, log=lambda *a: None, force=True)
+            self.assertEqual(get.call_count, 2)
+
     def test_reads_rank_then_keeps_it_when_the_key_expires(self):
         env = {"RIOT_API_KEY": "k", "TFT_RIOT_ID": "Me#EUW", "TFT_PLATFORM": "euw1"}
         with tempfile.TemporaryDirectory() as d:

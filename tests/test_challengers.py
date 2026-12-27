@@ -1,9 +1,10 @@
+import gzip
 import json
 import tempfile
 import unittest
 import urllib.error
 
-from tftcoach import challengers
+from tftcoach import challengers, gate
 
 NOW = 1798000000.0
 LABELS = ["1-1", "1-2", "1-3", "1-4", "2-1", "2-2", "2-3", "2-4", "2-5", "2-6", "2-7", "3-1", "3-2",
@@ -53,9 +54,19 @@ class FakeSite:
             return {"app_matches": self.apps}
         if "lookup_by_riotid" in url:
             return {"app_matches": []}
-        if url.endswith("u4.json"):
-            return recording(queue="1090")          # normal game: skipped, remembered
-        return recording(place=1 if "u1" in url else 6)
+        raise AssertionError(f"the list job asked for a game file: {url}")
+
+
+def lab(d, now=NOW, **files):
+    """The lab downloaded these files (u1 and u2 usable, u4 a normal game); then this job reads them. Returns the store."""
+    files = files or {"u1": recording(place=1), "u2": recording(place=6), "u4": recording(queue="1090")}
+    for uid, g in files.items():
+        p = challengers.raw_path(d, uid)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(p, "wt", encoding="utf-8") as f:
+            json.dump(g, f)
+    challengers.fill(d, now, lambda m: None)
+    return challengers.load(d)
 
 
 class SpacingTest(unittest.TestCase):
@@ -86,20 +97,19 @@ class SpacingTest(unittest.TestCase):
         self.assertGreaterEqual(asked[0] - NOW, 3)          # another job may have asked a moment ago
         self.assertGreaterEqual(min(b - a for a, b in zip(asked, asked[1:] + [end])), 3)     # and one may follow
 
-    def test_ladder_players_and_games(self):
+    def test_ladder_and_players(self):
         asked, end = self.run_job(FakeSite())
-        self.check(asked, end, 3 + 6 + 3)       # the made-up ladder gives the same three rows on each page
+        self.check(asked, end, 3 + 6)           # the made-up ladder gives the same three rows on each page
 
-    def test_after_a_failed_page_or_game(self):
+    def test_after_a_failed_page(self):
         site = FakeSite()
 
         def broken(url):
-            if "Quiet" in url or url.endswith("u2.json"):
+            if "Quiet" in url:
                 raise urllib.error.HTTPError(url, 500, "broken", {}, None)
             return site(url)
         asked, end = self.run_job(broken)
-        self.assertGreater(len(asked), 10)
-        self.check(asked, end, len(asked))
+        self.check(asked, end, 3 + 6)
 
     def test_when_the_ladder_fails(self):
         asked, end = self.run_job(FakeSite(fail_board=True))
@@ -128,31 +138,94 @@ class SpacingTest(unittest.TestCase):
 
 
 class RefreshTest(unittest.TestCase):
-    def test_downloads_new_ranked_games_once(self):
+    def test_lists_games_and_downloads_none(self):
         with tempfile.TemporaryDirectory() as d:
             site, logs = FakeSite(), []
             store = challengers.refresh(d, now=NOW, get=site, log=logs.append, pause=0, top=100)
-            self.assertEqual(sorted(store["games"]), ["u1", "u2"])
-            self.assertEqual(store["skip"], ["u4"])
+            self.assertFalse(any(c.endswith(".json") for c in site.calls), "game files are the lab's to fetch")
+            self.assertEqual(store["games"], {})
+            self.assertEqual(sorted(store["waiting"]), ["u1", "u2", "u4"], "u3 is older than the window")
+            self.assertIn("3 new on the pages of 1 of 2 top players who record; 0 kept", logs[-1])
+            store = lab(d)
+            self.assertEqual((sorted(store["games"]), store["skip"], store["waiting"]), (["u1", "u2"], ["u4"], {}))
             self.assertEqual(store["games"]["u1"]["placement"], 1)
             self.assertEqual(store["games"]["u2"]["placement"], 6)
             self.assertEqual(store["games"]["u1"]["set"], "TFTSet19")
             self.assertEqual(store["games"]["u1"]["rating"], "CHALLENGER I 1500 LP")
-            self.assertFalse(any("u3" in c for c in site.calls), "a game older than the window is not fetched")
-            self.assertIn("3 downloaded from 1 of 2 top players who record; 2 kept", logs[-1])
             # within MAX_AGE_H: nothing is fetched
             site2 = FakeSite()
             challengers.refresh(d, now=NOW + 3600, get=site2, log=logs.append, pause=0)
             self.assertEqual(site2.calls, [])
-            # later: the same games are not downloaded again
-            site3 = FakeSite()
-            store = challengers.refresh(d, now=NOW + 13 * 3600, get=site3, log=logs.append, pause=0, top=100)
-            self.assertFalse(any(c.endswith(".json") for c in site3.calls))
-            self.assertEqual(len(store["games"]), 2)
+            # later: the same games do not wait again
+            store = challengers.refresh(d, now=NOW + 13 * 3600, get=FakeSite(), log=logs.append, pause=0, top=100)
+            self.assertEqual((len(store["games"]), store["skip"], store["waiting"]), (2, ["u4"], {}))
+
+    def test_a_listed_game_waits_for_its_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            challengers.refresh(d, now=NOW, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            store = lab(d, u1=recording(place=1))
+            self.assertEqual((list(store["games"]), sorted(store["waiting"])), (["u1"], ["u2", "u4"]))
+            challengers.raw_path(d, "u2").write_bytes(b"half a file")
+            challengers.Record(d, "fights", NOW).add("unusable", id="u4")       # a private game: its file is never kept
+            self.assertEqual(challengers.fill(d, NOW, lambda m: None), 0)
+            store = challengers.load(d)
+            self.assertEqual((list(store["games"]), sorted(store["waiting"]), store["skip"]), (["u1"], ["u2"], ["u4"]))
+            store = challengers.refresh(d, now=NOW + 13 * 3600, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            self.assertEqual(sorted(store["waiting"]), ["u2"], "the next list keeps it")
+            store = challengers.refresh(d, now=NOW + 15 * 86400, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            self.assertEqual(store["waiting"], {}, "too old: nobody waits for it any more")
+
+    def test_nothing_is_filled_in_while_the_list_job_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            challengers._save(d, {"_meta": {"running": NOW}, "games": {}, "waiting": {"u1": [NOW - 60, None]}, "skip": []})
+            self.assertEqual(lab(d)["games"], {})
+
+    def test_a_refusal_ends_the_run_at_once(self):
+        class No(FakeSite):
+            def __init__(self, where, exc):
+                super().__init__()
+                self.where, self.exc = where, exc
+
+            def __call__(self, url):
+                if self.where in url:
+                    self.calls.append(url)
+                    raise self.exc
+                return super().__call__(url)
+        for exc in (urllib.error.HTTPError("u", 403, "no", None, None), gate.Closed("shut")):
+            for where, asked in (("leaderboard", 1), ("/KR/Pro", 2)):
+                with self.subTest(f"{exc} {where}"), tempfile.TemporaryDirectory() as d:
+                    site = No(where, exc)
+                    challengers.refresh(d, now=NOW, get=site, log=lambda m: None, pause=0, top=100)
+                    self.assertEqual(len(site.calls), asked)
+                    self.assertEqual(self.rec(d, "finish")[-1]["why"], "refused")
+
+    def test_a_ladder_that_says_no_is_left_alone_for_an_hour(self):
+        def limited(url):
+            raise challengers.RateLimited(url, 2 * 3600)
+
+        def broken(url):
+            raise urllib.error.HTTPError(url, 500, "broken", None, None)
+        for site, hours in ((limited, 2), (broken, 1)):
+            with tempfile.TemporaryDirectory() as d:
+                challengers.refresh(d, now=NOW, get=site, log=lambda m: None, pause=0, top=100)
+                for later, calls in ((hours * 3600 - 60, False), (hours * 3600 + 60, True)):
+                    good = FakeSite()
+                    challengers.refresh(d, now=NOW + later, get=good, log=lambda m: None, pause=0, top=100)
+                    self.assertEqual(bool(good.calls), calls)
+
+    def test_without_a_go_nothing_is_asked_and_nothing_written(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch("urllib.request.urlopen") as ask:
+            logs = []
+            challengers.refresh(d, now=NOW, log=logs.append, pause=0)
+            ask.assert_not_called()
+            self.assertIn("nobody has written down what the terms say", logs[-1])
+            self.assertEqual((challengers.read_record(d), challengers.load(d)), ([], {}))
 
     def test_offline_keeps_the_cache(self):
         with tempfile.TemporaryDirectory() as d:
             challengers.refresh(d, now=NOW, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            lab(d)
             logs = []
             store = challengers.refresh(d, now=NOW + 13 * 3600, get=FakeSite(fail_board=True), log=logs.append,
                                         pause=0)
@@ -170,19 +243,19 @@ class RefreshTest(unittest.TestCase):
     def test_rate_limit_stops_the_run_and_retries_in_an_hour(self):
         class Limited(FakeSite):
             def __call__(self, url):
-                if url.endswith("u2.json"):
+                if "/EUW1/Quiet" in url:
                     raise challengers.RateLimited(url)
                 return super().__call__(url)
         with tempfile.TemporaryDirectory() as d:
             logs = []
             store = challengers.refresh(d, now=NOW, get=Limited(), log=logs.append, pause=0, top=100)
-            self.assertEqual(list(store["games"]), [])        # u4 (normal game) first, then u2 hit the limit
+            self.assertEqual(sorted(store["waiting"]), ["u1", "u2", "u4"], "what it saw before stays")
             self.assertIn("stopped by MetaTFT's rate limit", logs[-1])
             site = FakeSite()
             challengers.refresh(d, now=NOW + 1800, get=site, log=logs.append, pause=0, top=100)
             self.assertEqual(site.calls, [])                  # not before the hour
-            store = challengers.refresh(d, now=NOW + 3700, get=FakeSite(), log=logs.append, pause=0, top=100)
-            self.assertEqual(sorted(store["games"]), ["u1", "u2"])
+            challengers.refresh(d, now=NOW + 3700, get=site, log=logs.append, pause=0, top=100)
+            self.assertTrue(site.calls)
 
     def test_get_waits_on_429_then_gives_up(self):
         import io
@@ -211,7 +284,7 @@ class RefreshTest(unittest.TestCase):
     def test_the_next_try_waits_as_long_as_the_site_asks(self):
         class Limited(FakeSite):
             def __call__(self, url):
-                if url.endswith(".json"):
+                if "lookup" in url:
                     raise challengers.RateLimited(url, wait=3 * 3600)
                 return super().__call__(url)
         with tempfile.TemporaryDirectory() as d:
@@ -221,7 +294,7 @@ class RefreshTest(unittest.TestCase):
             self.assertEqual(site.calls, [])
             store = challengers.refresh(d, now=NOW + 3 * 3600 + 60, get=FakeSite(), log=lambda m: None,
                                         pause=0, top=100)
-            self.assertEqual(sorted(store["games"]), ["u1", "u2"])
+            self.assertEqual(sorted(store["waiting"]), ["u1", "u2", "u4"])
 
     def test_a_second_run_skips_while_one_runs(self):
         with tempfile.TemporaryDirectory() as d:
@@ -236,13 +309,13 @@ class RefreshTest(unittest.TestCase):
             logs = []
             store = challengers.refresh(d, now=NOW, get=Nested(), log=logs.append, pause=0, top=100)
             self.assertEqual(seen[0].get("games") or {}, {})
-            self.assertEqual(len(store["games"]), 2)
+            self.assertEqual(len(store["waiting"]), 3)
             self.assertNotIn("running", challengers.load(d)["_meta"])
             # a run that died long ago does not block forever
             dead = {"_meta": {"running": NOW - 3 * 3600}, "games": {}, "skip": []}
             challengers._save(d, dead)
             store = challengers.refresh(d, now=NOW, get=FakeSite(), log=logs.append, pause=0, top=100)
-            self.assertEqual(len(store["games"]), 2)
+            self.assertEqual(len(store["waiting"]), 3)
 
     def rec(self, d, *what):
         return [e for e in challengers.read_record(d) if e["what"] in what]
@@ -253,10 +326,10 @@ class RefreshTest(unittest.TestCase):
             games = {e["id"]: e for e in self.rec(d, "game")}
             self.assertEqual({k: g["url"] for k, g in games.items()}, {f"u{i}": f"https://m/u{i}.json" for i in (1, 2, 4)})
             self.assertEqual(games["u1"]["created"], NOW - 7200)
-            self.assertEqual({e["id"]: e["ended"] for e in self.rec(d, "got")}, {"u1": NOW - 3600, "u2": NOW - 3600})
-            self.assertEqual([e["id"] for e in self.rec(d, "unusable")], ["u4"])
+            self.assertEqual(self.rec(d, "got", "unusable", "failed"), [], "the lab writes these when it downloads")
             end = self.rec(d, "finish")[0]
             self.assertEqual((end["why"], end["answered"], end["failed_pages"], end["unnamed"]), ("complete", True, 0, 1))
+            self.assertEqual((end["new"], end["waiting"]), (3, 3))
             # weeks later the cache forgets the games, the record does not; nothing is written twice
             challengers.refresh(d, now=NOW + 20 * 86400, get=FakeSite(), log=lambda m: None, pause=0, top=100)
             self.assertEqual(challengers.load(d)["games"], {})
@@ -264,30 +337,22 @@ class RefreshTest(unittest.TestCase):
             self.assertEqual(len(self.rec(d, "game")), 3)
 
     def test_the_record_keeps_failed_games_once_a_day(self):
-        class Gone(FakeSite):
-            def __call__(self, url):
-                if url.endswith("u1.json"):
-                    raise urllib.error.HTTPError(url, 404, "gone", None, None)
-                if url.endswith("u2.json"):
-                    raise OSError("broken line")
-                return super().__call__(url)
-
         with tempfile.TemporaryDirectory() as d:
             for hours in (0, 1, 24):
-                challengers.refresh(d, now=NOW + hours * 3600, get=Gone(), log=lambda m: None, pause=0, top=100, max_age_h=0)
+                rec = challengers.Record(d, "fights", NOW + hours * 3600)
+                rec.answered = False
+                rec._heard()
+                rec.failed("u1", urllib.error.HTTPError("u", 404, "gone", None, None))
+                rec.failed("u2", OSError("broken line"))
             fails = [(e["id"], e["code"], int(e["t"] // 86400) - int(NOW // 86400)) for e in self.rec(d, "failed")]
             self.assertEqual(sorted(fails, key=str), sorted([("u1", 404, 0), ("u1", 404, 1), ("u2", None, 0), ("u2", None, 1)], key=str))
-            self.assertEqual({e["id"] for e in self.rec(d, "game")}, {"u1", "u2", "u4"})
 
-    def test_an_unreadable_end_is_kept_as_none(self):
-        class NoEnd(FakeSite):
-            def __call__(self, url):
-                g = super().__call__(url)
-                return dict(g, datetime=None) if url.endswith("u1.json") else g
-
+    def test_a_game_without_a_readable_end_leaves_the_page(self):
         with tempfile.TemporaryDirectory() as d:
-            store = challengers.refresh(d, now=NOW, get=NoEnd(), log=lambda m: None, pause=0, top=100)
-            self.assertNotIn("u1", store["games"])       # the page still leaves it out
+            challengers.refresh(d, now=NOW, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            lab(d, u1=dict(recording(), datetime=None), u2=recording())
+            store = challengers.refresh(d, now=NOW + 13 * 3600, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            self.assertEqual(list(store["games"]), ["u2"])
             self.assertEqual({e["id"]: e["ended"] for e in self.rec(d, "got")}, {"u1": None, "u2": NOW - 3600})
 
     def test_the_record_says_why_a_run_was_not_complete(self):
@@ -314,8 +379,7 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(why(Limited()), ("rate limit", True, set()))
         self.assertEqual(why(Offline()), ("no ladder", False, set()))
         self.assertEqual(why(Empty(), top=200)[0], "empty ladder page")
-        # full: the games it had no room for are still known, and the other players are still looked at
-        self.assertEqual(why(FakeSite(), max_new=1), ("complete", True, {"u1", "u2", "u4"}))
+        self.assertEqual(why(FakeSite()), ("complete", True, {"u1", "u2", "u4"}))
 
     def test_the_last_list_waits_for_its_moment(self):
         z, hour = challengers.LAST_COUNT, 3600
@@ -333,31 +397,7 @@ class RefreshTest(unittest.TestCase):
         self.assertTrue(runs(z - 12 * hour - 1, z + 1))
         self.assertFalse(runs(z - 11 * hour, z + 1), "still never two within 12 hours")
 
-    def test_a_full_run_still_looks_at_every_player(self):
-        class Two(FakeSite):
-            def __call__(self, url):
-                if "/EUW1/Quiet/EUW" in url:
-                    self.calls.append(url)
-                    return {"app_matches": [{"uuid": "v1", "created_timestamp": (NOW - 50) * 1000, "match_data_url": "https://m/v1.json"}]}
-                return super().__call__(url)
-
-        def files(site):
-            return [c for c in site.calls if c.endswith(".json")]
-
-        with tempfile.TemporaryDirectory() as d:
-            site = Two()
-            store = challengers.refresh(d, now=NOW, get=site, log=lambda m: None, pause=0, top=100, max_new=1)
-            self.assertEqual((files(site), list(store["games"]) + store["skip"]), (["https://m/u4.json"], ["u4"]), "the limit holds")
-            self.assertEqual({e["id"]: e["url"] for e in self.rec(d, "game")},
-                             {i: f"https://m/{i}.json" for i in ("u1", "u2", "u4", "v1")})
-            e = self.rec(d, "finish")[-1]
-            self.assertEqual((e["why"], e["pages"], e["new"], e["waiting"]), ("complete", 2, 1, 3))
-            site = Two()                                     # the next run brings the rest, each game once
-            store = challengers.refresh(d, now=NOW + 13 * 3600, get=site, log=lambda m: None, pause=0, top=100)
-            self.assertEqual(sorted(files(site)), [f"https://m/{i}.json" for i in ("u1", "u2", "v1")])
-            self.assertEqual((sorted(store["games"]), self.rec(d, "finish")[-1]["waiting"]), (["u1", "u2", "v1"], 0))
-
-    def test_a_full_run_that_broke_off_is_not_complete(self):
+    def test_a_run_that_broke_off_is_not_complete(self):
         class Bad(FakeSite):
             def __init__(self, exc):
                 super().__init__()
@@ -370,7 +410,7 @@ class RefreshTest(unittest.TestCase):
 
         for exc, why in ((OSError("broken page"), "player pages failed"), (challengers.RateLimited("u", 30), "rate limit")):
             with self.subTest(why), tempfile.TemporaryDirectory() as d:
-                challengers.refresh(d, now=NOW, get=Bad(exc), log=lambda m: None, pause=0, top=100, max_new=1)
+                challengers.refresh(d, now=NOW, get=Bad(exc), log=lambda m: None, pause=0, top=100)
                 self.assertEqual(self.rec(d, "finish")[-1]["why"], why)
 
     def test_one_failed_player_page_in_twenty_is_let_through(self):
@@ -401,6 +441,7 @@ class RefreshTest(unittest.TestCase):
     def test_games_from_before_the_record_are_added(self):
         with tempfile.TemporaryDirectory() as d:
             challengers.refresh(d, now=NOW, get=FakeSite(), log=lambda m: None, pause=0, top=100)
+            lab(d)
             challengers.record_path(d).unlink()
             challengers.Record(d, "boards", NOW).game("u1", "https://m/u1.json")   # the boards job came first
             challengers.refresh(d, now=NOW + 13 * 3600, get=FakeSite(), log=lambda m: None, pause=0, top=100)
@@ -419,7 +460,7 @@ class RefreshTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             challengers.record_path(d).mkdir(parents=True)
             store = challengers.refresh(d, now=NOW, get=FakeSite(), log=lambda m: None, pause=0, top=100)
-            self.assertEqual(set(store["games"]), {"u1", "u2"})
+            self.assertEqual(set(store["waiting"]), {"u1", "u2", "u4"})
 
     def test_a_run_was_online_as_soon_as_one_request_was_answered(self):
         def answers(what):

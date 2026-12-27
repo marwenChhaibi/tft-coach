@@ -1,8 +1,8 @@
 """Round 3: challenger board job, /api/meta (openers, comps, items)."""
+import gzip
 import json
 import tempfile
 import unittest
-import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -67,263 +67,95 @@ class BoardsOf(unittest.TestCase):
         self.assertIsNone(cb.boards_of({"stage_data": "not json"}))
 
 
-class FakeSite:
-    """Leaderboard -> one player 'Champ' -> profile listing the game files."""
-
-    def __init__(self, files, limit_after=None):
-        self.files, self.calls, self.limit_after = files, [], limit_after
-
-    def __call__(self, url):
-        self.calls.append(url)
-        if self.limit_after is not None and len(self.calls) > self.limit_after:
-            raise challengers.RateLimited(url, 30)
-        if "leaderboard" in url:
-            return {"data": [{"riot_id": "Champ#KR1", "summoner_region": "kr"}, {"riot_id": "Other#X", "summoner_region": "kr"}]
-                    if "offset=0" in url else []}
-        if "lookup_by_riotid" in url:
-            return {"app_matches": [{"uuid": u, "match_data_url": f"https://files/{u}.json"} for u in self.files]}
-        uid = url.rsplit("/", 1)[1][:-5]
-        return self.files[uid]
-
-
 class BoardJob(unittest.TestCase):
+    """The job reads the files the lab downloaded, and asks nobody for anything."""
+    NOW = fx.T0 + 6 * fx.DAY
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         self.d = Path(self.tmp.name)
         (self.d / "challengers").mkdir()
         self.files = challenger_files()
         write_store(self.d, self.files, with_boards=False)
+        no = mock.patch("urllib.request.urlopen", side_effect=AssertionError("asked the network"))
+        no.start()
+        self.addCleanup(no.stop)
 
-    def tearDown(self):
-        self.tmp.cleanup()
+    def lab(self, *uids, **other):
+        """The lab's download has kept these files."""
+        for uid, g in {**{u: self.files[u] for u in uids}, **other}.items():
+            p = challengers.raw_path(self.d, uid)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with gzip.open(p, "wt", encoding="utf-8") as f:
+                json.dump(g, f)
 
-    def run_job(self, site, **kw):
-        cb.refresh(self.d, now=fx.T0 + 6 * fx.DAY, get=site, log=lambda *a: None, sleep=lambda s: None, **kw)
+    def run_job(self, now=NOW):
+        cb.refresh(self.d, now=now, log=lambda *a: None)
         return cb.load(self.d)
-
-    def test_fetches_only_missing_games_and_only_their_players(self):
-        site = FakeSite(self.files)
-        out = self.run_job(site)
-        self.assertEqual(set(out["games"]), set(self.files))
-        profiles = [u for u in site.calls if "lookup_by_riotid" in u]
-        self.assertEqual(len(profiles), 1)                   # only Champ, who played the games
-        self.assertIn("Champ", profiles[0])
-        site2 = FakeSite(self.files)
-        self.run_job(site2)
-        self.assertEqual(site2.calls, [])                    # nothing missing: no request at all
-
-    def test_known_file_needs_no_profile_and_dropped_games_go(self):
-        self.run_job(FakeSite(self.files))
-        store = cb.load(self.d)
-        del store["games"]["u0"]                              # lost its boards, url still known
-        cb._save(self.d, store)
-        l6 = challengers.load(self.d)
-        del l6["games"]["u1"]                                 # L6 dropped it (out of its window)
-        challengers._save(self.d, l6)
-        site = FakeSite(self.files)
-        out = self.run_job(site)
-        self.assertEqual(site.calls, ["https://files/u0.json"])
-        self.assertNotIn("u1", out["games"])
-        self.assertIn("u0", out["games"])
-
-    def test_rate_limit_stops_and_waits(self):
-        out = self.run_job(FakeSite(self.files, limit_after=5))
-        self.assertGreater(out["_meta"]["limited_until"], fx.T0 + 6 * fx.DAY)
-        kept = len(out["games"])
-        self.assertLess(kept, len(self.files))
-        site = FakeSite(self.files)
-        self.run_job(site)                                    # still inside the wait: no request
-        self.assertEqual(site.calls, [])
-
-    def test_waits_while_l6_runs(self):
-        l6 = challengers.load(self.d)
-        l6["_meta"]["running"] = fx.T0 + 6 * fx.DAY - 60
-        challengers._save(self.d, l6)
-        site = FakeSite(self.files)
-        self.run_job(site)
-        self.assertEqual(site.calls, [])
-
-    def test_max_counts_game_files_only(self):
-        out = self.run_job(FakeSite(self.files), max_new=2)
-        self.assertEqual(len(out["games"]), 2)
 
     def rec(self, *what):
         return [e for e in challengers.read_record(self.d) if e["what"] in what]
 
-    def test_an_address_is_kept_before_its_file_is_fetched(self):
-        class Broken(FakeSite):
-            def __call__(self, url):
-                if url.endswith("u0.json"):
-                    self.calls.append(url)
-                    raise OSError("broken line")
-                return super().__call__(url)
+    def test_boards_come_from_the_kept_files(self):
+        self.lab("u0", "u1")
+        out = self.run_job()
+        self.assertEqual({k: g["rounds"] for k, g in out["games"].items()},
+                         {u: json.loads(json.dumps(cb.boards_of(self.files[u]))) for u in ("u0", "u1")})
+        self.lab(*self.files)
+        self.assertEqual(set(self.run_job()["games"]), set(self.files))
 
-        site = Broken(self.files)
-        out = self.run_job(site)
-        self.assertNotIn("u0", out["games"])
-        self.assertEqual(out["url"]["u0"], "https://files/u0.json")
-        self.assertEqual({e["id"]: e["url"] for e in self.rec("game")}["u0"], "https://files/u0.json")
-        self.assertEqual([(e["id"], e["code"]) for e in self.rec("failed")], [("u0", None)])
-        self.assertEqual(site.calls.count("https://files/u0.json"), 1)
-        self.run_job(site)                                    # same day: tried again, written down once
-        self.assertEqual(site.calls.count("https://files/u0.json"), 2)
-        self.assertEqual(len(self.rec("failed")), 1)
-
-    def test_an_address_the_other_download_saw_needs_no_profile(self):
-        rec = challengers.Record(self.d, "games", 1)
-        for u in self.files:
-            rec.game(u, f"https://files/{u}.json")
-        site = FakeSite(self.files)
-        self.assertEqual(set(self.run_job(site)["games"]), set(self.files))
-        self.assertEqual([u for u in site.calls if "files/" not in u], [])
-
-    def test_a_player_gone_from_the_ladder_or_a_page_without_the_game_is_a_failed_try(self):
+    def test_boards_from_before_stay_and_dropped_games_go(self):
+        write_store(self.d, self.files)
         l6 = challengers.load(self.d)
-        l6["games"]["u0"]["player"] = "Left"
+        del l6["games"]["u1"]
         challengers._save(self.d, l6)
-        class Full(FakeSite):
-            def __call__(self, url):
-                out = super().__call__(url)
-                return out if "leaderboard" not in url or out["data"] else {"data": [{"riot_id": "Z#Z", "summoner_region": "kr"}]}
+        self.lab("u0")
+        self.assertEqual(set(self.run_job()["games"]), set(self.files) - {"u1"})
 
-        site = Full({k: v for k, v in self.files.items() if k not in ("u0", "u1")})
-        self.run_job(site)
-        self.assertEqual({(e["id"], e["code"]) for e in self.rec("failed")}, {("u0", None), ("u1", None)})
-        self.assertEqual(self.rec("finish")[-1]["why"], "complete")
+    def test_a_listed_game_gets_its_summary_and_boards_when_its_file_comes(self):
+        l6 = challengers.load(self.d)
+        del l6["games"]["u0"]
+        l6["waiting"] = {"u0": [self.NOW - 3600, "CHALLENGER I 1500 LP"]}
+        challengers._save(self.d, l6)
+        challengers.Record(self.d, "games", self.NOW - 60).game("u0", "https://files/u0.json")
+        out = self.run_job()
+        self.assertNotIn("u0", out["games"])
+        self.assertEqual(out["url"]["u0"], "https://files/u0.json", "the lab downloads what has an address here")
+        self.lab("u0")
+        self.assertIn("u0", self.run_job()["games"])
+        l6 = challengers.load(self.d)
+        self.assertEqual((l6["games"]["u0"]["rating"], l6["waiting"]), ("CHALLENGER I 1500 LP", {}))
 
-    def test_a_failed_player_page_is_no_answer_about_the_games(self):
-        class NoPage(FakeSite):
-            def __call__(self, url):
-                if "lookup_by_riotid" in url:
-                    raise urllib.error.HTTPError(url, 404, "no page", None, None)
-                return super().__call__(url)
+    def test_a_file_without_boards_is_looked_at_once(self):
+        self.lab(u0={"stage_data": "not json"})
+        self.assertEqual(self.run_job()["skip"], ["u0"])
+        with mock.patch.object(cb, "boards_of", side_effect=AssertionError("again")):
+            self.assertEqual(self.run_job()["skip"], ["u0"])
 
-        self.run_job(NoPage(self.files))
-        self.assertEqual({(e["id"], e["code"]) for e in self.rec("failed")}, {(k, None) for k in self.files})
+    def test_waits_while_the_list_job_runs(self):
+        self.lab("u0")
+        l6 = challengers.load(self.d)
+        l6["_meta"]["running"] = self.NOW - 60
+        challengers._save(self.d, l6)
+        self.assertEqual((self.run_job(), self.rec("finish")), ({}, []))
 
-    def test_the_record_says_why_a_run_stopped(self):
-        def offline(url):
-            raise OSError("offline")
-
-        self.run_job(offline)
-        self.assertEqual([(e["why"], e["answered"]) for e in self.rec("finish")], [("offline", False)])
-        self.run_job(FakeSite(self.files), max_new=2)
-        self.assertEqual(self.rec("finish")[-1]["why"], "game cap")
-        self.assertEqual(self.rec("failed"), [])              # not tried is not failed
-        self.run_job(FakeSite(self.files, limit_after=2))
-        self.assertEqual(self.rec("finish")[-1]["why"], "rate limit")
-        self.assertEqual(self.rec("failed"), [])
-
-    def test_nothing_to_do_is_written_down_once(self):
-        self.run_job(FakeSite(self.files))
+    def test_one_line_after_each_list(self):
+        """samespot.last_list waits for a finished boards run after the list."""
         for _ in range(3):
-            self.run_job(FakeSite(self.files))
-        ends = self.rec("finish")
-        self.assertEqual(ends[-1]["why"], "complete")
-        self.assertLessEqual(len(ends), 2)
-        challengers.Record(self.d, "games", fx.T0 + 7 * fx.DAY).finish("complete")
-        self.run_job(FakeSite(self.files))
-        self.assertEqual(len(self.rec("finish")), len(ends) + 2)   # the other download's, and ours after it
+            self.run_job()
+        self.assertEqual([e["why"] for e in self.rec("finish")], ["complete"])
+        challengers.Record(self.d, "games", self.NOW + 60).finish("complete")
+        for i in range(3):
+            self.run_job(self.NOW + 120 + i)
+        self.assertEqual([(e["job"], e["why"]) for e in self.rec("finish")], [(j, "complete") for j in ("boards", "games", "boards")])
 
-
-class Control(unittest.TestCase):
-    """A run of nothing but timeouts asks for one game file whose boards are here, to learn if it was offline."""
-    setUp, tearDown, run_job, rec = BoardJob.setUp, BoardJob.tearDown, BoardJob.run_job, BoardJob.rec
-    KNOWN, LATE = "https://files/u1.json", "https://files/u0.json"
-
-    def ready(self):
-        """Every game has its boards but u0, whose address is known. Returns the boards kept."""
-        cb.refresh(self.d, now=fx.T0 + 5 * fx.DAY, get=FakeSite(self.files), log=lambda *a: None, sleep=lambda s: None)
-        store = cb.load(self.d)
-        del store["games"]["u0"]
-        store["games"] = dict(sorted(store["games"].items(), key=lambda x: x[0] == "u1"))   # u1 came last
-        cb._save(self.d, store)
-        return store["games"]
-
-    def site(self, control):
-        """Everything times out, but asking for u1 again gives `control`."""
-        self.asked = []
-
-        def get(url):
-            self.asked.append(url)
-            if url != self.KNOWN:
-                raise OSError("timed out")
-            if isinstance(control, Exception):
-                raise control
-            return control
-        return get
-
-    def counted(self):
-        """The games whose failures count: those of runs the site answered."""
-        events = challengers.read_record(self.d)
-        ran = challengers.heard(events)
-        return {e["id"] for e in events if e["what"] == "failed" and (e["job"], e["run"]) in ran}
-
-    def test_an_answer_makes_the_day_count(self):
-        kept = self.ready()
-        out = self.run_job(self.site(raw("KR_1", 8)))
-        self.assertEqual((self.asked[0], self.asked[-1], self.asked.count(self.KNOWN)), (self.LATE, self.KNOWN, 1))
-        self.assertEqual([e["id"] for e in self.rec("control")], ["u1"])
-        self.assertEqual((self.counted(), self.rec("finish")[-1]["answered"]), ({"u0"}, True))
-        self.assertEqual((out["games"], self.rec("finish")[-1]["new"]), (kept, 1), "nothing saved from it, nothing counted")
-
-    def test_silence_does_not(self):
-        self.ready()
-        self.run_job(self.site(OSError("timed out")))
-        self.assertEqual((self.asked.count(self.KNOWN), self.rec("finish")[-1]["why"], self.counted()), (1, "offline", set()))
-        self.assertEqual([e["id"] for e in self.rec("failed")], ["u0"], "the control is no failed game")
-
-    def test_a_refusal_is_an_answer_and_the_last_request(self):
-        self.ready()
-        self.run_job(self.site(urllib.error.HTTPError(self.KNOWN, 403, "no", None, None)))
-        self.assertEqual((self.asked[-1], self.asked.count(self.KNOWN), self.rec("finish")[-1]["why"]), (self.KNOWN, 1, "refused"))
-
-    def test_a_rate_limit_still_stops_the_next_runs(self):
-        self.ready()
-        out = self.run_job(self.site(challengers.RateLimited(self.KNOWN, 9000)))
-        self.assertEqual((out["_meta"]["limited_until"], self.rec("finish")[-1]["why"]), (fx.T0 + 6 * fx.DAY + 9000, "rate limit"))
-        self.run_job(self.site(None))
-        self.assertEqual(self.asked, [])
-
-    def test_none_after_an_answer_a_refusal_or_a_rate_limit(self):
-        self.ready()
-        for exc in (urllib.error.HTTPError(self.LATE, 403, "no", None, None), challengers.RateLimited(self.LATE, 30)):
-            asked = []
-
-            def get(url):
-                asked.append(url)
-                raise exc
-            self.run_job(get)
-            self.assertEqual((asked[0], self.KNOWN in asked, self.rec("control")), (self.LATE, False, []))
-
-    def test_none_when_no_game_failed(self):
-        self.ready()
-        store = cb.load(self.d)
-        del store["url"]["u0"]                                # its address must be looked up, and the ladder is silent
-        cb._save(self.d, store)
-        (self.d / "challengers" / "record.jsonl").unlink()
-        self.run_job(self.site(raw("KR_1", 8)))
-        self.assertEqual((self.KNOWN in self.asked, self.rec("control"), self.rec("failed")), (False, [], []))
-
-    def test_none_while_the_other_download_runs(self):
-        self.ready()
-        with mock.patch.object(cb, "_l6_running", side_effect=lambda d, now: bool(self.asked)):
-            self.run_job(self.site(raw("KR_1", 8)))
-        self.assertEqual((self.KNOWN in self.asked, self.rec("control")), (False, []))
-
-    def test_no_boards_here_nothing_to_compare_with(self):
-        rec = challengers.Record(self.d, "games", 1)
-        for u in self.files:
-            rec.game(u, f"https://files/{u}.json")
-        self.run_job(self.site(OSError("timed out")))
-        self.assertEqual((self.asked.count(self.KNOWN), self.rec("control"), self.rec("finish")[-1]["why"]), (1, [], "offline"))
-
-    def test_it_keeps_the_pause(self):
-        self.ready()
-        steps, get = [], self.site(raw("KR_1", 8))
-        cb.refresh(self.d, now=fx.T0 + 6 * fx.DAY, get=lambda u: steps.append("ask") or get(u), log=lambda *a: None, pause=7,
-                   sleep=lambda s: steps.append(s))
-        self.assertEqual(steps, ["ask", 7] * len(self.asked))
+    def test_nothing_new_writes_nothing(self):
+        self.lab(*self.files)
+        self.run_job()
+        before = cb.path(self.d).stat().st_mtime_ns
+        self.run_job(self.NOW + 300)
+        self.assertEqual(cb.path(self.d).stat().st_mtime_ns, before)
 
 
 class MetaApi(unittest.TestCase):

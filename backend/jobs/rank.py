@@ -3,7 +3,7 @@
 Runs in its own container with --env-file .env and only data/ mounted (scripts/refresh.vbs). The key is
 read from the environment and never written or printed. At most one check every MIN_INTERVAL seconds.
 When the key is missing or expired the file keeps the last rank read, with `error` saying why, so the
-API can show it with its age (rank_at).
+API can show it with its age (rank_at). A key Riot refused is asked about once a day (tftcoach.riot.KeyMark).
 
 File: {riot_id, region, puuid, rank: {tier, division, lp, wins, losses} | null, rank_at, checked_at, error}
 rank_at = when the rank was last read; rank null with rank_at set = unranked at that time.
@@ -15,9 +15,10 @@ import json
 import os
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
-from tftcoach.riot import RiotAuthError, RiotClient
+from tftcoach.riot import KeyMark, RiotAuthError, RiotClient
 
 MIN_INTERVAL = 600
 QUEUE = "RANKED_TFT"
@@ -57,7 +58,7 @@ def rank_of(es):
             "wins": e.get("wins"), "losses": e.get("losses")}
 
 
-def run(data_dir, env=None, client_factory=RiotClient, now=None, log=print, force=False):
+def run(data_dir, env=None, client_factory=None, now=None, log=print, force=False):
     env = os.environ if env is None else env
     now = time.time() if now is None else now
     path = Path(data_dir) / "profile" / "rank.json"
@@ -72,7 +73,8 @@ def run(data_dir, env=None, client_factory=RiotClient, now=None, log=print, forc
     try:
         if "#" not in riot_id:
             raise ValueError("no TFT_RIOT_ID=Name#TAG in .env")
-        client = client_factory((env.get("RIOT_API_KEY") or "").strip(), platform=platform)
+        make = client_factory or partial(RiotClient, mark=KeyMark(data_dir))
+        client = make((env.get("RIOT_API_KEY") or "").strip(), platform=platform)
         puuid = old.get("puuid") if old.get("riot_id") == riot_id else None
         if not puuid:
             name, tag = riot_id.rsplit("#", 1)

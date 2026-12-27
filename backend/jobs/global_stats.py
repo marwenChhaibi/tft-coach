@@ -2,7 +2,9 @@
 
 Runs in its own container with network and only data/ mounted (scripts/refresh.vbs), at most every 12 h:
 4 requests for the whole set, then one per comp with a pause between them. A failed run keeps the file it
-has and says why in `error`. Player names, augments and live-game data are never kept.
+has and says why in `error`. A refusal or a "too many requests" ends the run at once. It asks through
+tftcoach.gate: without a valid go nothing is asked and the file stays as it is.
+Player names, augments and live-game data are never kept.
 
 File: {set, patch_updated, fetched_at, checked_at, error,
        comps: {id: {name: [[id, "unit"|"trait"]], units, traits, games, avg, style, reach: {level: "4-2"},
@@ -20,9 +22,12 @@ import json
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
+
+from tftcoach import gate
 
 API = "https://api-hc.metatft.com/tft-comps-api/"
 CDRAGON = "https://raw.communitydragon.org/latest/cdragon/tft/en_us.json"
@@ -40,9 +45,9 @@ def path(data_dir):
     return Path(data_dir) / "global" / "stats.json"
 
 
-def _fetch(url):
+def _fetch(url, urlopen=urllib.request.urlopen):
     req = urllib.request.Request(url, headers={"User-Agent": "tft-coach", "Accept-Encoding": "gzip"})
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urlopen(req, timeout=120) as r:
         raw = r.read()
     return json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
 
@@ -145,14 +150,32 @@ def build(data, options, builds, details, recipes):
             "builds": [[u, list(i), *v] for (u, i), v in merge(sets).items()], "recipes": recipes}
 
 
-def run(data_dir, fetch=_fetch, sleep=time.sleep, now=None, log=print, force=False):
+def _ends(exc):
+    """Must the run stop here, instead of going on with the next comp?"""
+    return gate.over(exc) or getattr(exc, "code", None) == 429
+
+
+def _told(exc):
+    """How long the site asked us to stay away after "too many requests" (seconds), or 0."""
+    told = exc.headers.get("Retry-After") if getattr(exc, "code", None) == 429 and exc.headers else None
+    return int(told) if told and told.isdigit() else 0
+
+
+def run(data_dir, fetch=None, sleep=time.sleep, now=None, log=print, force=False):
     now = time.time() if now is None else now
     p = path(data_dir)
     old = _read(p)
     wait = RETRY if old.get("error") else RECHECK
+    wait = max(wait, old.get("wait") or 0)
     if not force and now - (old.get("checked_at") or 0) < wait:
         log("global stats: fresh enough")
         return old
+    if fetch is None:
+        if shut := gate.closed(data_dir, now):
+            log(f"global stats: MetaTFT is not asked, {shut}; keeping the last copy")
+            return old
+        door = gate.Gate(data_dir, "global")
+        fetch = lambda url: _fetch(url, door.open)  # noqa: E731
     try:
         data = fetch(API + "comps_data")
         cluster = data["results"]["data"]["cluster_id"]
@@ -170,6 +193,8 @@ def run(data_dir, fetch=_fetch, sleep=time.sleep, now=None, log=print, force=Fal
                 r = fetch(f"{API}comp_details?comp={cid}&cluster_id={cluster}")["results"]
                 details[cid] = {k: r.get(k) for k in ("early_options", "levels", "ranks", *EXTRA)}
             except Exception as e:  # noqa: BLE001 - one comp without its openers is fine, many are not
+                if _ends(e):
+                    raise
                 log(f"global stats: comp {cid} failed ({type(e).__name__})")
                 if len(ids) and (ids.index(cid) + 1 - len(details)) > max(1, MAX_MISSING * len(ids)):
                     raise ValueError("too many comps failed") from e
@@ -181,7 +206,7 @@ def run(data_dir, fetch=_fetch, sleep=time.sleep, now=None, log=print, force=Fal
                {"fetched_at": now, "comps": {cid: {k: d[k] for k in EXTRA} for cid, d in details.items()}})
         log(f"global stats: {len(out['comps'])} comps, {len(out['builds'])} item sets")
     except Exception as e:  # noqa: BLE001 - keep the last good file
-        out = {**old, "checked_at": now, "error": f"{type(e).__name__}: {e}"[:200]}
+        out = {**old, "checked_at": now, "error": f"{type(e).__name__}: {e}"[:200], "wait": _told(e)}
         log(f"global stats: {out['error']}; keeping the last copy")
     _write(p, out)
     return out

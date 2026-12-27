@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import collections
+import hashlib
 import json
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 PLATFORM_REGION = {
     "euw1": "europe", "eun1": "europe", "tr1": "europe", "ru": "europe", "me1": "europe",
@@ -50,12 +52,44 @@ class RateLimiter:
             self.sleep(delay + 0.05)
 
 
+class KeyMark:
+    """Remembers, for all jobs together, that Riot refused a key: data/riot-key.json. Never the key itself, only a
+    fingerprint, so that a new key is tried at once."""
+
+    AGAIN = 86400
+
+    def __init__(self, data_dir, now=time.time):
+        self.path, self.now = Path(data_dir) / "riot-key.json", now
+
+    @staticmethod
+    def _print(key):
+        return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+
+    def dead(self, key):
+        try:
+            m = json.loads(self.path.read_text(encoding="utf-8"))
+            return m["key"] == self._print(key) and self.now() - m["at"] < self.AGAIN
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    def refused(self, key):
+        try:
+            self.path.write_text(json.dumps({"key": self._print(key), "at": self.now()}), encoding="utf-8")
+        except OSError:
+            pass
+
+
 class RiotClient:
     def __init__(self, api_key, platform="euw1", limits=DEV_LIMITS,
-                 opener=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic):
+                 opener=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic, mark=None):
+        """mark: a KeyMark, so a key Riot refused is tried again once a day only."""
         if not api_key:
             raise RiotAuthError(
                 "No Riot API key. Put RIOT_API_KEY=... in tft-coach/.env (see README).")
+        if mark and mark.dead(api_key):
+            raise RiotAuthError("Riot refused this API key less than a day ago; not asked again until tomorrow, or "
+                                "until there is a new key in tft-coach/.env.")
+        self._mark, self._worked = mark, False
         platform = platform.lower()
         if platform not in PLATFORM_REGION:
             raise ValueError(f"unknown platform {platform!r}; one of {sorted(PLATFORM_REGION)}")
@@ -79,6 +113,7 @@ class RiotClient:
                 url, headers={"X-Riot-Token": self.key, "User-Agent": "tft-coach"})
             try:
                 with self._opener(req, timeout=30) as resp:
+                    self._worked = True
                     return json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as e:
                 if e.code == 429:
@@ -91,6 +126,8 @@ class RiotClient:
                 if e.code == 404:
                     return None
                 if e.code in (401, 403):
+                    if self._mark and not self._worked:      # a key that just worked is not dead: one page refused it
+                        self._mark.refused(self.key)
                     raise RiotAuthError(
                         f"Riot API key rejected or expired (HTTP {e.code}). Developer keys "
                         "expire every 24 h: get a fresh one at developer.riotgames.com "

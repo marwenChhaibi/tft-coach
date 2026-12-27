@@ -43,7 +43,7 @@ envfile = repo & "\.env"
 cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach stats"
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\stats-last.log"" 2>&1""", 0, True
 
-' L6 (network, mounts only the data folder): top-ladder players' round-by-round MetaTFT app recordings,
+' L6 (network, mounts only the data folder): the list of top-ladder players' MetaTFT app recordings,
 ' at most every 12 h; the rounds run below compares your games with them on challengers.html.
 If Not daily Then
     cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach challengers"
@@ -54,13 +54,10 @@ If Not daily Then
     daily = (sh.Run("cmd.exe /s /c """ & cmd & """", 0, True) = 3)
 End If
 
-' The units on every round of those challenger games (L6 keeps only numbers), for the web app's meta
-' page: each game file once, as slowly as L6, waits out the rate limit. Right after L6, never
-' at the same time.
-If Not daily Then
-    cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.challenger_boards"
-    sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\boards-last.log"" 2>&1""", 0, True
-End If
+' L6 only lists the games; the daily download below (scripts\daily.vbs) fetches each game file once. This step
+' (no network) reads those files: L6's numbers, and the units on every round for the web app's meta page.
+cmd = """" & docker & """ run --rm --network none --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.challenger_boards"
+sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\boards-last.log"" 2>&1""", 0, True
 
 cmd = """" & docker & """ run --rm --network none --cpus 1" & _
       " -v """ & academy & ":/academy:ro""" & _

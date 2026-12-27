@@ -3,26 +3,29 @@
 Riot's API has only end-of-game boards. MetaTFT keeps, for every player who runs its desktop app,
 the same round-by-round recording it keeps for you (level, gold, HP, rolls, board each round), and
 serves it on public URLs its own site uses: the global leaderboard, each player's profile (with an
-`app_matches` list) and one JSON file per recorded game (about 0.5 MB). The download step walks the
-top of the leaderboard, takes each player's newest ranked games of the last WINDOW_DAYS, converts them
-with the same parser as your own MetaTFT games and keeps only a small per-round summary in
-data/challengers/games.json. It runs at most every MAX_AGE_H hours, and each game is downloaded once.
+`app_matches` list) and one JSON file per recorded game (about 0.5 MB). The list job (`refresh`) walks the
+top of the leaderboard and writes down each player's newest games of the last WINDOW_DAYS, at most every
+MAX_AGE_H hours. It downloads no game file: the lab's daily download (lab/tftlab/daily.py) fetches each one once,
+into data/raw/challengers/. `fill` then reads those files here, without network, with the same parser as your own
+MetaTFT games, and keeps only a small per-round summary in data/challengers/games.json.
 
 The page compares your games with their top-4 finishes at the same rounds.
 """
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import html
 import json
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from collections import defaultdict
 from pathlib import Path
 
-from . import academy, metatft
+from . import academy, gate, metatft
 
 LEADERBOARD = "https://api.metatft.com/tft-leaderboard/v2/global?offset={offset}&limit=100"
 PROFILE = ("https://api.metatft.com/public/profile/lookup_by_riotid/{region}/{name}/{tag}"
@@ -33,7 +36,6 @@ REGIONS = {"kr": "KR", "euw1": "EUW1", "eun1": "EUN1", "na1": "NA1", "vn2": "VN2
            "me1": "ME1"}
 TOP = 300            # leaderboard places looked at
 PER_PLAYER = 15      # newest recorded games taken per player
-MAX_NEW = 200        # downloads per run at most; the rest is written down (id, url) and comes next run
 WINDOW_DAYS = 14
 MAX_AGE_H = 12
 LAST_COUNT = 1799154000  # 5 January 2027, 13:00 UTC (the lab's samespot.LAST_COUNT): its last list must start after this
@@ -59,11 +61,12 @@ class RateLimited(Exception):
         self.wait = wait
 
 
-def _get(url, sleep=time.sleep):
+def _get(url, sleep=time.sleep, urlopen=None):
+    """One JSON answer. MetaTFT is asked through a gate: urlopen=gate.Gate(data_dir, job).open."""
     for attempt in range(RETRIES + 1):
         req = urllib.request.Request(url, headers={"User-Agent": "tft-coach"})
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with (urlopen or urllib.request.urlopen)(req, timeout=60) as r:
                 return json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             if exc.code != 429:
@@ -73,6 +76,26 @@ def _get(url, sleep=time.sleep):
             if wait > MAX_WAIT or attempt == RETRIES:     # a long ban ends the run; never sit on it
                 raise RateLimited(url, wait) from exc
             sleep(wait)
+
+
+def through(data_dir, job, now=time.time):
+    """The `get` of a job: _get, through the gate."""
+    door = gate.Gate(data_dir, job, now)
+    return lambda url, sleep=time.sleep: _get(url, sleep, door.open)
+
+
+def raw_path(data_dir, uid):
+    """Where the lab keeps the downloaded file of a game (the same as tftlab.fights.raw_path)."""
+    return Path(data_dir) / "raw" / "challengers" / f"{uid}.json.gz"
+
+
+def read_raw(data_dir, uid):
+    """The downloaded file, or None when it is not here (or not readable: a file half written comes next time)."""
+    try:
+        with gzip.open(raw_path(data_dir, uid), "rt", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, EOFError, ValueError, zlib.error):
+        return None
 
 
 def store_path(data_dir):
@@ -133,6 +156,7 @@ class Record:
       unusable downloaded, but not ranked or too little recorded: id
       failed   not downloaded, or no address found: id, code (the site's answer, null without one)
       control  no request was answered, so one more went out for a recording that is already here: id
+      (Until 28 December 2026 the "games" and "boards" jobs downloaded game files themselves. Now only "fights" does.)
       finish   why ("complete": every player was looked at, or what cut the run short; until 26 December 2026 a run
                stopped looking at MAX_NEW games, "200-game cap"), answered (false: no request got an answer, so its failures
                are the connection's), and counts
@@ -268,9 +292,49 @@ def running(data_dir, now=None):
     return now - (load(data_dir).get("_meta") or {}).get("running", 0) < RUNNING_H * 3600
 
 
-def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLAYER,
-            max_new=MAX_NEW, max_age_h=MAX_AGE_H, pause=PAUSE):
-    """Download new recorded games of top-ladder players. Never raises: a failure keeps the cache."""
+def _kept(store, now):
+    """Games and waiting games of the last WINDOW_DAYS."""
+    cut = now - WINDOW_DAYS * 86400
+    games = {k: g for k, g in (store.get("games") or {}).items() if (g.get("ended_at") or 0) >= cut}
+    skip = set(store.get("skip") or [])
+    waiting = {k: w for k, w in (store.get("waiting") or {}).items()
+               if (w[0] or 0) >= cut and k not in games and k not in skip}
+    return games, waiting, skip
+
+
+def fill(data_dir, now=None, log=print):
+    """Summaries of the listed games whose file the lab has downloaded. No network. Returns how many are new."""
+    now = time.time() if now is None else now
+    store = load(data_dir)
+    if not store.get("waiting") or running(data_dir, now):
+        return 0
+    refused = {e["id"] for e in read_record(data_dir) if e["what"] == "unusable"}
+    before, new = len(store.get("games") or {}), 0
+    games, waiting, skip = _kept(store, now)
+    for uid, (_, rating) in list(waiting.items()):
+        raw = read_raw(data_dir, uid)
+        if raw is None and uid not in refused:
+            continue
+        try:
+            c = _game(raw) if raw else None
+        except Exception as exc:             # not in a form we can read
+            log(f"  {uid}: game failed ({exc})")
+            c = None
+        del waiting[uid]
+        if c is None:                        # not ranked, or too little recorded
+            skip.add(uid)
+        else:
+            games[uid] = dict(c, rating=rating)
+            new += 1
+    if running(data_dir):                    # a list job started meanwhile: it saves its own copy
+        return 0
+    _save(data_dir, dict(store, games=games, waiting=waiting, skip=sorted(skip)))
+    log(f"challenger games: {new} new from the lab's files; {len(games)} kept (were {before}), {len(waiting)} wait for their file")
+    return new
+
+
+def refresh(data_dir, now=None, get=None, log=print, top=TOP, per_player=PER_PLAYER, max_age_h=MAX_AGE_H, pause=PAUSE):
+    """List the recorded games of top-ladder players. Never raises: a failure keeps the cache."""
     now = time.time() if now is None else now
     store = load(data_dir)
     meta = store.get("_meta") or {}
@@ -283,10 +347,14 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
     if running(data_dir, now):
         log("another challenger download is running; skipped")
         return store
-    games = store.get("games") or {}
-    skip = set(store.get("skip") or [])
+    if get is None:
+        if shut := gate.closed(data_dir, now):
+            log(f"challenger games: MetaTFT is not asked, {shut}")
+            return store
+        get = through(data_dir, "games")
+    games, waiting, skip = store.get("games") or {}, store.get("waiting") or {}, set(store.get("skip") or [])
     meta = dict(meta, running=now)           # the auto-refresh ticks every 5 min; a first run is longer
-    _save(data_dir, {"_meta": meta, "games": games, "skip": sorted(skip)})
+    _save(data_dir, {"_meta": meta, "games": games, "waiting": waiting, "skip": sorted(skip)})
     rec = Record(data_dir, "games", now, log)
     for uid, g in games.items():
         if uid not in rec.got:               # downloaded before the record existed
@@ -294,7 +362,7 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
             rec.add("got", id=uid, ended=g.get("ended_at") or None)
     since_ms = (now - WINDOW_DAYS * 86400) * 1000
     new, players, recording, pages, lost, unnamed = 0, 0, 0, 0, 0, 0
-    waiting, empty = 0, False
+    empty, refused = False, False
     try:
         board = []
         time.sleep(pause)                    # another MetaTFT job may have ended a moment ago
@@ -307,8 +375,11 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
             board += page
     except Exception as exc:                 # offline, site change: never break the reports
         log(f"MetaTFT leaderboard download failed ({exc}); keeping {len(games)} cached games")
-        rec.finish("rate limit" if isinstance(exc, RateLimited) else "no ladder")
-        _save(data_dir, store)               # as it was: not running, retried next tick
+        rec.finish("rate limit" if isinstance(exc, RateLimited) else "refused" if gate.over(exc) else "no ladder")
+        if rec.answered:                     # the site is there but said no: not again before an hour, or as long as it asks
+            wait = max(LIMITED_RETRY_H * 3600, getattr(exc, "wait", 0))
+            store = dict(store, _meta={"fetched_at": now - max_age_h * 3600 + wait})
+        _save(data_dir, store)               # otherwise as it was: not running, retried next tick
         return store
     limited = False
     try:
@@ -326,6 +397,10 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
             except RateLimited:
                 raise
             except Exception as exc:
+                if gate.over(exc):
+                    log(f"challenger games: stopped, {exc}")
+                    refused = True
+                    break
                 lost += 1
                 log(f"  {p.get('riot_id')}: profile failed ({exc})")
                 continue
@@ -340,51 +415,26 @@ def refresh(data_dir, now=None, get=_get, log=print, top=TOP, per_player=PER_PLA
             recording += bool(apps)
             for a in apps:
                 uid = a.get("uuid") or a["match_data_url"]
-                if uid not in skip:          # also the ones a full run has no room for
-                    rec.game(uid, a["match_data_url"], a["created_timestamp"] / 1000)
-                if uid in games or uid in skip:
+                if uid in skip:
                     continue
-                if new >= max_new:
-                    waiting += 1             # no room: known, and downloaded by a later run
-                    continue
-                try:
-                    raw = rec.ask(get, a["match_data_url"])
-                except RateLimited:
-                    raise
-                except Exception as exc:
-                    rec.failed(uid, exc)
-                    log(f"  {p.get('riot_id')}: game failed ({exc})")
-                    continue
-                finally:
-                    time.sleep(pause)
-                try:
-                    c = _game(raw)
-                except Exception as exc:     # it came, but not in a form we can read: tried again next time
-                    log(f"  {p.get('riot_id')}: game failed ({exc})")
-                    continue
-                new += 1
-                if c is None:            # not ranked, or too little recorded: never fetched again
-                    skip.add(uid)
-                    rec.add("unusable", id=uid)
-                    continue
-                rec.add("got", id=uid, ended=c.get("ended_at") or None)
-                c["rating"] = p.get("rating")
-                games[uid] = c
-            _save(data_dir, {"_meta": meta, "games": games, "skip": sorted(skip)})
+                new += uid not in rec.known
+                rec.game(uid, a["match_data_url"], a["created_timestamp"] / 1000)
+                if uid not in games:         # its file is the lab's to fetch; fill() reads it here
+                    waiting[uid] = [a["created_timestamp"] / 1000, p.get("rating")]
+            _save(data_dir, {"_meta": meta, "games": games, "waiting": waiting, "skip": sorted(skip)})
     except RateLimited as exc:
         limited = max(LIMITED_RETRY_H * 3600, exc.wait)
     # failed player pages may hide games nobody knows of: up to 1 in 20 is let through
-    why = ("rate limit" if limited else "offline" if not rec.answered else "empty ladder page" if empty else
+    why = ("rate limit" if limited else "refused" if refused else "offline" if not rec.answered else "empty ladder page" if empty else
            "player pages failed" if lost * 20 > pages else "complete")
-    rec.finish(why, pages=pages, failed_pages=lost, unnamed=unnamed, new=new, waiting=waiting)
-    cut = now - WINDOW_DAYS * 86400
-    games = {k: g for k, g in games.items() if (g.get("ended_at") or 0) >= cut}
+    rec.finish(why, pages=pages, failed_pages=lost, unnamed=unnamed, new=new, waiting=len(waiting))
+    games, waiting, skip = _kept({"games": games, "waiting": waiting, "skip": skip}, now)
     # stopped by the rate limit: the next try comes when the site allows (1 h at least), not MAX_AGE_H later
     stamp = now - max_age_h * 3600 + limited if limited else now
-    store = {"_meta": {"fetched_at": stamp}, "games": games, "skip": sorted(skip)}
+    store = {"_meta": {"fetched_at": stamp}, "games": games, "waiting": waiting, "skip": sorted(skip)}
     _save(data_dir, store)
-    log(f"challenger games: {new} downloaded from {recording} of {players} top players who record; "
-        f"{len(games)} kept (last {WINDOW_DAYS} days)"
+    log(f"challenger games: {new} new on the pages of {recording} of {players} top players who record; "
+        f"{len(games)} kept (last {WINDOW_DAYS} days), {len(waiting)} wait for their file"
         + (f"; stopped by MetaTFT's rate limit, the rest in {limited / 3600:.1f} h" if limited else ""))
     return store
 

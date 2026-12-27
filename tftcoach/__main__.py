@@ -24,11 +24,11 @@ from pathlib import Path
 
 from . import academy, challengers, coach, collect, debrief, habits, metatft, patchdata, plan, quiz, refresh, report, rounds, sync, tactics
 from .db import DB
-from .riot import ELITE_TIERS, RiotAuthError, RiotClient
+from .riot import ELITE_TIERS, KeyMark, RiotAuthError, RiotClient
 
 
-def _client(args):
-    return RiotClient(os.environ.get("RIOT_API_KEY", "").strip(), platform=args.platform)
+def _client(args, data_dir):
+    return RiotClient(os.environ.get("RIOT_API_KEY", "").strip(), platform=args.platform, mark=KeyMark(data_dir))
 
 
 def cmd_sync(args, db, data_dir):
@@ -51,7 +51,7 @@ def cmd_sync(args, db, data_dir):
             f.write(f"{dt.datetime.now():%d %b %H:%M} {line}\n")
             f.flush()
     try:
-        res = sync.run(_client(args), db, tiers=tiers, games=args.games, log=log)
+        res = sync.run(_client(args, data_dir), db, tiers=tiers, games=args.games, log=log)
         log(f"sync done: {res['new_matches']} new games from {res['players']} players")
     except RiotAuthError as err:
         log(f"stopped: Riot API key rejected or expired ({err})")
@@ -68,7 +68,7 @@ def cmd_coach(args, db, data_dir):
         sys.exit("--riot-id must look like Name#TAG")
     game_name, tag = args.riot_id.rsplit("#", 1)
     names = patchdata.load(data_dir)
-    client = _client(args)
+    client = _client(args, data_dir)
     acct = client.account_by_riot_id(game_name, tag)
     if not acct:
         sys.exit(f"Riot ID {args.riot_id} not found")
@@ -193,7 +193,7 @@ def cmd_collect(args, db, data_dir):
     if args.riot:
         key = os.environ.get("RIOT_API_KEY", "").strip()
         busy = (args.platform,) if sync.running(db) else ()       # the sync is using that region's calls
-        ok = collect.run_riot(data_dir, lambda plat: RiotClient(key, platform=plat), busy=busy, force=args.force)
+        ok = collect.run_riot(data_dir, lambda plat: RiotClient(key, platform=plat, mark=KeyMark(data_dir)), busy=busy, force=args.force)
     else:
         ok = collect.run(data_dir, force=args.force)
     if not ok:

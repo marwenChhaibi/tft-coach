@@ -33,7 +33,7 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
-from . import tactics, tactics_comps
+from . import gate, tactics, tactics_comps
 from .boards import board_from_participant
 from .riot import ELITE_TIERS, RANKED_TFT_QUEUE, RiotAuthError
 
@@ -133,10 +133,10 @@ def connect(p):
     return con
 
 
-def fetch_json(url):
+def fetch_json(url, urlopen=urllib.request.urlopen):
     req = urllib.request.Request(url, headers={"User-Agent": "tft-coach", "Accept-Encoding": "gzip"})
     try:
-        with urllib.request.urlopen(req, timeout=120) as r:
+        with urlopen(req, timeout=120) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
         raise Stop(f"HTTP {e.code}") from None
@@ -551,12 +551,19 @@ def step(con, name, fn, now, every, log, force=False, **kw):
     return err is None
 
 
-def run(data_dir, fetch=fetch_json, sleep=time.sleep, now=None, log=print, force=False, get_tactics=tactics.refresh):
+def run(data_dir, fetch=None, sleep=time.sleep, now=None, log=print, force=False, get_tactics=tactics.refresh):
     now = time.time() if now is None else now
+    shut = ""
+    if fetch is None:                        # MetaTFT is asked through the gate; the other sites pass straight through
+        shut = gate.closed(data_dir, now)
+        door = gate.Gate(data_dir, "collect")
+        fetch = lambda url: fetch_json(url, door.open)  # noqa: E731
+    if shut:
+        log(f"MetaTFT by rank: not asked, {shut}; what was stored stays")
     con = connect(path(data_dir))
     kw = dict(now=now, log=log, force=force, data_dir=data_dir, fetch=fetch, sleep=sleep)
     try:
-        ok = [step(con, "metatft", metatft, every=EVERY, **kw),
+        ok = [bool(shut) or step(con, "metatft", metatft, every=EVERY, **kw),
               step(con, "tactics.tools", tactics_tools, every=EVERY, get=get_tactics, **kw),
               step(con, "tactics.tools comps", tactics_tools_comps, every=HOUR, **kw),
               step(con, "tftacademy", academy, every=EVERY, **kw),

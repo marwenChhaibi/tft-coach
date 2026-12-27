@@ -93,7 +93,11 @@ def facts(s):
             out[(kind, code, detail.lower())] = (kind, code, detail, n, avg, None if top4 is None else top4 / n,
                                                  None if win is None else win / n, places)
 
+    groups = {}                     # the site can list a comp twice under one code: the one with more games counts
     for g in s["groups"]:
+        if g["code"] not in groups or g["count"] > groups[g["code"]]["count"]:
+            groups[g["code"]] = g
+    for g in groups.values():
         code = g["code"]
         add("tt_comp", code, "", g["count"], g["place"], g.get("top4"), g.get("win"), g.get("placementDistribution"))
         for detail, n, avg in (("no emblem", "countNoSpat", "placeNoSpat"),

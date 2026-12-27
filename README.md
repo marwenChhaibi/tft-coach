@@ -60,7 +60,7 @@ with and without it (L3), so both kinds rank on one scale.
 - `sync --tiers challenger,grandmaster --games 20`: more tiers = bigger sample, longer
   first pull. With a development key (100 calls / 2 min) the first challenger pull
   takes about 1–2 h; later syncs only fetch new games.
-- Tests: `docker run --rm --network none --entrypoint python tft-coach -m unittest discover -s tests -t .`
+- Tests: `docker run --rm --network none -v "${PWD}:/app:ro" --entrypoint python tft-coach -m unittest discover -s tests -t .`
 
 ### Auto-refresh
 

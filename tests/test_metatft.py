@@ -77,7 +77,7 @@ def stage(label, kind, gold, level, cur, xmax, hp_start, hp_end, rerolls, board,
     }
 
 
-def game(gid=8083286752, place=3, ts=1766313660000.0, stages=None, queue="1100"):
+def game(gid=94, place=3, ts=1766000000000.0, stages=None, queue="1100"):
     stages = stages or [
         stage("2-1", "PVP", 4, 4, 2, 10, 100, 100, 1, ["DA_Sett19", "DA_Ahri19"], "victory", "Foe"),
         stage("2-2", "PVP", 9, 4, 4, 10, 100, 94, 1, ["DA_Sett19", "DA_Ahri19"], "defeat", "Foe"),   # 2 passive XP
@@ -144,7 +144,7 @@ class Timeline(unittest.TestCase):
 
     def test_header(self):
         t = self.t
-        self.assertEqual(t["match_id"], "EUW1_8083286752")
+        self.assertEqual(t["match_id"], "EUW1_94")
         self.assertEqual((t["placement"], t["tier"], t["me"], t["source"]), (3, "Platinum", "Me", "metatft"))
         self.assertEqual(t["augments"], ["A1"])
         self.assertEqual(t["final"], {"Me": 3, "Foe": 1})

@@ -14,7 +14,7 @@ Open http://127.0.0.1:8780. nginx serves the app and sends `/api` to the backend
 (`-e BACKEND_URL=...` to point elsewhere). Stop with `docker stop tft-frontend`.
 
 When the API is down, or with `?mock=1`, the app shows bundled sample data and says so in a
-banner. The sample uses real places under made-up match IDs (never put a real one in: the repo is public); boards, rounds and challenger stats are made up.
+banner. The sample uses real places under made-up match IDs and shifted times (never put a real one in: the repo is public); boards, rounds and challenger stats are made up.
 
 ## Develop and test (all in Docker)
 

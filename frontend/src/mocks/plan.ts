@@ -1,4 +1,4 @@
-// The real plan page of 21 Dec 2026 (data/reports/plan.html), as plan.build() returns it.
+// The real plan page (data/reports/plan.html), as plan.build() returns it.
 import type { Plan } from "../api/types";
 import habits from "./habits.json";
 
@@ -21,7 +21,7 @@ const RULES: Record<string, string> = {
 
 export const PLAN: Plan = {
   set: 19,
-  end: 1797860543717,
+  end: 1797231922380,
   boards: 2240,
   matches: 707,
   games: 97,

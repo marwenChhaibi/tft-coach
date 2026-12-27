@@ -19,8 +19,8 @@ The backend's real shape differed from the draft in a few places: null rules wit
 - Web was rebuilt with `--no-deps`.
 - Browser pane, all on live data:
   - /lobby for sets 18, 19 and all, desktop and 375px wide;
-  - /games/EUW1_7984585755 (8th place, 22 rounds, toggle works);
-  - /games/EUW1_7984252071 (won, compared with 2nd);
+  - /games/MOCK_048 (8th place, 22 rounds, toggle works);
+  - /games/MOCK_042 (won, compared with 2nd);
   - /meta?set=19 chips.
 
 **Not changed**

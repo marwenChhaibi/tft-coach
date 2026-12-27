@@ -1,0 +1,9 @@
+# Copy bot, version 1
+
+**What:** `lab/tftlab/copybot.py`: a simulated player that has no plan of its own. At every round it finds recorded spots like its own (level, experience, gold, gold held in units, health, streak), draws one of them and copies that round whole: experience, rolls, gold kept, units kept. It then sells a little to reach the same interest step, and puts gold that earns nothing more into experience. Which units it wants comes from what similar boards became a few rounds later. `season.play` can now be given another kind of player. Its default did not change.
+
+**Why:** the plan made once at the start lost gold and levels against real games in the middle rounds, and held far more unfielded units than real players do. Copying round by round follows them more closely.
+
+**Checked:** 11 tests on made-up games, and the full lab suite. On the 30 teaching players only (each group of ten played by a bot taught by the other twenty, 574 starts, 6 plays each) it misses a mark in 7 of 24 rounds, the start-only plan in 22. No average of gold, level or health is off by more than the limit. The 20 judging players were not opened: this is no judged run.
+
+**Limits:** simulator, not proven, partial games: augments are not chosen (their gold and units arrive as extra gold drawn from recorded games), encounters and positions are not in it. Seven rounds is still more than the six allowed. All seven are about health: spread too widely at 5-1, 5-2, 5-3, 5-5, 5-6 and 6-1, and too few bots still in at 5-7. Gold and level miss no mark. In late fights the bot wins less often than real players (47 in 100 against 57 at 5-1). The seven rivals finished in seven different places. That holds for this bot only, not for the start-only plan it is compared with. Version 1 is frozen in `VERSIONS`; a change is a new version.

@@ -417,9 +417,9 @@ class Season:
         return won
 
 
-def play(world, starts, plans, fight, seed=19):
+def play(world, starts, plans, fight, seed=19, player=None):
     """Play every start with its plan. All games move together, so a slow fight program gets a whole round at once."""
-    all_ = [Season(world, s, p, f"{seed} {i}") for i, (s, p) in enumerate(zip(starts, plans))]
+    all_ = [(player or Season)(world, s, p, f"{seed} {i}") for i, (s, p) in enumerate(zip(starts, plans))]
     by = collections.defaultdict(list)
     for s in all_:
         by[s.label].append(s)

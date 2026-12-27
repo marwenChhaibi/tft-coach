@@ -5,6 +5,8 @@
 Private: for after a game, never live. It says what is usual, never what is better, and never uses a final place.
 Nothing here is judged or learned anew: every part is the frozen one of join.py, learned from the challenger games alone.
 What the plan may be used for is fixed in USE: no plan at 3-5, no planned rolls at 3-2, never a planned board or item holder.
+The frozen parts count the gold at the start 1 too high after most won fights and 1 to 3 too low after monsters. "had" shows the
+repaired gold and the health the round began with; "read by the parts" is what the challenger table and the plan went by.
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ from pathlib import Path
 
 from tftcoach import metatft
 
-from . import choice, costs, fights, join, lock, names, offers, rolls
+from . import choice, costs, fights, join, lock, names, offers, rolls, shop
 
 USE = {"3-2": ("level", "gold"), "3-5": (), **{r: ("level", "gold", "rolls") for r in ("4-1", "4-2", "4-5", "5-1")}}
 CLEAR = 70                                                  # per cent of the games: what the earlier pages call a clear habit
@@ -47,6 +49,14 @@ def newest(games_, opened, price):
 
 
 # ---------- one round ----------
+
+def found(game, x):
+    """Gold and health as the round began. Only inside rolls.at(round). The recorded gold already holds the win, and a streak pays
+    after monsters too: the same reading as value.spot."""
+    gold = choice.before(game)[-1]["gold"]
+    health = next((r["hp0"] for r in game["rounds"] if r["r"] == choice.ROUND), None)
+    return {"gold": gold + shop.income(gold, x["streak"]), "health": x["health"] if health is None else health}
+
 
 def similar(rows, s):
     """What challengers did at the same level and in the same ten of gold. Too few games: said so, nothing wider is taken."""
@@ -86,9 +96,10 @@ def walk(game, here, data, all_, off):
     for r in join.ROUNDS:
         s = here[r]
         with rolls.at(r):
-            did = choice.done(game)
+            did, start = choice.done(game), found(game, s["x"])
         there = similar(data["choice"][r], s["x"])
-        out.append({"round": r, "had": {k: s["x"][k] for k in ("level", "gold", "health", "missing")}, "board": s["board"], "bench": s["bench"],
+        out.append({"round": r, "had": {"level": s["x"]["level"], **start, "missing": s["x"]["missing"]},
+                    "read by the parts": {k: s["x"][k] for k in start}, "same ten of gold": start["gold"] // 10 == s["x"]["gold"] // 10, "board": s["board"], "bench": s["bench"],
                     "challengers": there, "chances": dict(zip(choice.CHOICES, all_["brain"]["choice"][r].predict([s["x"]])[0].tolist())),
                     "plan": plan.get(r, {}), "did": did, "end": dict(zip(join.NUMBERS, s["real"])), "word": word(there, did)})
     return out

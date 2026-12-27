@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tftlab import choice, join, offers, walk
+from tftlab import choice, join, offers, rolls, shop, walk
 
 from .test_join import UNITS, read, side, world, world_of
 
@@ -91,8 +91,27 @@ class Game(unittest.TestCase):
     def test_a_plan_that_saves_keeps_its_gold_and_level(self):
         for v in self.out("save"):
             if v["plan"]:
-                self.assertEqual(v["plan"]["gold"], (v["had"]["gold"] + 3, 14.))
+                self.assertEqual(v["plan"]["gold"], (v["read by the parts"]["gold"] + 3, 14.))
                 self.assertEqual(v["plan"]["level"], (v["had"]["level"], .2))
+
+    def test_the_gold_shown_counts_a_win_once_and_pays_a_streak_after_monsters(self):
+        def shown(kind, won, streak):
+            game = {"rounds": [{"r": "4-1", "kind": kind, "won": won, "gold": 40, "hp1": 50}, {"r": "4-2", "hp0": 48, "gold": 0}]}
+            with rolls.at("4-2"):
+                return walk.found(game, {"streak": streak, "health": 50})
+        self.assertEqual(shown("PVP", True, 1), {"gold": 40 + 5 + 4 + shop.streak_gold(1), "health": 48})
+        self.assertEqual(shown("PVP", False, -1)["gold"], 49 + shop.streak_gold(-1))
+        self.assertGreater(shop.streak_gold(5), 0)
+        self.assertEqual(shown("PVE", True, 5)["gold"], 49 + shop.streak_gold(5))
+
+    def test_what_the_parts_went_by_is_kept_next_to_it(self):
+        here = walk.rebuilt(self.mine, self.opened[self.mine["id"]], UNITS)
+        before = {b["r"]: a["gold"] for a, b in zip(self.mine["rounds"], self.mine["rounds"][1:])}
+        for v in self.out():
+            x = here[v["round"]]["x"]
+            self.assertEqual(v["read by the parts"], {"gold": x["gold"], "health": x["health"]})
+            self.assertEqual(v["had"]["gold"], before[v["round"]] + shop.income(before[v["round"]], x["streak"]))
+            self.assertEqual(v["same ten of gold"], v["had"]["gold"] // 10 == x["gold"] // 10)
 
     def test_what_was_done_comes_from_the_recording(self):
         at = {r["r"]: r for r in self.mine["rounds"]}

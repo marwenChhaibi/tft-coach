@@ -10,6 +10,7 @@
 #
 # Jobs: data\lab\idle\jobs\NAME.json, done in the order of their names:
 #   {"image": "tft-lab", "command": ["python", ...], "mounts": [["C:/folder", "/inside"]], "memory_gb": 4}
+# With "gb_each": 0.6 a job gets fewer processes when memory is short, so that each has that many GB.
 # Every mount is read-only. The job writes in /out = data\lab\idle\NAME. Exit code 0: done, 3: stopped, go on later,
 # anything else: failed, not tried again until NAME\failed.txt is removed. This script ends when no job is left.
 param([switch]$Check, [switch]$Look, [string]$Folder = '', [int]$QuietSeconds = 600, [int]$Threads = 0,
@@ -51,6 +52,12 @@ function Get-Block($now, $last, $game, $away, $free, $running, $quiet, $working)
     return ''
 }
 
+# How many processes fit: with too many for its memory, a job is killed and never finishes.
+function Get-Processes($threads, $gb, $each) {
+    if (-not $each) { return $threads }
+    return [int][Math]::Max(1, [Math]::Min($threads, [Math]::Floor($gb / $each)))
+}
+
 if ($Check) {
     $script:bad = 0
     function Assert-Same($what, $got, $want) { if ("$got" -ne "$want") { $script:bad++; "WRONG $what`: got '$got', want '$want'" } }
@@ -78,6 +85,10 @@ if ($Check) {
     Assert-Same 'no memory to start' (Get-Block 10000 0 '' 700 5 $false 600 $false) 'little memory left'
     Assert-Same 'memory goes on' (Get-Block 10000 0 '' 700 5 $true 600 $false) ''
     Assert-Same 'memory runs out' (Get-Block 10000 0 '' 700 2 $true 600 $false) 'little memory left'
+    Assert-Same 'enough memory' (Get-Processes 6 8 0.6) 6
+    Assert-Same 'short of memory' (Get-Processes 6 2 0.6) 3
+    Assert-Same 'very short of memory' (Get-Processes 6 0.5 0.6) 1
+    Assert-Same 'job says nothing' (Get-Processes 6 2 $null) 6
     if ($script:bad) { exit 1 }
     'all rules as expected'; exit 0
 }
@@ -159,8 +170,9 @@ function Start-Job1($file, $free) {
     $cid = "$to\container.txt"
     if (Test-Path $cid) { Remove-Item $cid }
     $gb = [Math]::Floor([Math]::Min([double]$job.memory_gb, $free - $KEEP_GB))
+    $many = Get-Processes $Threads $gb $job.gb_each
     $list = 'run', '--rm', '--pull', 'never', '--network', 'none', '--cidfile', $cid, '--cpus', $Threads, '--cpu-shares', 64,
-            '--memory', "${gb}g", '--memory-swap', "${gb}g", '-e', "PROCESSES=$Threads", '-e', 'OPENBLAS_NUM_THREADS=1', '-e', 'OMP_NUM_THREADS=1',
+            '--memory', "${gb}g", '--memory-swap', "${gb}g", '-e', "PROCESSES=$many", '-e', 'OPENBLAS_NUM_THREADS=1', '-e', 'OMP_NUM_THREADS=1',
             '-v', "${to}:/out", '-v', "$Folder\signal:/signal:ro"
     foreach ($m in $job.mounts) { $list += '-v', "$($m[0]):$($m[1]):ro" }
     $list += $job.image
@@ -169,7 +181,7 @@ function Start-Job1($file, $free) {
     $p = Start-Process $docker -ArgumentList (($list | ForEach-Object { Format-Arg $_ }) -join ' ') -NoNewWindow -PassThru `
         -RedirectStandardOutput "$to\last.log" -RedirectStandardError "$to\last-errors.log"
     $null = $p.Handle                              # without this the exit code is lost
-    @{ name = $file.BaseName; to = $to; cid = $cid; p = $p; gb = $gb }
+    @{ name = $file.BaseName; to = $to; cid = $cid; p = $p; gb = $gb; many = $many }
 }
 # Ends the one container this script started, by its id. The missing file `alive` ends the work inside by itself too.
 function Stop-Job1($job) {
@@ -217,7 +229,7 @@ try {
             $next = Get-Job
             if (-not $next) { Write-Log 'no job left'; break }
             if ($why -eq 'time is up') { break }
-            if (-not $why) { $job = Start-Job1 $next $free; Write-Log "$($job.name): started, $($job.gb) GB"; $said = '' }
+            if (-not $why) { $job = Start-Job1 $next $free; Write-Log "$($job.name): started, $($job.gb) GB, $($job.many) processes"; $said = '' }
             elseif ($why -ne $said) { Write-Log "waiting: $why"; $said = $why }
         }
         Start-Sleep -Seconds $EVERY

@@ -128,6 +128,19 @@ export interface TwoHabits {
   parts_missing: number;
 }
 
+/** /api/after-game: what was noted by hand after each finished ranked game. All null = skipped. */
+export interface AfterGameAnswer { encounter: string | null; augments: Record<string, string | null> }
+export interface AfterGameRow { match_id: string; ended_at: string | null; placement: number | null; answer: AfterGameAnswer | null }
+export interface AfterGame {
+  /** A game runs now: ask nothing. `games` is empty then. */
+  in_game: boolean;
+  /** Newest first. */
+  games: AfterGameRow[];
+  rounds: string[];
+  encounters: { group: string; names: string[] }[];
+  augments: string[];
+}
+
 interface PlaceSplit { yes: { n: number; place: number | null }; no: { n: number; place: number | null } }
 
 /** /api/tempo: your level and gold timing next to challenger recordings. */

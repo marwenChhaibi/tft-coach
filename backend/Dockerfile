@@ -1,5 +1,6 @@
 # TFT coach API. Build from the repo root: docker build -f backend/Dockerfile -t tft-coach-api .
-# It imports the tftcoach package as is; it reads the recorders and data/ only (mount them read-only).
+# It imports the tftcoach package as is; it reads the recorders and data/ (mount them read-only) and writes
+# only the notes after a game, in TFT_NOTES_DIR (/notes).
 FROM python:3.12-slim
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app:/app/backend \

@@ -1,6 +1,7 @@
 # TFT coach: the API (backend/) and the web app (frontend/), both on this PC only (127.0.0.1).
 #   docker compose up -d        start both;  docker compose down   stop and remove them
-# The recorders' files and data/ are mounted read-only: the API never writes and never downloads.
+# The recorders' files and data/ are mounted read-only and the API never downloads. The one thing it writes is
+# data/after-game (git-ignored): the augments and encounter noted by hand after a game.
 # Paths below are the Windows defaults; override with TFT_ACADEMY_DIR / TFT_METATFT_BLOB in .env.
 services:
   api:
@@ -15,6 +16,7 @@ services:
       TFT_ACADEMY_DB: /academy/tft-events.db
       TFT_METATFT_DIR: /metatft
       TFT_RELOAD_SECONDS: "30"
+      TFT_NOTES_DIR: /notes
     volumes:
       - type: bind
         source: ${TFT_ACADEMY_DIR:-${APPDATA}/TFTAcademy}
@@ -28,6 +30,11 @@ services:
         source: ./data
         target: /data
         read_only: true
+      - type: bind
+        source: ./data/after-game
+        target: /notes
+        bind:
+          create_host_path: true
     restart: "no"
 
   web:

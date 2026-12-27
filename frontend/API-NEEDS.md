@@ -291,6 +291,15 @@ Set 19: 65 lobby games (51 MetaTFT, 56 Riot ranked, merged by name). Set 19 Meta
 opponent), the end boards and placements from `end_game.players`. Set 18: 48 MetaTFT games. Riot lobby
 games are ranked only (queue 1100). See `docs/changes/2026-12-21-backend-lobby-set19.md`.
 
+### `GET /api/after-game`, `PUT /api/after-game/{match_id}` (27 Dec): notes by hand after a finished ranked game
+```
+{in_game, rounds: ["2-1","3-2","4-2"], encounters: [{group, names}], augments: [name],
+ games: [{match_id, ended_at, placement, answer: null | {encounter: name | null, augments: {"2-1": name | null, ...}}}]}
+```
+Newest first. `in_game: true`: a game runs, `games` is empty, show nothing. The PUT body is an `answer`; every field may be
+left out, all empty = skipped. 404 unknown game, or not opened on this PC (`127.0.0.1`, `localhost`); 409 in a game;
+422 a name that is not listed; 503 the file cannot be read. No rates and no grades, ever.
+
 ### `GET /api/two-habits` (27 Dec): the two habits over the first 20 recorded ranked games
 ```
 {games, goal_games: 20, start,                       // epoch seconds, fixed

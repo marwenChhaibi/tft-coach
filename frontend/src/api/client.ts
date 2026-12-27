@@ -53,6 +53,13 @@ export async function getJson<T>(path: string): Promise<T> {
   return (await r.json()) as T;
 }
 
+/** The one thing the app writes: the notes after a game. Sample data is never saved. */
+export async function putJson(path: string, body: unknown): Promise<void> {
+  if ((await dataMode()) === "mock") return;
+  const r = await fetch(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`${r.status} ${r.statusText} for ${path}`);
+}
+
 export interface ApiState<T> {
   data: T | undefined;
   error: Error | undefined;

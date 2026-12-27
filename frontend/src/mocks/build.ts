@@ -2,7 +2,7 @@
 // real (raw.ts); boards, traits, augments and most round timelines are generated from a seed per
 // game so every screen has plausible data before the backend lands.
 import type {
-  Advice, BoardUnit, Challengers, CompStat, Finding, GameDetail, GameRow, GameTempo, ItemStat,
+  AfterGame, Advice, BoardUnit, Challengers, CompStat, Finding, GameDetail, GameRow, GameTempo, ItemStat,
   MetaUnit, NamedStat, Profile, Ref, Round, RoundAvg,
   SetInfo, Summary,
   Tempo, Trait, TwoHabits, UnitStat,
@@ -231,6 +231,12 @@ const TWO_HABITS: TwoHabits = {
     match_id: "MOCK_097", ended_at: "2026-12-20T18:00:00+01:00", placement: 4, last_round: "5-6", recorded: true, not_counted: [],
     missed: [{ habit: "level-on-time", round: "4-2", level: 8, reason: null }, { habit: "items-built", round: "3-2", loose: 3, reason: null }],
   },
+};
+
+const AFTER_GAME: AfterGame = {
+  in_game: false, rounds: ["2-1", "3-2", "4-2"], augments: ["Sample augment A", "Sample augment B", "Sample augment C"],
+  encounters: [{ group: "Items and champions", names: ["Item Forge", "Superstar"] }, { group: "Augments", names: ["Golden Gala"] }],
+  games: [{ match_id: "MOCK_097", ended_at: "2026-12-20T18:00:00+01:00", placement: 4, answer: null }],
 };
 
 export function tempo(set: string | null): Tempo {
@@ -663,6 +669,7 @@ export function route(url: string): unknown {
     case "/api/habits": return habitsFor(set);
     case "/api/tempo": return tempo(set);
     case "/api/two-habits": return TWO_HABITS;
+    case "/api/after-game": return AFTER_GAME;
     default: return undefined;
   }
 }

@@ -17,9 +17,14 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 Set procs = GetObject("winmgmts:\\.\root\cimv2").ExecQuery( _
     "select ProcessId from Win32_Process where Name = 'League of Legends.exe' or Name like 'TFTClient%'")   ' as in idle.ps1
 If WScript.Arguments.Named.Exists("look") Then WScript.Quit Abs(procs.Count > 0)   ' only looks: exit code 1 in a game, else 0
+repo = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
+If procs.Count > 0 Then                          ' the web app asks nothing while this sign is fresh (backend/app/after_game.py)
+    On Error Resume Next
+    fso.CreateTextFile(repo & "\data\in-game", True).Close
+    On Error GoTo 0
+End If
 If procs.Count > 0 Then WScript.Quit 0          ' in a game: never compete with it for the CPU
 
-repo = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
 Dim daily, sign                                  ' the daily download (scripts\daily.vbs) or L6 is running: MetaTFT gets one job at a time
 daily = False
 sign = repo & "\data\lab\daily-alive"

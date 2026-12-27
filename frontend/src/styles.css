@@ -821,3 +821,17 @@ button.more:hover { background: var(--hover); }
 .fold > summary:hover { color: var(--ink); }
 .fold[open] > summary { margin-bottom: 10px; }
 .advice-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; }
+
+/* --- after the game: notes by hand ---------------------------------------------------------------- */
+
+.after-game { display: grid; gap: 8px; }
+.after-game p { margin: 4px 0 0; }
+.after-game-names { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.after-game-names .btn { min-height: 32px; }
+.after-game .btn[aria-pressed="true"], .after-game-save { border-color: var(--ink); font-weight: 650; }
+.after-game .btn[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.after-game .btn:disabled { opacity: .5; cursor: default; }
+.after-game-augment { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.after-game-augment input {
+  flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; min-height: 32px;
+}

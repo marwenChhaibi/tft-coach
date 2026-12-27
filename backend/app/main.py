@@ -1,8 +1,8 @@
-"""TFT coach API: read-only JSON over Marwen's games, for the web app.
+"""TFT coach API: JSON over Marwen's games, for the web app. Read-only, but for the notes after a game (after_game.py).
 
 Run: uvicorn app.main:app --host 0.0.0.0 --port 8765 (compose binds it to 127.0.0.1 only).
 Settings (env): TFT_DATA_DIR (default /data), TFT_ACADEMY_DB (default /academy/tft-events.db),
-TFT_METATFT_DIR (default /metatft), TFT_RELOAD_SECONDS (default 30; 0 = never).
+TFT_METATFT_DIR (default /metatft), TFT_RELOAD_SECONDS (default 30; 0 = never), TFT_NOTES_DIR (default /notes).
 """
 from __future__ import annotations
 
@@ -11,12 +11,12 @@ import os
 import re
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
 from tftcoach.plan import _rule as plan_rule
 
-from . import card, two_habits
+from . import after_game, card, two_habits
 from .icons import asset_path
 from .state import Holder, Paths, set_label
 
@@ -29,7 +29,9 @@ def paths_from_env():
                  data=os.environ.get("TFT_DATA_DIR", "/data"))
 
 
-def create_app(holder: Holder | None = None, watch=True):
+def create_app(holder: Holder | None = None, watch=True, notes=None):
+    notes = notes or os.environ.get("TFT_NOTES_DIR", "/notes")
+
     @asynccontextmanager
     async def lifespan(app):
         h = holder or Holder(paths_from_env(), int(os.environ.get("TFT_RELOAD_SECONDS", "30")))
@@ -201,6 +203,30 @@ def create_app(holder: Holder | None = None, watch=True):
     @app.get("/api/two-habits")
     def two_habits_(request: Request):
         return two_habits.view(st(request))
+
+    def noting(request, do):
+        if not after_game.local(request.headers.get("host")):
+            raise HTTPException(404, "only on this PC")
+        try:
+            return do(st(request))
+        except after_game.Broken:
+            raise HTTPException(503, "the file with the answers cannot be read; nothing was changed")
+
+    @app.get("/api/after-game")
+    def after_game_(request: Request):
+        return noting(request, lambda s: after_game.view(s, notes))
+
+    @app.put("/api/after-game/{match_id}")
+    def note_game(request: Request, match_id: str, body: dict = Body()):
+        try:
+            answer = noting(request, lambda s: after_game.save(s, notes, match_id, body))
+        except PermissionError:
+            raise HTTPException(409, "a game is running")
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        if answer is None:
+            raise HTTPException(404, f"no finished ranked game {match_id}")
+        return {"answer": answer}
 
     @app.get("/api/tempo")
     def tempo_(request: Request, set: str | None = Query(None)):

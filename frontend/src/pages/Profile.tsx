@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useApi } from "../api/client";
 import { normalizeMeta, tryNext } from "../api/meta";
 import type { Advice, CompStat, GameRow, MetaComp, Profile, Rank, UnitStat } from "../api/types";
+import { AfterGameBlock } from "../components/AfterGame";
 import { TwoHabitsBlock } from "../components/TwoHabits";
 import { Async, Card, DataTable, Empty, ItemRow, Pic, UnitAvatar, UnitName } from "../components/ui";
 import { fmtDateTime, fmtPct, fmtPlace, fmtPlaces, rankName } from "../format";
@@ -19,7 +20,7 @@ export function ProfilePage() {
   return (
     <div className="page">
       <Async state={p}>{(x) => (
-        <ProfileView p={x} next={next} habits={<TwoHabitsBlock />}
+        <ProfileView p={x} next={next} habits={<><TwoHabitsBlock /><AfterGameBlock /></>}
           recent={<Async state={games}>{(g) => <RecentGames games={g} />}</Async>} />
       )}</Async>
     </div>

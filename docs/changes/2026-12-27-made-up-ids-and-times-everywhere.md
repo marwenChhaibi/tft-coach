@@ -6,6 +6,7 @@
 - The web app's sample: all 97 end times moved by one made-up shift, so order and gaps are the same. The game times in
   the `moments.json` titles, the plan's end time and the rank time moved with them. The weekly labels in `habits.json`
   moved by one week.
+- `frontend/API-NEEDS.md`: the two example times came from a real game; they use the moved time now.
 - New `tests/test_no_real_ids.py` reads every text file of the project (docs, backend, frontend, lab, tests) and fails
   on a real-looking match, recorder or player ID. It gives the file and line, never the ID.
 - The README's test command now mounts the repo. Without that the new test sees only `tftcoach/` and `tests/`, and says

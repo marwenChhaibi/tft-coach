@@ -32,7 +32,7 @@ If an item is settled, write the answer next to it here and the frontend will dr
      frontend needs to send `set=all` for "all sets".
    - `?set=19`, `?set=TFTSet19` and `?set=Set 19` all mean Set 19. Any other value returns 400.
 4. **Settled.** `ended_at` is an ISO 8601 string with the Paris offset
-   (`2026-12-21T14:41:30.560000+01:00`). `ended_ts` holds the same moment in epoch **seconds**.
+   (`2026-12-14T08:05:22.380000+01:00`). `ended_ts` holds the same moment in epoch **seconds**.
 5. **Settled.** `fetched_at` is epoch **seconds**, or null when the store was never fetched. It comes
    straight from `challengers.build`.
 6. **Settled.** `tier` is a **number**: how many breakpoints the trait reached (1 = first
@@ -74,7 +74,7 @@ Quiz / Habits. Things a screen gets wrong, all frontend side:
 - Fallbacks dropped, now that the units are settled: no `set=unknown`, no trait tier names (colour
   from `style`), finding `cost` read as HP lost, debrief read as Markdown only (with `**bold**`),
   habit text from `rule`, carry names from `carry_name` and the 4th `comps_thin` item.
-- One unit not in the answers: `/api/plan` `end` is epoch **milliseconds** (`1797860543717`), the
+- One unit not in the answers: `/api/plan` `end` is epoch **milliseconds** (`1797231922380`), the
   only ms time in the API. The frontend tells ms from seconds by size (above 1e12), so either works.
 
 ## Round 2 (21 Dec): icons, items, profile

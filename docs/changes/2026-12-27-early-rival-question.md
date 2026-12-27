@@ -9,4 +9,6 @@
 - One look, from 7 January 2027 08:00 UTC, at games that ended by 5 January 13:00 UTC, and only with 2,500 games or more.
 - The look needs a written OK, and a crash uses it up.
 
+**Page:** `docs/tests/early-rival.md`, a draft.
+
 **Not done:** the made-up check has not run, nothing is frozen, and no unseen game was opened.

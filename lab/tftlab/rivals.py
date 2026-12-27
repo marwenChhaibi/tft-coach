@@ -9,7 +9,7 @@ rival was seen or not: "not seen" would mean little there, and dropping only the
 
 The gap is in places, plus is worse, at similar health, gold, level and experience one round earlier and for similar
 players (`comp.gap`). ALL games teach what those are worth; the gap itself is only between seen and unseen Jax starts.
-It passes when it is above 0 with one side of 5%: the way was written before the games.
+It passes when it is above 0 with one side of 5%: the direction was written before the games.
 
 Passing means: players who met a rival early finished worse. Never: leave the comp.
 """

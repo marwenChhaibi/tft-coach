@@ -47,7 +47,7 @@ def pool(games):
 
 
 def tilts(common):
-    """Averages, and the running sums of the place chances that give them: the common chances leaned one way."""
+    """Averages, and the running sums of the place chances that give them: the common chances leaned to one side."""
     lean = np.linspace(-3, 3, 1201)
     p = common * np.exp(lean[:, None] * (np.arange(1, 9) - 4.5))
     p /= p.sum(1, keepdims=True)
@@ -59,9 +59,9 @@ def draw(made, n, gap, differ, rng):
     players, common, middle, spread = made
     k = len(players)
     own, hand, more = rng.normal(0, PLAYER, k), rng.normal(0, HAND, k), rng.normal(0, 1, k) * differ
-    share = np.array([len(p) for p in players], float)
+    part = np.array([len(p) for p in players], float)
     rows, want = [], []
-    for i in rng.choice(k, n, p=share / share.sum()):
+    for i in rng.choice(k, n, p=part / part.sum()):
         s = players[i][rng.integers(len(players[i]))]
         if s is None:
             continue
@@ -96,23 +96,23 @@ def work(item, seed):
     return out.tolist()
 
 
-def decide(share):
-    """share: {setting: (careful, plain)}. Returns (which error, go on?)."""
+def decide(part):
+    """part: {setting: (careful, plain)}. Returns (which error, go on?)."""
     zero, uneven, big = SETTINGS[:3]
-    plain = max(share[zero][1], share[uneven][1]) <= .05
-    return ("plain" if plain else "careful"), bool(share[zero][plain] <= .05 and share[big][plain] >= .80)
+    plain = max(part[zero][1], part[uneven][1]) <= .05
+    return ("plain" if plain else "careful"), bool(part[zero][plain] <= .05 and part[big][plain] >= .80)
 
 
 def say(results):
     total = {}
     for item, r in zip(ITEMS, results):
         total[tuple(item[:3])] = total.get(tuple(item[:3]), 0) + np.array(r)
-    share = {s: (t[1] / t[0], t[2] / t[0]) for s, t in total.items()}
+    part = {s: (t[1] / t[0], t[2] / t[0]) for s, t in total.items()}
     lines = ["games  gap  differs  careful  plain  average gap  seen  unseen"]
     for (n, gap, differ), t in total.items():
         lines.append(f"{n:5d} {gap:4.2f} {differ:8.1f} {t[1] / t[0]:8.1%} {t[2] / t[0]:6.1%} "
                      f"{t[3] / t[0]:12.2f} {t[4] / t[0]:5.0f} {t[5] / t[0]:7.0f}")
-    error, go = decide(share)
+    error, go = decide(part)
     return "\n".join([*lines, f"error: {error}; {'go on' if go else 'STOP'}"])
 
 

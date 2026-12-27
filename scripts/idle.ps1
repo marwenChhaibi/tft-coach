@@ -55,7 +55,7 @@ function Get-Block($now, $last, $game, $away, $free, $running, $quiet, $working)
 # How many processes fit: with too many for its memory, a job is killed and never finishes.
 function Get-Processes($threads, $gb, $each) {
     if (-not $each) { return $threads }
-    return [int][Math]::Max(1, [Math]::Min($threads, [Math]::Floor($gb / $each)))
+    return [int][Math]::max(1, [Math]::Min($threads, [Math]::Floor($gb / $each)))
 }
 
 if ($Check) {

@@ -1,6 +1,6 @@
-// One real game, EUW1_8083363321 (21 Dec 2026, 3rd), from its report page: round, gold at the fight,
+// One real game under a made-up id (21 Dec 2026, 3rd), from its report page: round, gold at the fight,
 // level, rerolls, HP after the round. The final board is the real one; earlier boards are its first n units.
-export const REAL_ID = "EUW1_8083363321";
+export const REAL_ID = "MOCK_097";
 
 export const REAL_ROUNDS: [string, number | null, number, number, number][] = [
   ["1-2", 3, 1, 0, 100], ["1-3", 0, 2, 0, 100], ["1-4", 3, 3, 0, 100],

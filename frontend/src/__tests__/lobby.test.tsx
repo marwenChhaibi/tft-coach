@@ -21,7 +21,7 @@ const comp = (key: string, extra: Record<string, unknown> = {}) => ({
 describe("lobby data", () => {
   it("the mock is routed for the lobby and a game's lobby", () => {
     expect(route("/api/lobby?set=19")).toEqual(lobby("19"));
-    const g = route("/api/games/EUW1_8083363321/lobby") as Record<string, any>;
+    const g = route("/api/games/MOCK_097/lobby") as Record<string, any>;
     expect(g.players).toHaveLength(8);
   });
 
@@ -191,9 +191,9 @@ describe("lobby screen", () => {
   });
 
   it("the game page lists the 8 players and who contested him", async () => {
-    renderAt("/games/EUW1_8083363321");
+    renderAt("/games/MOCK_097");
     expect(await screen.findByText("You", { selector: "strong" }, { timeout: 5000 })).toBeInTheDocument();
-    const raw = gameLobby("EUW1_8083363321")!;
+    const raw = gameLobby("MOCK_097")!;
     const contested = raw.players.filter((p: { contested_with_you?: boolean }) => p.contested_with_you).length;
     expect(screen.queryAllByText("contested you")).toHaveLength(contested);
   });

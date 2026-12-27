@@ -136,7 +136,7 @@ describe("app on sample data", () => {
   });
 
   it("opens a game page with its timeline", async () => {
-    renderAt("/games/EUW1_8083363321");
+    renderAt("/games/MOCK_097");
     expect(await screen.findByText("Round by round", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText("Health after the round")).toBeInTheDocument();
     const card = screen.getByRole("heading", { name: "What you could have done better" }).closest(".card") as HTMLElement;

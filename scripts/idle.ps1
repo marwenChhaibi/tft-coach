@@ -160,7 +160,7 @@ function Start-Job1($file, $free) {
     if (Test-Path $cid) { Remove-Item $cid }
     $gb = [Math]::Floor([Math]::Min([double]$job.memory_gb, $free - $KEEP_GB))
     $list = 'run', '--rm', '--pull', 'never', '--network', 'none', '--cidfile', $cid, '--cpus', $Threads, '--cpu-shares', 64,
-            '--memory', "${gb}g", '--memory-swap', "${gb}g", '-e', "PROCESSES=$Threads", '-e', 'OPENBLAS_NUM_THREADS=1',
+            '--memory', "${gb}g", '--memory-swap', "${gb}g", '-e', "PROCESSES=$Threads", '-e', 'OPENBLAS_NUM_THREADS=1', '-e', 'OMP_NUM_THREADS=1',
             '-v', "${to}:/out", '-v', "$Folder\signal:/signal:ro"
     foreach ($m in $job.mounts) { $list += '-v', "$($m[0]):$($m[1]):ro" }
     $list += $job.image

@@ -38,5 +38,14 @@ class Playing(unittest.TestCase):
                 self.assertTrue(seen(script, name + ".exe"), f"{script}: {name}")
 
 
+class IdleRunner(unittest.TestCase):
+    @unittest.skipUnless(SCRIPTS.exists(), "the repository is not mounted")
+    def test_one_thread_for_each_process(self):
+        """Else every process starts a thread for each processor of the PC, and they fight over the few that the container has."""
+        text = (SCRIPTS / "idle.ps1").read_text()
+        for name in "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS":
+            self.assertIn(f"'{name}=1'", text)
+
+
 if __name__ == "__main__":
     unittest.main()

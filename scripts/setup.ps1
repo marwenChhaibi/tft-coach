@@ -3,7 +3,7 @@
 # Safe to run again (after an update, for example): it rebuilds the images and replaces the task.
 # What it does, in order:
 #   1. checks Docker Desktop is running and the MetaTFT app has recorded at least one game;
-#   2. builds the three Docker images (tft-coach, tft-coach-api, tft-coach-web);
+#   2. builds the four Docker images (tft-coach, tft-lab, tft-coach-api, tft-coach-web);
 #   3. starts the app (http://127.0.0.1:8780) with docker compose;
 #   4. adds the hidden "tft-coach refresh" task (every 5 minutes and at log-on) and runs it once.
 # Remove everything: powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1
@@ -37,6 +37,8 @@ else { Say "No .env: the app works without it; your rank stays empty (see GETTIN
 Say "Building the images (the first time takes 3 to 5 minutes)..."
 docker build -q -t tft-coach . | Out-Null
 if ($LASTEXITCODE -ne 0) { Stop-Setup "building the tft-coach image failed (see the error above)." }
+docker build -q -f lab/Dockerfile -t tft-lab . | Out-Null
+if ($LASTEXITCODE -ne 0) { Stop-Setup "building the tft-lab image failed (see the error above)." }
 docker compose build -q
 if ($LASTEXITCODE -ne 0) { Stop-Setup "building the app images failed (see the error above)." }
 

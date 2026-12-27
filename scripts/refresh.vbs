@@ -133,6 +133,9 @@ cmd = """" & docker & """ run --rm --network none --cpus 1" & _
       " tft-coach rounds --if-changed"
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\refresh2-last.log"" 2>&1""", 0, True
 
+' The lab: its image follows the last lab commit, and waiting heavy runs get their one door, idle.ps1. Not waited for.
+sh.Run "wscript.exe //B """ & repo & "\scripts\lab.vbs""", 0, False
+
 ' Once a day until 5 January, then retries until 10 January: the recordings of the challenger games L6
 ' listed, for the lab. Last, so no MetaTFT step above is still running; not waited for.
 If Not daily Then sh.Run "wscript.exe //B """ & repo & "\scripts\daily.vbs""", 0, False

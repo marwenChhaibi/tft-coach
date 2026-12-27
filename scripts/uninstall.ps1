@@ -6,5 +6,5 @@ $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 Unregister-ScheduledTask -TaskName "tft-coach refresh" -Confirm:$false -ErrorAction SilentlyContinue
 docker compose --profile share down
-docker image rm tft-coach tft-coach-api tft-coach-web 2>$null
+docker image rm tft-coach tft-lab tft-coach-api tft-coach-web 2>$null
 Write-Host "tft-coach removed (the data folder is kept)."

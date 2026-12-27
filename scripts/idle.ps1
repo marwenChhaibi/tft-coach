@@ -1,11 +1,13 @@
 # Runs heavy lab work in Docker only while the PC is free, and stops it when a game starts or somebody comes back.
 #
+# The only door for heavy runs. lab.vbs starts it hidden when a job is waiting (refresh.vbs, every 5 minutes).
+#
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\idle.ps1            (start it hidden)
 #   ... -Check          tries the rules below on made-up readings, starts nothing
 #   ... -Look           says what it sees now, starts nothing
 #
 # Work starts after 10 quiet minutes: no game, and no keyboard or mouse. With the file data\lab\idle\while-working.txt
-# only games count, not the keyboard and mouse. It looks every 4 seconds; when a game starts it ends its own container.
+# only games count, not the keyboard and mouse, and work gets 6 processors instead of 11. It looks every 4 seconds; when a game starts it ends its own container.
 # While it runs it writes to data\lab\idle\signal\alive; work that no longer sees a change ends itself (tftlab.blocks).
 #
 # Jobs: data\lab\idle\jobs\NAME.json, done in the order of their names:
@@ -21,6 +23,8 @@ $EVERY = 4               # seconds between two looks
 $KEEP_GB = 4             # memory left free for the PC when work starts
 $LOW_GB = 2.5            # work ends when less than this is free
 $KEEP_THREADS = 2
+$MOST = 11               # processors for work while the PC is free
+$MOST_WORKING = 6        # the same while somebody may be using it
 
 # Games by the name of their program. 'League of Legends' is the game itself; the client and the launchers are not here.
 $GAMES = 'League of Legends', 'TFTClient', 'Wow', 'WowT', 'WowB', 'WowClassic', 'hoi4'
@@ -50,6 +54,13 @@ function Get-Block($now, $last, $game, $away, $free, $running, $quiet, $working)
     if ($running) { if ($free -lt $LOW_GB) { return 'little memory left' } }
     elseif ($free -lt $KEEP_GB + 2) { return 'little memory left' }
     return ''
+}
+
+# How many processors work may take now. $asked: -Threads, 0 when not given.
+function Get-Threads($all, $asked, $working) {
+    $n = [Math]::Min($all - $KEEP_THREADS, $(if ($working) { $MOST_WORKING } else { $MOST }))
+    if ($asked -gt 0) { $n = [Math]::Min($n, $asked) }
+    return [int][Math]::max(1, $n)
 }
 
 # How many processes fit: with too many for its memory, a job is killed and never finishes.
@@ -89,6 +100,12 @@ if ($Check) {
     Assert-Same 'short of memory' (Get-Processes 6 2 0.6) 3
     Assert-Same 'very short of memory' (Get-Processes 6 0.5 0.6) 1
     Assert-Same 'job says nothing' (Get-Processes 6 2 $null) 6
+    Assert-Same 'processors, free pc' (Get-Threads 20 0 $false) 11
+    Assert-Same 'processors, pc in use' (Get-Threads 20 0 $true) 6
+    Assert-Same 'processors, asked for more' (Get-Threads 20 18 $true) 6
+    Assert-Same 'processors, asked for less' (Get-Threads 20 4 $false) 4
+    Assert-Same 'processors, small pc' (Get-Threads 8 0 $false) 6
+    Assert-Same 'processors, tiny pc' (Get-Threads 2 0 $false) 1
     if ($script:bad) { exit 1 }
     'all rules as expected'; exit 0
 }
@@ -144,7 +161,6 @@ foreach ($d in 'jobs', 'signal') { new-item -ItemType Directory -Force "$Folder\
 $alive = "$Folder\signal\alive"
 $docker = "$env:ProgramFiles\Docker\Docker\resources\bin\docker.exe"
 if (-not (Test-Path $docker)) { $docker = 'docker.exe' }
-if ($Threads -lt 1) { $Threads = [Math]::max(1, [Environment]::ProcessorCount - $KEEP_THREADS) }
 $mutex = new-object Threading.Mutex($false, 'tft-lab-idle')
 try { $mine = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $mine = $true }
 if (-not $mine) { 'one is running already'; exit 0 }
@@ -163,15 +179,15 @@ function Get-Job {
         if (-not (Test-Path "$to\done.txt") -and -not (Test-Path "$to\failed.txt")) { return $f }
     }
 }
-function Start-Job1($file, $free) {
+function Start-Job1($file, $free, $cap) {
     $job = Get-Content $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
     $to = "$Folder\$($file.BaseName)"
     new-item -ItemType Directory -Force $to | Out-Null
     $cid = "$to\container.txt"
     if (Test-Path $cid) { Remove-Item $cid }
     $gb = [Math]::Floor([Math]::Min([double]$job.memory_gb, $free - $KEEP_GB))
-    $many = Get-Processes $Threads $gb $job.gb_each
-    $list = 'run', '--rm', '--pull', 'never', '--network', 'none', '--cidfile', $cid, '--cpus', $Threads, '--cpu-shares', 64,
+    $many = Get-Processes $cap $gb $job.gb_each
+    $list = 'run', '--rm', '--pull', 'never', '--network', 'none', '--cidfile', $cid, '--cpus', $cap, '--cpu-shares', 64,
             '--memory', "${gb}g", '--memory-swap', "${gb}g", '-e', "PROCESSES=$many", '-e', 'OPENBLAS_NUM_THREADS=1', '-e', 'OMP_NUM_THREADS=1',
             '-v', "${to}:/out", '-v', "$Folder\signal:/signal:ro"
     foreach ($m in $job.mounts) { $list += '-v', "$($m[0]):$($m[1]):ro" }
@@ -181,7 +197,7 @@ function Start-Job1($file, $free) {
     $p = Start-Process $docker -ArgumentList (($list | ForEach-Object { Format-Arg $_ }) -join ' ') -NoNewWindow -PassThru `
         -RedirectStandardOutput "$to\last.log" -RedirectStandardError "$to\last-errors.log"
     $null = $p.Handle                              # without this the exit code is lost
-    @{ name = $file.BaseName; to = $to; cid = $cid; p = $p; gb = $gb; many = $many }
+    @{ name = $file.BaseName; to = $to; cid = $cid; p = $p; gb = $gb; many = $many; cap = $cap }
 }
 # Ends the one container this script started, by its id. The missing file `alive` ends the work inside by itself too.
 function Stop-Job1($job) {
@@ -201,7 +217,7 @@ function Stop-Job1($job) {
 $last = Get-Now                                    # a game may have ended just before: wait the quiet time first
 $began = Get-Now
 $job = $null; $said = ''; $n = 0
-Write-Log "started: $Threads threads, quiet time $QuietSeconds s"
+Write-Log "started: quiet time $QuietSeconds s"
 try {
     while ($true) {
         $now = Get-Now
@@ -210,6 +226,8 @@ try {
         $working = $WhileWorking -or (Test-Path "$Folder\while-working.txt")
         $free = Get-Free
         $why = Get-Block $now $last $game ([Lab.Pc]::Away()) $free ($null -ne $job) $QuietSeconds $working
+        $cap = Get-Threads ([Environment]::ProcessorCount) $Threads $working
+        if (-not $why -and $job -and $job.cap -gt $cap) { $why = 'fewer processors allowed now' }
         if (-not $why -and $Minutes -and ($now - $began) -gt 60 * $Minutes) { $why = 'time is up' }
         if ($job -and $job.p.HasExited) {
             $code = $job.p.ExitCode
@@ -229,7 +247,7 @@ try {
             $next = Get-Job
             if (-not $next) { Write-Log 'no job left'; break }
             if ($why -eq 'time is up') { break }
-            if (-not $why) { $job = Start-Job1 $next $free; Write-Log "$($job.name): started, $($job.gb) GB, $($job.many) processes"; $said = '' }
+            if (-not $why) { $job = Start-Job1 $next $free $cap; Write-Log "$($job.name): started, $($job.gb) GB, $($job.cap) processors, $($job.many) processes"; $said = '' }
             elseif ($why -ne $said) { Write-Log "waiting: $why"; $said = $why }
         }
         Start-Sleep -Seconds $EVERY

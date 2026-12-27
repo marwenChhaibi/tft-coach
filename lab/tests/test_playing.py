@@ -46,6 +46,20 @@ class IdleRunner(unittest.TestCase):
         for name in "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS":
             self.assertIn(f"'{name}=1'", text)
 
+    @unittest.skipUnless(SCRIPTS.exists(), "the repository is not mounted")
+    def test_the_chain_starts_it_and_keeps_the_image_new(self):
+        self.assertIn(r"\scripts\lab.vbs", (SCRIPTS / "refresh.vbs").read_text())
+        text = (SCRIPTS / "lab.vbs").read_text()
+        self.assertIn(r"\scripts\idle.ps1", text)
+        self.assertIn("log -1 --format=%H -- lab tftcoach", text)
+        self.assertIn("-t tft-lab ", (SCRIPTS / "setup.ps1").read_text())
+
+    @unittest.skipUnless(SCRIPTS.exists(), "the repository is not mounted")
+    def test_the_processors_are_limited(self):
+        text = (SCRIPTS / "idle.ps1").read_text()
+        self.assertRegex(text, r"\$MOST = 11 ")
+        self.assertRegex(text, r"\$MOST_WORKING = 6 ")
+
 
 if __name__ == "__main__":
     unittest.main()

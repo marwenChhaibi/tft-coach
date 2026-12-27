@@ -42,6 +42,9 @@ Every container gets `--memory`: 2g for tests and scripts, 4g at most for a trai
 | `value.py` | How good a spot is: from the spot before the choice, the chance of each final place, for players the model never saw. `count`, `sample` (for a second reader), then `freeze` and one `judge`, ever. Links seen in recorded games, never "do this and gain places". Rules in `docs/tests/value-of-a-spot.md` |
 | `papers.py` | Which exam paper a newer challenger game belongs to, A or B, from its id alone. Fixed before those games were opened for the exam: never change it |
 | `pairs.py` | For the exam: pairs of similar spots from two players, picked from the facts alone, with the choices closed. `count` says how many there are |
+| `exam.py` | Writes the bot's exam: questions that hold only what was known before the choice, and a closed file with the answers. The trap questions and made-up rules live outside the repo |
+| `marking.py` | Marks the five kinds of exam question against simple rivals, with redraws of whole players. "No answer" is never a pass |
+| `trial.py` | Tests the exam itself on practice games: fake bots must fail, shuffled answers must almost never pass, a planted good bot must pass |
 | `blocks.py` | Long work in small saved blocks: stopped at any moment, it goes on later with the same result. `scripts/idle.ps1` runs such work only while the PC is free |
 | `table.py` | Counts all of it, for the plan's data table |
 

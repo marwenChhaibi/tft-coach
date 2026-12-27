@@ -2,8 +2,9 @@
 
     python -m tftlab.pairs count [--data /data]      (how many pairs there are; no choice and no final place is read)
 
-A spot is what a player had when a round began, read by `choice.inputs` from the rounds before it. The round itself is never read
-here, so rounds whose choice turns out to be unsure are still in the count: 0 to 9% of the spots of a round (docs/tests).
+A spot is what a player had when a round began, read by `choice.inputs` from the rounds before it, with the repairs of `value.py`:
+the gold for a win is not added twice, a streak also pays after monsters, health is the one the round starts with, and things without a
+price make no pair. That health is the only thing read from the round itself, so rounds whose choice turns out to be unsure are still in the count: 0 to 9% of the spots of a round (docs/tests).
 Two spots can be a pair when they are from the same round and two players, with the same level, experience within one purchase and
 gold within 5. Each of six facts must then be alike or clearly different; anything between rules the pair out.
 """
@@ -13,10 +14,11 @@ import argparse
 import collections
 import hashlib
 import json
+from unittest import mock
 
 import numpy as np
 
-from . import choice, choices, costs, season
+from . import choice, choices, costs, season, shop
 
 BEFORE = {**choices.ROUNDS, choice.ROUND: choice.LAST}
 ROUNDS = ("3-2", "3-5", "4-1", "4-2", "4-5", "5-1")
@@ -25,23 +27,34 @@ CARDS = {"3-2": "stage 3", "3-5": "stage 3", "4-1": "4-1 and 4-2", "4-2": "4-1 a
 GOLD, MISSING = 5, 4
 CLEAR = {"health": 20, "two": 2, "pairs": 2, "parts": 2}
 ALIKE = {"strict": {"health": 8, "two": 0, "pairs": 0, "parts": 0}, "wide": {"health": 12, "two": 1, "pairs": 1, "parts": 1}}
-RUN = 3                                                     # a streak pays from three in a row
-CHEAP, COPIES = 3, 6                                        # a reroll game: six copies or more of one unit that costs 1 to 3
+RUN = 2                                                     # a streak pays from two in a row: losing against winning is the clear difference
+CHEAP, COPIES = 3, 5                                        # a reroll game: five copies or more of one unit that costs 1 to 3
 TWINS = 40                                                  # twins wanted per round; every other spot goes to one clear fact first
 USED = "wide"                                               # fixed on 27 Dec 2026 from the counts alone; "strict" is only shown beside it
 SEED = 42
 
 
-def spot(game, round_, price):
-    """The facts at the start of the round, or a reason why they are not known."""
-    with choices.at(round_) if round_ in choices.ROUNDS else choices.contextlib.nullcontext():
+def begins(game, round_, last_round, price):
+    """(the numbers a player has when the round begins, the round before), or a reason why they are not known."""
+    with mock.patch.multiple(choice, ROUND=round_, LAST=last_round):
         rounds = choice.before(game)
         x = choice.inputs(rounds)
-    if isinstance(x, str):
-        return "not known"
-    if x["health"] <= 0:
+    health = next((r["hp0"] for r in game["rounds"] if r["r"] == round_), None)
+    if any(r["hp1"] is not None and r["hp1"] <= 0 for r in rounds) or health is not None and health <= 0:
         return "already out"
+    if isinstance(x, str) or health is None:
+        return "not known"
     last = rounds[-1]
+    copies = collections.Counter(season.form(u[0]) for u in last["me"] + last["bench"] if u[1] == 1 and price.get(season.form(u[0])) != 0)
+    return {**x, "health": health, "gold": last["gold"] + shop.income(last["gold"], x["streak"]), "pairs": sum(n == 2 for n in copies.values())}, last
+
+
+def spot(game, round_, price):
+    """The facts at the start of the round, or a reason why they are not known."""
+    x = begins(game, round_, BEFORE[round_], price)
+    if isinstance(x, str):
+        return x
+    x, last = x
     held = collections.Counter()
     for name, stars, *_ in last["me"] + last["bench"]:
         if 1 <= price.get(season.form(name), 0) <= CHEAP:
@@ -65,13 +78,12 @@ def compare(rows, alike):
     far, clear = gold / GOLD + missing / MISSING, {}
     for k, most in alike.items():
         d = gap(col(k))
-        clear[k] = d >= CLEAR[k]
+        clear[k] = (d if k in ("health", "two") else gap(np.minimum(col(k), 2))) >= CLEAR[k]     # pairs and parts: two or more against none
         ok &= clear[k] | (d <= most)
         far = far + np.where(clear[k], 0, d / max(most, 1))
     run = np.array([run_of(s["streak"]) for s in rows])
-    other = gap(run) > 0
-    clear["streak"] = other & (gap(col("streak")) >= RUN)
-    ok &= clear["streak"] | ~other
+    clear["streak"] = gap(run) == 2
+    ok &= gap(run) != 1
     clear["reroll"] = gap(col("reroll")) > 0
     return np.triu(ok, 1), np.stack([clear[k] for k in FACTS]), far
 

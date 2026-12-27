@@ -18,16 +18,18 @@ def ask(a, b, alike="strict"):
 
 class Two(unittest.TestCase):
     def test_twins(self):
-        self.assertEqual(ask({}, {"gold": 45, "health": 52, "streak": 2}), [])
+        self.assertEqual(ask({}, {"gold": 45, "health": 52, "streak": 1}), [])
 
     def test_each_fact_alone(self):
-        for k, v in {"health": 40, "streak": -3, "two": 5, "pairs": 0, "parts": 3, "reroll": 1}.items():
+        for k, v in {"health": 40, "two": 5, "pairs": 0, "reroll": 1}.items():
             self.assertEqual(ask({}, {k: v}), [k])
+        self.assertEqual(ask({"parts": 0}, {"parts": 3}), ["parts"])
+        self.assertEqual(ask({"streak": -2}, {"streak": 2}), ["streak"])
 
     def test_between_alike_and_clear_is_no_pair(self):
-        for k, v in {"health": 47, "two": 4, "pairs": 1, "parts": 2}.items():
+        for k, v in {"health": 47, "two": 4, "pairs": 1, "parts": 3}.items():
             self.assertIsNone(ask({}, {k: v}))
-        self.assertIsNone(ask({"streak": 2}, {"streak": 3}))
+        self.assertIsNone(ask({"streak": 1}, {"streak": 2}))
         self.assertEqual(ask({}, {"two": 4}, "wide"), [])
 
     def test_what_must_match(self):
@@ -69,6 +71,13 @@ class Closed(unittest.TestCase):
         b = pairs.spot(self.game({"place": 8, "round": {"lvl": 6, "rolls": 0, "gold": 80}}), "4-2", price)
         self.assertEqual(a, b)
         self.assertEqual((a["parts"], a["reroll"], a["two"]), (2, 1, 2))
+        self.assertEqual((a["gold"], a["pairs"]), (39, 0))      # 30 recorded with the win in it, 5 for the round, 3 interest, 1 for two wins in a row
+        monsters = self.game({"place": 1, "round": {}})
+        monsters["rounds"][1]["kind"] = "PVE"
+        monsters["rounds"].insert(0, dict(monsters["rounds"][0], r="3-6"))
+        self.assertEqual(pairs.spot(monsters, "4-2", price)["gold"], 39)        # the streak still pays
+        hurt = self.game({"place": 1, "round": {"hp0": 61}})
+        self.assertEqual(pairs.spot(hurt, "4-2", price)["health"], 61)
         dead = self.game({"place": 8, "round": {}})
         dead["rounds"][1]["hp1"] = 0
         self.assertEqual(pairs.spot(dead, "4-2", price), "already out")

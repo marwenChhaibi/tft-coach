@@ -7,7 +7,7 @@
   the `moments.json` titles, the plan's end time and the rank time moved with them. The weekly labels in `habits.json`
   moved by one week.
 - `frontend/API-NEEDS.md`: the two example times came from a real game; they use the moved time now.
-- New `tests/test_no_real_ids.py` reads every text file of the project (docs, backend, frontend, lab, tests) and fails
+- Added: `tests/test_no_real_ids.py`. It reads every text file of the project (docs, backend, frontend, lab, tests) and fails
   on a real-looking match, recorder or player ID. It gives the file and line, never the ID.
 - The README's test command now mounts the repo. Without that the new test sees only `tftcoach/` and `tests/`, and says
   so with a skip.

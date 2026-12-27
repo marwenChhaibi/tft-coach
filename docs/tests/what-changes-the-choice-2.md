@@ -1,6 +1,8 @@
 # Test page: which fact changes the choice? Second and last version
 
-**By SAMI, 27 December 2026. Approved by NOUR on 27 December for one last proof on made-up choices. That proof passed every naming mark the same day; the size of the cards is shown, not judged. Not frozen and not run.** No real choice was compared with any fact for this page. Only the facts were counted.
+**FROZEN on 27 December 2026 by a second person (KARIM), by the commit that holds this line. Not run.** From here on nothing changes, and all 13 questions run once, together.
+
+**By SAMI, 27 December 2026. Approved by NOUR on 27 December for one last proof on made-up choices. That proof passed every naming mark the same day; the size of the cards is shown, not judged.** No real choice was compared with any fact for this page. Only the facts were counted.
 
 **Why a second version:** the first one, `what-changes-the-choice.md`, asked 29 questions and missed a mark on made-up choices. It never named a wrong fact, but found the planted one in only 33 of 60 sets. That page stays as it is.
 
@@ -202,8 +204,24 @@ Matched games on side A / side B, counted from the facts alone:
 | Two-star units | 510 / 741 | 618 / 764 | 652 / 709 | 733 / 734 | 702 / 712 |
 | Pairs | 324 / 205 | 347 / 194 | 367 / 198 | not asked | not asked |
 
-## Still to do before the one real run
+Frozen with this page: `matters.py`, `value.py`, `choice.py`, `choices.py`, `holders.py`, `fights.py`, `season.py`, `shop.py`, `costs.py`, `patches.py`, `lock.py` in `lab/tftlab/`, and `tftcoach/metatft.py`.
+The proof's code is not part of the real run: `matters_proof.py`, sha256 `a236e461d0cfb6924220638da849df3885fcbfd527c56c115c8b370802324561`. `matters.py` is still the file of the proof, sha256 `58e599d0a0cf36466e5d569303da00aea5fae57f85dd2dd1af9c743bc364e577`.
 
-1. ~~The proof above passes every mark.~~ Done on 27 December.
-2. KARIM checks the page and the code, also the two facts that are new to the model, and freezes them.
-3. NOUR gives a separate written OK.
+## The second person's check, before the freeze
+
+- All five fingerprints and every count in the tables were computed again and match.
+- **The two facts that are new to the model**, loose components and five copies of one cheap unit, were read again from the raw recordings by a second reader: 0 differences in 4,511 spots. It uses the same price table and unit names.
+- **69 of the 993 games have no raw recording, so these two facts are unchecked there.**
+- "No loose component" can still mean one that is already on a unit. That is so for 111 to 286 spots in each round from 3-2 to 4-5.
+- Changing the asked round itself (all but the health it starts with), every later round and the final place moved 0 of 4,844 spots.
+- The proof's saved sets were scored again and give the figures above. The sets themselves were not run again.
+- The size mark was judged until this check. It also passed when there was nothing to find, so it is shown only.
+- Found weak, and accepted as written: pairs at 4-2, and the 13 questions chosen on the same players.
+- Not solved, only known: two of the players can have been in the same lobby, so their spots are not fully apart. The redraws are by player.
+
+No real choice was compared with any fact for any of this.
+
+## Left to do
+
+1. `freeze` with the id of this commit.
+2. NOUR's separate written OK for the single run.

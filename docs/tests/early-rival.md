@@ -1,6 +1,6 @@
 # Test page: does an early rival hurt a Jax start?
 
-**DRAFT, 27 December 2026. Not frozen, not run.** The check on made-up games has not run yet. By KARIM, asked for by NOUR.
+**CLOSED FOR THIS PATCH on 27 December 2026, by NOUR. Never frozen, never run, no new game opened.** Reason: it needs 2,500 games by 5 January, and the cautious count is 2,110. The number is not lowered. Its check on made-up games never ran either, so we don't know whether the test would have worked. The seven comp leads stay exactly as frozen. The rest of this page is the draft as it stood, by KARIM.
 
 **Question:** among Jax starts at 3-2, do players who met a rival early finish worse than players who met none?
 
@@ -46,7 +46,7 @@ Same players, each as often as before, with real situations and made-up places. 
 
 Two sizes of error are tried: the careful one used for comps, and the same without its extra 1.2. The smaller one is used only if a gap of 0 passes in at most 5% in both zero cases, also when the gap differs from player to player.
 
-**Result: not run yet.**
+**Result: never run.** Taken off the list before its turn.
 
 ## What it can't say
 

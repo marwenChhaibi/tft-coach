@@ -7,7 +7,7 @@ import { TwoHabitsCard } from "../components/TwoHabits";
 
 const ID = "level-on-time", ITEMS = "items-built";
 const base = (over: Partial<TwoHabits> = {}): TwoHabits => ({
-  games: 0, goal_games: 20, start: 1798241400, last_game: null, not_recorded: [], parts_missing: 0,
+  games: 0, goal_games: 20, start: 1798241400, last_game: null, not_recorded: [], ranked_games: [], checked_until: null, parts_missing: 0,
   habits: [
     { id: ID, good: 0, of: 0, target: 0.8, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
     { id: ITEMS, good: 0, of: 0, target: 0.6, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
@@ -65,6 +65,22 @@ describe("two habits block", () => {
     expect(c).toHaveTextContent("Target reached");
     expect(c).toHaveTextContent(/Under target, only because of 3 rolls at level 7/);
     expect(c).toHaveTextContent(/Nothing missed/);
+  });
+
+  it("without a look at Riot it says missing games are not checked, never zero", () => {
+    const c = show(base({ games: 1, last_game: last(), ranked_games: [last()] }));
+    expect(c).toHaveTextContent(/Missing games not checked/);
+    expect(c).not.toHaveTextContent(/(^|\D)0 (games )?(missing|not recorded)/);
+  });
+
+  it("lists every ranked game as recorded or not, and how far Riot was asked", () => {
+    const g = last({ match_id: "MOCK_2", recorded: false, placement: 8 });
+    const c = show(base({ games: 1, last_game: last(), not_recorded: [g], ranked_games: [g, last()], checked_until: "2030-01-02T10:00:00+01:00" }));
+    expect(c).toHaveTextContent(/2 ranked games since the start/);
+    expect(screen.getAllByRole("listitem", { hidden: true }).map((x) => x.textContent)).toEqual([
+      expect.stringMatching(/8th.*not recorded/), expect.stringMatching(/5th.*recorded/)]);
+    expect(c).toHaveTextContent(/Missing games checked up to/);
+    expect(c).not.toHaveTextContent(/not checked/);
   });
 
   it("is on Home", async () => {

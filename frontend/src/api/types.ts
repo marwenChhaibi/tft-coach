@@ -120,6 +120,10 @@ export interface TwoHabits {
   habits: HabitRate[];
   last_game: (HabitGame & { missed: HabitMiss[]; not_counted: HabitGap[] }) | null;
   not_recorded: HabitGame[];
+  /** Every ranked game since the start, newest first. */
+  ranked_games: HabitGame[];
+  /** Riot was asked for unrecorded games up to here. null = not since the start: say "not checked", never zero. */
+  checked_until: string | null;
   /** Rounds that should be in a recording and are not. */
   parts_missing: number;
 }

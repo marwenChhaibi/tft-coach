@@ -298,6 +298,8 @@ games are ranked only (queue 1100). See `docs/changes/2026-12-21-backend-lobby-s
            rolled_for_a_reason, short_only_by_rolls}],
  last_game: {match_id, ended_at, placement, last_round, recorded,
              missed: [{habit, round, level | loose, reason}], not_counted: [{habit, round, why}]} | null,
- not_recorded: [{match_id, ended_at, placement, last_round, recorded}], parts_missing}
+ not_recorded: [{match_id, ended_at, placement, last_round, recorded}], parts_missing,
+ ranked_games: [the same rows, every ranked game since the start, newest first],
+ checked_until: ISO time | null}                     // Riot asked for unrecorded games up to here; null: say "not checked"
 ```
 It takes no `?set=`. `of: 0` means nothing was counted: show no percentage, never 0%.

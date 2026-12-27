@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import datetime
 
-from . import habit
+from . import habit, stats
 from .card import _cost
 
 START = int(datetime.datetime(2026, 12, 25, 23, 30, tzinfo=datetime.timezone.utc).timestamp())   # fixed by the plan
@@ -105,7 +105,8 @@ def _order(label):
 
 
 def choose(s, start=START, goal=GOAL):
-    """(the first `goal` recorded ranked games begun after start, the unrecorded ones up to the last of them)."""
+    """(the first `goal` recorded ranked games begun after start, the unrecorded ones up to the last of them, and every
+    ranked game since the start, oldest first)."""
     def begun(g):
         return s.by_id[g["match_id"]].get("started_at") or g["ended_ts"] - LENGTH
 
@@ -119,7 +120,8 @@ def choose(s, start=START, goal=GOAL):
 
     chosen = recorded[:goal]
     last = chosen[-1]["ended_ts"] if len(chosen) == goal else float("inf")
-    return chosen, [g for g in own if not g["recorded"] and g["ended_ts"] <= last and not copy(g)]
+    own = [g for g in own if g["recorded"] or not copy(g)]
+    return chosen, [g for g in own if not g["recorded"] and g["ended_ts"] <= last], own
 
 
 def judge(s, games):
@@ -141,7 +143,8 @@ def _row(g):
 
 
 def view(s, start=START, goal=GOAL):
-    games, gone = choose(s, start, goal)
+    games, gone, every = choose(s, start, goal)
+    checked = s.own_checked if s.own_checked and s.own_checked > start else None
     judged = judge(s, games)
     full = len(games) == goal
     rolled = sum(bool(m["reason"]) for j in judged for m in j["missed"])
@@ -155,4 +158,7 @@ def view(s, start=START, goal=GOAL):
             "habits": [_rate(habit.ID, habit.TARGET, [j["levels"] for j in judged], full, rolled),
                        _rate(ITEMS, ITEMS_TARGET, [j["items"] for j in judged], full)],
             "last_game": last, "not_recorded": [_row(g) for g in gone],
+            "ranked_games": [_row(g) for g in reversed(every)],
+            # Games without a recording are known up to here only; None = Riot was not asked since the start.
+            "checked_until": datetime.datetime.fromtimestamp(checked, stats.TZ).isoformat() if checked else None,
             "parts_missing": sum(x["why"] not in (ENDED, "reroll game") for j in judged for x in j["not_counted"])}

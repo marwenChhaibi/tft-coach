@@ -238,6 +238,16 @@ class MineTest(unittest.TestCase):
         self.assertEqual(sync.mine(c, db, "me", page=3, log=lambda *a: None)["new_matches"], 0)
         self.assertEqual(c.calls - calls, 2)                       # two id pages, no match refetched
 
+    def test_remembers_when_your_games_were_checked_only_after_a_complete_run(self):
+        db = DB(":memory:")
+        broken = client([])
+        broken.match_ids = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("key expired"))
+        with self.assertRaises(RuntimeError):
+            sync.mine(broken, db, "me", log=lambda *a: None, now=lambda: 50)
+        self.assertIsNone(db.get_meta("own_games_checked"))
+        sync.mine(client([("ids?count=100", [])]), db, "me", log=lambda *a: None, now=lambda: 70)
+        self.assertEqual(db.get_meta("own_games_checked"), "70")
+
 
 class EndToEndTest(unittest.TestCase):
     def test_sync_then_report(self):

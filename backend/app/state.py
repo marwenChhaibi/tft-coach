@@ -142,6 +142,9 @@ class State:
         self.store = store if store is not None else challengers.load(self.data_dir)
         self.boards = (_read_json(Path(self.data_dir) / "challengers" / "boards.json", {}) or {}).get("games") or {}
         self._meta, self._lobby, self._global, self._ranks = {}, {}, None, None
+        self.own_checked = None  # when Riot was last asked for all your own games (sync.mine), epoch seconds
+        if db is not None and _has_table(db, "meta"):
+            self.own_checked = float(db.get_meta("own_games_checked") or 0) or None
         self.riot_lobby = {}     # match_id -> lobby game from tft.db, for your matches only
         rarity = {}              # unit -> Riot rarity, prices the lobby units your boards never had
 

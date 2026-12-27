@@ -40,12 +40,21 @@ export function TwoHabitsCard({ d }: { d: TwoHabits }) {
           )}
         </div>
       )}
-      {n > 0 && (
-        <p className="muted small">
-          {n} {n === 1 ? "game" : "games"} not counted, no recording: {d.not_recorded.map((g) =>
-            `${fmtDateTime(g.ended_at)}${g.placement ? ` (${ordinal(g.placement)})` : ""}`).join(", ")}.
-        </p>
+      {n > 0 && <p className="muted small">{n} {n === 1 ? "game" : "games"} not counted, no recording.</p>}
+      {d.ranked_games.length > 0 && (
+        <details className="two-habits-list">
+          <summary>{d.ranked_games.length} ranked {d.ranked_games.length === 1 ? "game" : "games"} since the start</summary>
+          <ul>{d.ranked_games.map((g) => (
+            <li key={g.match_id}>
+              {fmtDateTime(g.ended_at)}{g.placement ? ` · ${ordinal(g.placement)}` : ""} · {g.recorded ? "recorded" : <strong>not recorded</strong>}
+            </li>
+          ))}</ul>
+        </details>
       )}
+      <p className="muted small">
+        {d.checked_until ? `Missing games checked up to ${fmtDateTime(d.checked_until)}, later ones are unknown.`
+          : "Missing games not checked: that needs a fresh Riot key."}
+      </p>
     </Card>
   );
 }

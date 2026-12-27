@@ -40,11 +40,12 @@ def riot(k, place=8, last="3-3", level=5):
 
 
 class Base(unittest.TestCase):
-    def view(self, games, only_riot=(), **kw):
+    def view(self, games, only_riot=(), checked=None, **kw):
         with tempfile.TemporaryDirectory() as d:
             for t in games:
                 t.update(set_n=19, set_from="recorder")
             s = state.State(games, d, store={})
+            s.own_checked = checked
             s.by_id.update((t["match_id"], t) for t in only_riot)
             s.shown = s.shown + [s._game(t, {}) for t in only_riot]
             return two_habits.view(s, **kw)
@@ -119,6 +120,27 @@ class TestWhichGames(Base):
             copy["level"] = state.State([t], d, store={}).shown[0]["level_end"]
         copy["ended_at"] += 300
         self.assertEqual(self.view([t], [copy])["not_recorded"], [])
+
+
+
+class TestList(Base):
+    """Every ranked game since the start, recorded or not, and how far Riot was asked for games without a recording."""
+
+    def test_every_game_is_listed_newest_first(self):
+        out = self.view([played(0), played(2)], [riot(1)])
+        self.assertEqual([(g["match_id"], g["recorded"]) for g in out["ranked_games"]],
+                         [("EUW1_2", True), ("EUW1_91", False), ("EUW1_0", True)])
+
+    def test_games_after_the_20th_are_listed_too(self):
+        out = self.view([played(k) for k in range(21)], [riot(22)])
+        self.assertEqual((out["games"], len(out["ranked_games"])), (20, 22))
+
+    def test_not_checked_when_riot_was_never_asked_or_only_before_the_start(self):
+        self.assertIsNone(self.view([played(0)])["checked_until"])
+        self.assertIsNone(self.view([played(0)], checked=two_habits.START - 1)["checked_until"])
+
+    def test_checked_up_to_the_last_complete_look_at_riot(self):
+        self.assertEqual(self.view([played(0)], checked=T)["checked_until"][:10], "2026-12-26")
 
 
 class TestVerdict(Base):

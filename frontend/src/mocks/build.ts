@@ -5,7 +5,7 @@ import type {
   Advice, BoardUnit, Challengers, CompStat, Finding, GameDetail, GameRow, GameTempo, ItemStat,
   MetaUnit, NamedStat, Profile, Ref, Round, RoundAvg,
   SetInfo, Summary,
-  Tempo, Trait, UnitStat,
+  Tempo, Trait, TwoHabits, UnitStat,
 } from "../api/types";
 import { RAW_GAMES } from "./raw";
 import { AUGMENTS, ITEMS, SET18_UNITS, SET19_UNITS, type PoolUnit } from "./pools";
@@ -218,6 +218,19 @@ const GAME_TEMPO: GameTempo = {
   checks: [{ key: "level8", hp: 20, rounds: ["4-2", "4-3"], title: "4-2: level 8 was affordable",
     detail: "You fought at level 7 with 50 gold left; level 8 cost 32. You got there at 4-5, and lost 20 HP before that.",
     better: "Buy XP to level 8 at 4-2; that leaves 18 gold. Then roll until your carry and tank are 2-star." }],
+};
+
+/** Made up. */
+const TWO_HABITS: TwoHabits = {
+  games: 6, goal_games: 20, start: 1798241400, not_recorded: [], parts_missing: 0,
+  habits: [
+    { id: "level-on-time", good: 7, of: 10, target: 0.8, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
+    { id: "items-built", good: 5, of: 12, target: 0.6, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
+  ],
+  last_game: {
+    match_id: "MOCK_097", ended_at: "2026-12-20T18:00:00+01:00", placement: 4, last_round: "5-6", recorded: true, not_counted: [],
+    missed: [{ habit: "level-on-time", round: "4-2", level: 8, reason: null }, { habit: "items-built", round: "3-2", loose: 3, reason: null }],
+  },
 };
 
 export function tempo(set: string | null): Tempo {
@@ -649,6 +662,7 @@ export function route(url: string): unknown {
     case "/api/quiz": return quiz();
     case "/api/habits": return habitsFor(set);
     case "/api/tempo": return tempo(set);
+    case "/api/two-habits": return TWO_HABITS;
     default: return undefined;
   }
 }

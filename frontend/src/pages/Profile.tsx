@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useApi } from "../api/client";
 import { normalizeMeta, tryNext } from "../api/meta";
 import type { Advice, CompStat, GameRow, MetaComp, Profile, Rank, UnitStat } from "../api/types";
+import { TwoHabitsBlock } from "../components/TwoHabits";
 import { Async, Card, DataTable, Empty, ItemRow, Pic, UnitAvatar, UnitName } from "../components/ui";
 import { fmtDateTime, fmtPct, fmtPlace, fmtPlaces, rankName } from "../format";
 import { QLink, useSet } from "../state/set";
@@ -18,14 +19,14 @@ export function ProfilePage() {
   return (
     <div className="page">
       <Async state={p}>{(x) => (
-        <ProfileView p={x} next={next}
+        <ProfileView p={x} next={next} habits={<TwoHabitsBlock />}
           recent={<Async state={games}>{(g) => <RecentGames games={g} />}</Async>} />
       )}</Async>
     </div>
   );
 }
 
-export function ProfileView({ p, recent, next }: { p: Profile; recent?: React.ReactNode; next?: MetaComp | null }) {
+export function ProfileView({ p, recent, habits, next }: { p: Profile; recent?: React.ReactNode; habits?: React.ReactNode; next?: MetaComp | null }) {
   const [first, ...rest] = p.advice;
   return (
     <>
@@ -34,6 +35,7 @@ export function ProfileView({ p, recent, next }: { p: Profile; recent?: React.Re
       <div className="grid-2">
         <Card title="Last games" actions={<QLink className="more-link" to="/games">All games →</QLink>}>{recent}</Card>
         <div className="stack-cards">
+          {habits}
           <Card title="Work on this" actions={<QLink className="more-link" to="/improve?tab=plan">Your plan →</QLink>}>
             {first ? (
               <>

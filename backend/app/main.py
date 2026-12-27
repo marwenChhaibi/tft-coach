@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 
 from tftcoach.plan import _rule as plan_rule
 
-from . import card
+from . import card, two_habits
 from .icons import asset_path
 from .state import Holder, Paths, set_label
 
@@ -197,6 +197,10 @@ def create_app(holder: Holder | None = None, watch=True):
     def habits_(request: Request, set: str | None = Query(None)):
         s = st(request)
         return s.habits_of(pick_set(s, set))
+
+    @app.get("/api/two-habits")
+    def two_habits_(request: Request):
+        return two_habits.view(st(request))
 
     @app.get("/api/tempo")
     def tempo_(request: Request, set: str | None = Query(None)):

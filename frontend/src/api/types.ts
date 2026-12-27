@@ -104,6 +104,26 @@ export interface GameTempo {
   checks: { key: string; title: string; detail: string; better: string; hp: number; rounds: string[] }[];
 }
 
+/** /api/two-habits: level on time and items built over the first 20 recorded ranked games after a fixed start. */
+export interface HabitRate {
+  id: string; good: number; of: number; target: number;
+  /** null until all the games are played. */
+  reached: boolean | null;
+  /** Level 8 skips at 4-2 after a real roll at 7. They still count as missed. */
+  rolled_for_a_reason: number; short_only_by_rolls: boolean;
+}
+export interface HabitMiss { habit: string; round: string; level?: number; loose?: number; reason: string | null }
+export interface HabitGap { habit: string; round: string | null; why: string }
+export interface HabitGame { match_id: string; ended_at: string | null; placement: number | null; last_round: string | null; recorded: boolean }
+export interface TwoHabits {
+  games: number; goal_games: number; start: number;
+  habits: HabitRate[];
+  last_game: (HabitGame & { missed: HabitMiss[]; not_counted: HabitGap[] }) | null;
+  not_recorded: HabitGame[];
+  /** Rounds that should be in a recording and are not. */
+  parts_missing: number;
+}
+
 interface PlaceSplit { yes: { n: number; place: number | null }; no: { n: number; place: number | null } }
 
 /** /api/tempo: your level and gold timing next to challenger recordings. */

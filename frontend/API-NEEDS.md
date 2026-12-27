@@ -290,3 +290,14 @@ Set 19: 65 lobby games (51 MetaTFT, 56 Riot ranked, merged by name). Set 19 Meta
 `board_players`: stage boards come from each PVP round's `matchup_boards` (yours + that round's
 opponent), the end boards and placements from `end_game.players`. Set 18: 48 MetaTFT games. Riot lobby
 games are ranked only (queue 1100). See `docs/changes/2026-12-21-backend-lobby-set19.md`.
+
+### `GET /api/two-habits` (27 Dec): the two habits over the first 20 recorded ranked games
+```
+{games, goal_games: 20, start,                       // epoch seconds, fixed
+ habits: [{id: "level-on-time" | "items-built", good, of, target, reached: null until 20 games,
+           rolled_for_a_reason, short_only_by_rolls}],
+ last_game: {match_id, ended_at, placement, last_round, recorded,
+             missed: [{habit, round, level | loose, reason}], not_counted: [{habit, round, why}]} | null,
+ not_recorded: [{match_id, ended_at, placement, last_round, recorded}], parts_missing}
+```
+It takes no `?set=`. `of: 0` means nothing was counted: show no percentage, never 0%.

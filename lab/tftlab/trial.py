@@ -293,18 +293,26 @@ def plant(rows, kind, size, rng, base):
 
 
 def plant_next(rows, size, rng):
-    """Next round: level by the table with a push, gold and health around the table's middle, moved by the facts."""
+    """Next round: level by the table with a push. Gold and health: the real changes of that round, with the large or the small ones made more likely
+    by the facts. So no health is lost as often as in real games, which decides how many values equal the high one."""
     x = standard(rows)
     base = marking.later(rows, rows)
     p = np.log(np.clip(base["level"], 1e-6, None)) + (x @ rng.normal(0, size, len(Z)))[:, None] * np.arange(marking.LEVELS)
     p = np.exp(p - p.max(1, keepdims=True))
     p /= p.sum(1, keepdims=True)
-    said, real, Q = {"level": p}, {"level": _draw(p, rng)}, 1.2816
-    for k, sd in (("gold", 10.), ("health", 7.)):
-        middle = np.array([s["health"] for s in rows], float) - 9 if k == "health" else base["gold"][:, 1]
-        middle = middle + sd * (x @ rng.normal(0, size, len(Z)))
-        said[k] = np.maximum(0, middle[:, None] + sd * Q * np.array([-1, 0, 1]))
-        real[k] = np.maximum(0, np.round(middle + sd * rng.normal(0, 1, len(rows)))).astype(int)
+    said, real, at = {"level": p}, {"level": _draw(p, rng)}, np.array([s["round"] for s in rows])
+    for k in ("gold", "health"):
+        push, now = x @ rng.normal(0, size, len(Z)), np.array([s[k] for s in rows], float)
+        said[k], real[k] = np.zeros((len(rows), 3)), np.zeros(len(rows), int)
+        for r in sorted(set(at.tolist())):
+            here = np.flatnonzero(at == r)
+            change, often = np.unique([s["next"][k] - s[k] for s in marking.known([rows[i] for i in here], k == "health")], return_counts=True)
+            z = (change - np.average(change, weights=often)) / max(np.sqrt(np.cov(change, fweights=often)), 1e-9)
+            c = np.log(often) + push[here, None] * z
+            c = np.exp(c - c.max(1, keepdims=True))
+            c /= c.sum(1, keepdims=True)
+            points = change[(np.cumsum(c, 1)[:, None] < marking.POINTS[None, :, None] - 1e-9).sum(2)]
+            said[k][here], real[k][here] = np.maximum(0, now[here, None] + points), np.maximum(0, now[here] + change[_draw(c, rng)])
     new = [{**s, "next": {"out": True, "health": 0} if real["health"][i] == 0 else
             {"out": False, **{k: int(real[k][i]) for k in ("level", "gold", "health")}}} if isinstance(s["next"], dict) else s for i, s in enumerate(rows)]
     return new, said

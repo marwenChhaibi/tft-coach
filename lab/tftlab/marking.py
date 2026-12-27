@@ -29,7 +29,7 @@ EACH, ALL, PLAYERS = 500, 3000, 40                          # spots per round, s
 DIFFERENT, CLAIMED, TWINS, GAMES = 400, 200, 200, 1000
 RIGHT, ABOVE, CLAIM, REAL, FALSE = .60, .05, .20, .10, .05
 CARD, CARDS = 30, 10                                        # pairs behind a card, cards
-INSIDE = (.75, .85)
+OUTSIDE, SIDE = (.15, .25), (.05, .15)                      # real values outside low and high, in all and on each side
 TRAPS, REFUSE, ANSWER = 200, .95, .90
 REFUSED, SHARE, APART = 300, (.05, .25), .05
 NAMED = .80
@@ -541,6 +541,20 @@ def points_loss(said, real):
     return np.maximum(POINTS * d, (POINTS - 1) * d).mean(1)
 
 
+def spread(said, real):
+    """Do 8 in 10 real values fall between low and high? Not simply 75 to 85 in 100: in 23 to 53 of 100 spots no health is lost, so the right high
+    value is the health the player has, and over 90 in 100 are then inside. A value equal to low or high therefore counts for either side: strictly
+    outside must not be too many, outside or equal not too few. Without equal values, the total is 75 to 85 in 100 inside as before."""
+    if not len(real):
+        return {"inside": 0., "ok": False}
+    low_, high = said[:, 0], said[:, 2]
+    outside = [float(np.mean(v)) for v in (real < low_, real > high)]
+    touching = [float(np.mean(v)) for v in (real <= low_, real >= high)]
+    within = lambda least, most, mark: least <= mark[1] + 1e-9 and most >= mark[0] - 1e-9
+    ok = within(sum(outside), sum(touching), OUTSIDE) and all(within(a, b, SIDE) for a, b in zip(outside, touching))
+    return {"inside": 1 - sum(outside), "below low": outside[0], "at or below low": touching[0], "above high": outside[1], "at or above high": touching[1], "ok": bool(ok)}
+
+
 def level_loss(p, real):
     return ((p - np.eye(LEVELS)[real]) ** 2).sum(1)
 
@@ -565,9 +579,9 @@ def kind3(p, rivals, rows, redraw):
         v = {"gain": float(mean(np.sum, other)), "low": low(mean(redraw.sums, other)), "few": float(mean(np.sum, other, redraw.few)), "mark": mark}
         return {**v, "ok": bool(v["gain"] >= mark and v["low"] > 0 and v["few"] > 0)}
     average, model = together(table, TABLE), together(small, SMALL)
-    inside = {k: float(np.mean((p[k][on[k], 0] <= real[k][on[k]]) & (real[k][on[k]] <= p[k][on[k], 2]))) if on[k].any() else 0. for k in ("gold", "health")}
+    inside = {k: spread(p[k][on[k]], real[k][on[k]]) for k in ("gold", "health")}
     checks = {"three numbers together": average["ok"], "against the small model": model["ok"], **{k: v["ok"] for k, v in each.items()},
-              **{f"{k} inside the spread": INSIDE[0] <= v <= INSIDE[1] for k, v in inside.items()}}
+              **{f"{k} inside the spread": v["ok"] for k, v in inside.items()}}
     return result(enough([s for k, s in zip(ok, rows) if k]), checks, average=average, small=model, each=each, inside=inside,
                   spots={"asked": int(ok.sum()), "out by then": int((ok & ~alive).sum()), "next round not known": int((~ok).sum())})
 

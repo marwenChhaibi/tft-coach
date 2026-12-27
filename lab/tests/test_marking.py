@@ -94,6 +94,22 @@ class Kinds(unittest.TestCase):
         self.assertAlmostEqual(near, 1 / 7)
         self.assertAlmostEqual(far, 6 / 7)
 
+    def test_a_right_spread_passes_with_and_without_ties(self):
+        """In 23 to 53 of 100 spots no health is lost, so the right high value is the health the player has: over 90 in 100 are then inside."""
+        rng, n = np.random.default_rng(3), 3000
+        tied = np.where(rng.random(n) < .4, 50, 50 - rng.integers(1, 21, n))
+        smooth = rng.normal(0, 1, n)
+        values = lambda *v: np.tile(np.array(v, float), (n, 1))
+        for name, said, real, ok in (("tied, right", values(33, 47, 50), tied, True), ("tied, too narrow", values(39, 47, 50), tied, False),
+                                     ("tied, never below low", values(0, 47, 50), tied, False),
+                                     ("smooth, right", values(-1.28, 0, 1.28), smooth, True), ("smooth, too narrow", values(-1, 0, 1), smooth, False),
+                                     ("smooth, too wide", values(-1.7, 0, 1.7), smooth, False), ("smooth, one side only", values(-1.9, 0, 1), smooth, False)):
+            with self.subTest(name):
+                self.assertEqual(marking.spread(said, real)["ok"], ok)
+
+    def test_a_spread_nobody_was_asked_for_is_no_pass(self):
+        self.assertFalse(marking.spread(np.zeros((0, 3)), np.zeros(0))["ok"])
+
     def test_the_rivals_never_learn_from_a_left_out_group(self):
         old = [{"round": r, "leave": (g,), "n": (r, g)} for r in ("3-2", "4-2") for g in range(5)]
         rows = [{"round": "4-2", "leave": (1, 3)}, {"round": "3-2", "leave": ()}]
@@ -323,6 +339,19 @@ class Mixing(unittest.TestCase):
         self.assertEqual(sorted(s["choice"] for s in got), list(range(60)))
         self.assertTrue(all(s["choice"] % 3 == s["cell"] for s in got))
 
+
+
+class MadeUp(unittest.TestCase):
+    def test_made_up_health_stands_still_as_often_as_the_real_one(self):
+        rng = np.random.default_rng(5)
+        rows = [{"player": p, "leave": (p,), "round": "4-2", "level": 8, "gold": int(rng.integers(10, 60)), "missing": 4, "health": 60, "streak": int(rng.integers(-3, 4)),
+                 "two": int(rng.integers(0, 5)), "pairs": int(rng.integers(0, 4)), "parts": int(rng.integers(0, 4)), "reroll": 0} for p in people(1200)]
+        for s in rows:
+            s["next"] = {"out": False, "level": 8, "gold": s["gold"] + int(rng.integers(-9, 10)), "health": 60 - int(rng.integers(1, 20) * (rng.random() > .4))}
+        new, said = trial.plant_next(rows, .3, np.random.default_rng(6))
+        self.assertAlmostEqual(np.mean([s["next"]["health"] == 60 for s in new]), .4, delta=.07)
+        for k in ("gold", "health"):
+            self.assertTrue(marking.spread(said[k], np.array([s["next"][k] for s in new]))["ok"], k)
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 # Test page: which fact changes the choice? Second and last version
 
-**By SAMI, 27 December 2026. Approved by NOUR on 27 December for one last proof on made-up choices. That proof passed every mark the same day. Not frozen and not run.** No real choice was compared with any fact for this page. Only the facts were counted.
+**By SAMI, 27 December 2026. Approved by NOUR on 27 December for one last proof on made-up choices. That proof passed every naming mark the same day; the size of the cards is shown, not judged. Not frozen and not run.** No real choice was compared with any fact for this page. Only the facts were counted.
 
 **Why a second version:** the first one, `what-changes-the-choice.md`, asked 29 questions and missed a mark on made-up choices. It never named a wrong fact, but found the planted one in only 33 of 60 sets. That page stays as it is.
 
@@ -76,7 +76,7 @@ Every prediction is for players the model never saw.
 
 ## What comes out: one card per fact and round
 
-> "4-5, same level and gold: with 20 less health, rolling goes from about X in 100 to about Y in 100. N games, P players."
+> "4-5, same level and gold: with 20 less health, rolling goes from about X in 100 to about Y in 100 (95% range of the change: L to H points). N games, P players."
 
 The card is written by the full model for players it never trained on. It is the model's average over the matched spots of side A, once as they are and once with only that fact changed to what it is, on average, in their matched spots of side B.
 So "20 less health" stands for the average gap between the two sides, which is 20 or more. The choice named on the card is the one that changes most. The card is then compared with the real choices.
@@ -99,13 +99,34 @@ Each spot on side A counts once, whatever its number of matches. The other facts
 
 | Outcome | What the bot may say |
 |---|---|
-| All five hold | "With this much gold challengers mostly rolled. With 20 less health they mostly did Y" |
-| Only the first four hold | "It matters, but does not change the usual choice" |
+| All five hold, and it is no close call | "With this much gold challengers mostly rolled (A in 100, against B for Y). With 20 less health they mostly did Y (C in 100, against D for rolling)" |
+| All five or only the first four hold, and it is a close call | "It matters. Which choice is the usual one is a close call", with the same four shares. Never "mostly" |
+| Only the first four hold, and it is no close call | "It matters, but does not change the usual choice", with the same four shares |
 | Part 3 fails, or the question is not asked | "Can't say yet: too few players to tell" |
 | Anything else | "We can't show that it matters". Never "it does not matter" |
 
-**Size of the cards, judged together** over all cards with enough spots: their error must be at least 10% lower than both simple rivals,
-"no fact changes anything" and "each fact has the same effect in every round". This copies the exam's mark 2c.
+**Close calls** (added by NOUR on 27 December; wording only, no mark changed). "Changes the answer" compares the commonest choices without a range, so two nearly equal ones can swap by chance.
+
+- The text always shows the shares of both choices on both sides.
+- If the two commonest choices are within 10 points out of 100 of each other on either side, it says "close call", never "mostly". The bot then makes no flat statement about the usual choice.
+
+**Pairs at 4-2:** a "can't show it" there always carries this note: "Even a change of 30 points was found in only 13 of 20 made-up sets."
+
+**Size of the cards: shown, not judged.** The code still compares the cards' error with two simple rivals, "no fact changes anything" and "each fact has the same effect in every round", and writes `passed` when it is at least 10% lower than both.
+**That `passed` is not a pass, and no sentence may rest on it.** KARIM found on 27 December that it also says yes when there is nothing to find:
+
+| Made-up sets | Size "passed" |
+|---|---|
+| Nothing to find: habits / habits and steps / plain | 70, 67 and 77 of 100 |
+| Only an unasked fact: pairs at 4-5 and 5-1 / loose components / one cheap unit / streak | 72, 66, 63 and 35 of 100 |
+| One asked fact | 29 of 30 |
+
+This mark was in the page as a judged one until then. It was taken out, with NOUR's agreement, after the made-up sets were scored and before any real choice was compared with a fact. The code did not change.
+
+**So the numbers the bot gives are the real ones:** when a fact is named, it gives the real change in the matched spots with its 95% range, never the card's number as proven. In the example at the top of "What comes out", X and Y are the real shares.
+Only clear changes are named, so the ones named will tend to look a little larger than they are.
+
+**Enough spots in the round:** a round needs 500 spots from 30 players, and each of the four choices 30 spots from 10 players. Otherwise all its questions become "can't say yet". Today this stops no round.
 
 **What stops it:** if no fact changes the answer at 4-2 and none at 4-5, we stop and report. No tuning and no second try on these games.
 
@@ -129,7 +150,9 @@ Everything below was fixed before the first set was scored. **The sets are score
 
 If any mark is missed, C3 closes. Nothing real is run, and there is no third version.
 
-### Result, 27 December 2026: every mark passed
+### Result, 27 December 2026: every naming mark passed
+
+The size of the cards is no longer a mark: see "Size of the cards" above.
 
 1,090 sets, scored once. The code was the same before and after.
 
@@ -157,7 +180,7 @@ If any mark is missed, C3 closes. Nothing real is run, and there is no third ver
 - The 13 questions were picked from the first proof, on the same spots. The new sets have new seeds, but these are the same players and facts.
 - In the made-up sets the effect of a fact is simple and steady. Real habits can be less regular, so the real test may find less.
 - Loose components at 5-1 could not be planted: too few spots.
-- "Changes the answer" compares the commonest choices without a range, so two nearly equal choices can swap by chance.
+- "Changes the answer" compares the commonest choices without a range. See "Close calls" above.
 
 ## Fingerprints
 

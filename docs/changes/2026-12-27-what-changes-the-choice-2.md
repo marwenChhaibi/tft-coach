@@ -8,6 +8,6 @@ The proof on made-up choices has new seeds and one more kind of set: only a fact
 
 **Checked:** The tests of this code and the full lab suite are green in Docker. The spots are the same as before; no real choice was compared with any fact.
 
-The new proof was scored once and passed every mark: no fact named in 300 sets with nothing to find, 30 of 30 planted facts found, and none of 400 sets blamed the wrong fact.
+The new proof was scored once and passed every naming mark: no fact named in 300 sets with nothing to find, 30 of 30 planted facts found, and none of 400 sets blamed the wrong fact.
 
 **Limits:** Nothing real was run. Changes under 10 to 15 points out of 100 are mostly missed, and pairs at 4-2 need about 40. Health and streak can still be mixed up. This is the last version on these games.

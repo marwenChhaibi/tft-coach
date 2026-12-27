@@ -6,7 +6,7 @@
 
 Which games: ranked, begun after START, the first GOAL with a recording. A reroll game uses one of them (its items still
 count). A game without a recording is named, is never a miss and uses none. A round that is missing leaves out that part
-only. Finished games only: a recorder's game has no place, and is not loaded, before it ends.
+only. A game whose patch is not sure counts like the others and is named (`patch_not_confirmed`). Finished games only: a recorder's game has no place, and is not loaded, before it ends.
 
 A skipped level 8 at 4-2 after a real roll at 7 (a 3-cost or 4-cost item holder) keeps its reason next to it. It still
 lowers the number.
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import datetime
 
-from . import habit, stats
+from . import habit, periods, stats
 from .card import _cost
 
 START = int(datetime.datetime(2026, 12, 25, 23, 30, tzinfo=datetime.timezone.utc).timestamp())   # fixed by the plan
@@ -159,6 +159,7 @@ def view(s, start=START, goal=GOAL):
                        _rate(ITEMS, habit.TARGET, [j["items"] for j in judged], full)],
             "last_game": last, "not_recorded": [_row(g) for g in gone],
             "ranked_games": [_row(g) for g in reversed(every)],
+            "patch_not_confirmed": sum(bool(periods.at(g["set"], g["ended_ts"])["why"]) for g in games),
             # Games without a recording are known up to here only; None = Riot was not asked since the start.
             "checked_until": datetime.datetime.fromtimestamp(checked, stats.TZ).isoformat() if checked else None,
             "parts_missing": sum(x["why"] not in (ENDED, "reroll game") for j in judged for x in j["not_counted"])}

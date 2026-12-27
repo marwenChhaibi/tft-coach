@@ -222,7 +222,7 @@ const GAME_TEMPO: GameTempo = {
 
 /** Made up. */
 const TWO_HABITS: TwoHabits = {
-  games: 6, goal_games: 20, start: 1798241400, not_recorded: [], ranked_games: [], checked_until: null, parts_missing: 0,
+  games: 6, goal_games: 20, start: 1798241400, not_recorded: [], ranked_games: [], checked_until: null, parts_missing: 0, patch_not_confirmed: 0,
   habits: [
     { id: "level-on-time", good: 7, of: 10, target: 0.69, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
     { id: "items-built", good: 5, of: 12, target: 0.69, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },

@@ -7,7 +7,7 @@ import { TwoHabitsCard } from "../components/TwoHabits";
 
 const ID = "level-on-time", ITEMS = "items-built";
 const base = (over: Partial<TwoHabits> = {}): TwoHabits => ({
-  games: 0, goal_games: 20, start: 1798241400, last_game: null, not_recorded: [], ranked_games: [], checked_until: null, parts_missing: 0,
+  games: 0, goal_games: 20, start: 1798241400, last_game: null, not_recorded: [], ranked_games: [], checked_until: null, parts_missing: 0, patch_not_confirmed: 0,
   habits: [
     { id: ID, good: 0, of: 0, target: 0.69, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
     { id: ITEMS, good: 0, of: 0, target: 0.69, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
@@ -50,6 +50,11 @@ describe("two habits block", () => {
     expect(c).toHaveTextContent(/Not counted: no recording/);
     expect(c).not.toHaveTextContent(/Nothing missed/);
     expect(c).toHaveTextContent(/1 game not counted/);
+  });
+
+  it("says when the patch of a counted game is not confirmed, and only then", () => {
+    expect(show(base({ games: 2, patch_not_confirmed: 1 }))).toHaveTextContent(/Patch not confirmed for 1 of the counted games/);
+    expect(show(base({ games: 2 }))).not.toHaveTextContent(/not confirmed/);
   });
 
   it("a part that could not be read is named next to the rest", () => {

@@ -4,7 +4,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
-from app import state, two_habits
+from app import periods, state, two_habits
 from app.main import create_app
 
 from . import fixtures_api as fx
@@ -66,6 +66,13 @@ class TestCount(Base):
         self.assertEqual(out["games"], 1)
         self.assertEqual(self.rates(out), {"level-on-time": (3, 3), "items-built": (2, 2)})
         self.assertEqual((out["last_game"]["missed"], out["last_game"]["not_counted"]), ([], []))
+
+    def test_a_game_on_a_patch_without_a_date_counts_and_is_named(self):
+        late = periods._utc(*periods.NEXT) + 12 * 3600
+        out = self.view([played(0), played((late - T) // 7200)])
+        self.assertEqual(self.rates(out), {"level-on-time": (6, 6), "items-built": (4, 4)})
+        self.assertEqual((out["games"], out["patch_not_confirmed"]), (2, 1))
+        self.assertEqual(self.view([played(0)])["patch_not_confirmed"], 0)
 
     def test_missed_moments_of_the_last_game_are_named(self):
         t = played(1, {**RICH, "3-7": (6, 0, 0)})

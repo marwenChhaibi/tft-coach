@@ -12,6 +12,7 @@ MAX_GAME = 3600
 # (patch, period, year, month, day)
 TABLE = (("19.1", "19.1", 2026, 12, 1), ("19.2", "19.2", 2026, 12, 15), ("19.2", "19.2b", 2026, 12, 18))
 NEXT = (2027, 1, 6)
+NOT_CONFIRMED = "patch not confirmed"          # what a page says when `why` below is not empty
 
 
 def _utc(y, m, d):

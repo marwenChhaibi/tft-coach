@@ -178,10 +178,23 @@ class TestCard(unittest.TestCase):
         a = card.plan(self.state(self.games(4)), DEC20 + 86400)
         self.assertEqual(a["payload"]["table"], [])
 
-    def test_plan_is_off_when_the_patch_is_unknown(self):
-        a = card.plan(self.state(self.games()), periods._utc(2027, 1, 7))
-        self.assertEqual((a["trust"], a["payload"]), ("off", None))
-        self.assertIn("new patch", a["missing"])
+    def test_plan_stays_on_and_says_so_when_the_new_patch_has_no_date(self):
+        after = periods._utc(*periods.NEXT) + 86400
+        known = periods._window(*periods.TABLE[-1][2:])[1] + 86400      # games of the last patch in the table
+        games, new = self.games(ended=known), timeline(RICH, ended=after - 3600, mid="EUW1_new")
+        sure, a = card.plan(self.state(games), known + 86400), card.plan(self.state(games + [new]), after)
+        self.assertEqual(set(a), ENVELOPE)                       # one more field and the card refuses the answer
+        self.assertEqual((a["trust"], a["model"]["name"]), ("learning", "own games, patch not confirmed"))
+        self.assertEqual(a["payload"], sure["payload"])          # the new game is not counted under the old name
+        self.assertNotIn("not confirmed", sure["model"]["name"])
+
+    def test_plan_of_a_set_without_a_table_is_off(self):
+        s = self.state(self.games())
+        s.newest_set = lambda shown=False: 20
+        self.assertEqual((card.plan(s, DEC20)["trust"], card.plan(s, DEC20)["missing"]),
+                         ("off", "the patch dates of this set are not entered yet"))
+        s.games_of = lambda *a, **k: s.games
+        self.assertEqual(card.progress(s, DEC20)["trust"], "off")
 
     def test_plan_without_a_game_on_this_patch(self):
         a = card.plan(self.state([timeline({}, ended=periods._utc(2026, 12, 10))]), DEC20)
@@ -258,10 +271,12 @@ class TestCard(unittest.TestCase):
         self.assertEqual(p["blocks"], [{"games": 2, "from": "2026-12-20", "to": "2026-12-20", "chances": 0, "taken": 0,
                                         "range": None}])
 
-    def test_progress_is_off_without_games_or_patch(self):
+    def test_progress_is_off_without_games_and_on_without_a_patch_date(self):
         self.assertEqual(card.progress(self.state([]), DEC20)["missing"], "no finished game yet")
-        a = card.progress(self.state(self.games()), periods._utc(2027, 1, 7))
-        self.assertEqual((a["trust"], a["payload"]), ("off", None))
+        s = self.state(self.games())
+        a = card.progress(s, periods._utc(*periods.NEXT) + 86400)
+        self.assertEqual((a["trust"], a["payload"]), ("learning", card.progress(s, DEC20 + 86400)["payload"]))
+        self.assertTrue(a["model"]["name"].endswith(", patch not confirmed"))
 
     def test_routes(self):
         holder = state.Holder(None)

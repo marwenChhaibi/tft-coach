@@ -40,6 +40,9 @@ export function TwoHabitsCard({ d }: { d: TwoHabits }) {
           )}
         </div>
       )}
+      {d.patch_not_confirmed > 0 && (
+        <p className="muted small">Patch not confirmed for {d.patch_not_confirmed} of the counted games.</p>
+      )}
       {n > 0 && <p className="muted small">{n} {n === 1 ? "game" : "games"} not counted, no recording.</p>}
       {d.ranked_games.length > 0 && (
         <details className="two-habits-list">

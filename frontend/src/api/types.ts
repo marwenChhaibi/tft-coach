@@ -126,6 +126,8 @@ export interface TwoHabits {
   checked_until: string | null;
   /** Rounds that should be in a recording and are not. */
   parts_missing: number;
+  /** Counted games whose patch is not sure (a patch without an entered date, or played around a change). */
+  patch_not_confirmed: number;
 }
 
 /** /api/after-game: what was noted by hand after each finished ranked game. All null = skipped. */

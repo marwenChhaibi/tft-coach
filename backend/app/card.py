@@ -1,8 +1,9 @@
 """GET /api/card/plan, last-game and progress: what the small card beside the game asks (tft-card/docs/API.md).
 
 No rule has been tested on games yet, so every answer is `learning`: it says what was recorded in Marwen's own games and
-never what to do (`do`, `gap_places` and `range` stay null, `moments` empty). When the patch of the games is not known,
-the answer is `off` and says why, instead of naming a patch that may be wrong.
+never what to do (`do`, `gap_places` and `range` stay null, `moments` empty). When the patch of the last game is not
+known, that answer is `off` and says why, instead of naming a patch that may be wrong. The plan and the habit count stay
+on when a patch is out whose date is not entered: they name the last known period and say "patch not confirmed".
 """
 from __future__ import annotations
 
@@ -35,6 +36,11 @@ def _off(out, why):
     return {**out, "trust": "off", "missing": why, "payload": None}
 
 
+def _named(name, p):
+    """The card shows this name under every answer; the agreed answer has no field of its own for the warning."""
+    return f"{name}, {periods.NOT_CONFIRMED}" if p["why"] else name
+
+
 def _cost(s, set_n):
     known = s.known_units(set_n)
 
@@ -65,11 +71,12 @@ def plan(s, now=None):
     now = now or time.time()
     set_n = s.newest_set()
     p = periods.at(set_n, now)
-    games = [] if p["why"] else [g for g in s.games_of(set_n)
-                                 if (q := periods.at(set_n, g["ended_ts"]))["period"] == p["period"] and not q["why"]]
-    out = _envelope(p, "own games", games, now, None, {"games": len(games), "players": 1})
-    if p["why"] or not games:
-        return _off(out, p["why"] or f"no finished game on {p['period']} yet")
+    other = set_n != periods.SET                  # no table for this set: the last known period is not even of it
+    games = [] if other else [g for g in s.games_of(set_n)
+                              if (q := periods.at(set_n, g["ended_ts"]))["period"] == p["period"] and not q["why"]]
+    out = _envelope(p, _named("own games", p), games, now, None, {"games": len(games), "players": 1})
+    if not games:
+        return _off(out, p["why"] if other else f"no finished game on {p['period']} yet")
     ts = [s.by_id[g["match_id"]] for g in games]
     top4 = [t for t in ts if t["placement"] <= 4]
     cost = _cost(s, set_n)
@@ -140,8 +147,8 @@ def progress(s, now=None):
     p = periods.at(set_n, now)
     games = s.games_of(set_n, True)[::-1]         # oldest first; normal and unrecorded games only fill `left_out`
     # the agreed payload has no field for this warning, so the name carries it
-    out = _envelope(p, "habit rate, not a skill score or a rank", games, now, None)
-    if p["why"] or not games:
+    out = _envelope(p, _named("habit rate, not a skill score or a rank", p), games, now, None)
+    if set_n != periods.SET or not games:
         return _off(out, p["why"] if games else "no finished game yet")
     cost = _cost(s, set_n)
     out["payload"] = habit.progress([(stats.day_of(g["ended_ts"]), habit.of_game(s.by_id[g["match_id"]], cost))

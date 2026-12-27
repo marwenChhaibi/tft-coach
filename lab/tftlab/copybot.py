@@ -12,10 +12,12 @@ no encounters, no positions. It only ever plays inside this simulator.
 from __future__ import annotations
 
 import collections
+import math
+import types
 
 import numpy as np
 
-from . import season, shop, strength
+from . import season, shop, stage1, strength
 
 # Money
 #   near   how many similar spots the money choice is drawn from
@@ -34,11 +36,30 @@ from . import season, shop, strength
 #   hold   gold kept in units off the board, as a multiple of what the copied player kept
 #   known  nothing is bought that none of the similar boards had; pairs: units already held are bought first
 # lobby: the seven rivals finished in seven different places
+# sure: the quick fight model's win chances are pulled towards one half by this much (1: as it says them). Measured, not tuned:
+#       the slope of real results against what it said, on the teaching players' fights
+# edge: added to the log-odds of every fight. Rivals are recorded players' own boards, and those are stronger than the opponents
+#       the players really met. Measured, not tuned: real wins against what is said for the same real boards. It is right only for
+#       one simulated player against recorded rivals: where simulated players meet each other it must be 0
+# ends: rivals also play the round they went out in (`world` below)
+# debt: False: never roll with gold it does not have. Version 1 could go a few gold below 0 (37 of 458 trial games)
+# apart: a game that ended within the hour of the one played teaches nothing in it and sends no rival: it may be the same lobby
 VERSIONS = {
     1: {"change": "first copy bot",
         "near": 12, "scale": (.2, 8, 10, 15, 2.5), "more": 2, "late": 4, "save": 10, "cap": 0, "over": 3,
         "like": 12, "ahead": 3, "buy": .25, "new": .01, "third": .3, "pull": 0, "slack": 10, "hold": 2, "known": True, "pairs": False,
         "lobby": True},
+}
+VERSIONS[2] = {**VERSIONS[1], "change": "fight chances corrected, looks 5 rounds ahead, no debt, no game of the same hour, rivals play their last round",
+               "ahead": 5, "sure": .68, "edge": .148, "debt": False, "apart": True, "ends": True}
+
+# The four decisions a later bot can take over. A switch ("swap" in the plan) hands one of them back to the copy bot, so that
+# what each one is worth can be measured: the methods named here are then the copy bot's own, whatever the later bot does.
+PARTS = {
+    "levels": ("buys", "overflow"),
+    "rolling": ("again",),
+    "buying": ("wanted", "first", "clear", "spare", "reach"),
+    "board": ("adds", "fielded", "board"),
 }
 
 
@@ -54,6 +75,7 @@ class Teacher:
     def __init__(self, games, price, settings, skip=()):
         self.price, self.set, self.scale = price, settings, np.array(settings["scale"])
         self.place = {g["id"]: g["place"] for g in games if g["place"]}
+        self.ended = {g["id"]: g["ended"] for g in games}
         spots, boards = collections.defaultdict(list), collections.defaultdict(list)
         for g in games:
             rs = [r for r in g["rounds"] if season.real_round(r["r"]) and season.known(r)]
@@ -88,6 +110,13 @@ class Teacher:
         spare = season.value([u for u in r["bench"] if season.form(u[0]) not in on], self.price)
         return (step(level, xp), gold, have, r["hp0"], streak), {"buys": buys, "up": max(0, r["lvl"] - level) if buys else 0, "rolls": r["rolls"], "keep": left, "spare": spare}
 
+    def closed(self, start):
+        """The games that may teach nothing in this one: itself and, with `apart`, whatever may be its lobby seen by another."""
+        out = {start.get("id")}
+        if self.set.get("apart"):
+            out |= {i for i, e in self.ended.items() if abs(e - start["ended"]) <= stage1.GAP}
+        return out
+
     def shape(self, held):
         v = np.zeros(len(self.units))
         for u, n in held.items():
@@ -100,17 +129,17 @@ class Teacher:
         good = [k for k in table if k <= label and len(table[k][0]) >= season.ENOUGH]
         return table[max(good, default=min(table))]
 
-    def money(self, label, now, own, rnd):
-        """One of the most similar spots, drawn at random. Never one of the game the start is from."""
+    def money(self, label, now, closed, rnd):
+        """One of the most similar spots, drawn at random. Never one of the `closed` games."""
         ids, x, did = self.round(self.spots, label)
         far = ((x - np.array(now) / self.scale) ** 2).sum(1)
-        order = [i for i in np.argsort(far, kind="stable") if ids[i] != own][:self.set["near"]]
+        order = [i for i in np.argsort(far, kind="stable") if ids[i] not in closed][:self.set["near"]]
         return did[rnd.choice(order)]
 
-    def wants(self, label, held, own):
+    def wants(self, label, held, closed):
         """-> {unit: (part of the similar games with it on the board later, part with three stars)}"""
         ids, x, later = self.round(self.boards, label)
-        order = [i for i in np.argsort(-(x @ self.shape(held)), kind="stable") if ids[i] != own][:self.set["like"]]
+        order = [i for i in np.argsort(-(x @ self.shape(held)), kind="stable") if ids[i] not in closed][:self.set["like"]]
         out = collections.defaultdict(lambda: [0, 0])
         for i in order:
             for u, stars in later[i].items():
@@ -122,7 +151,15 @@ class Teacher:
 class CopyBot(season.Season):
     def __init__(self, world, start, plan, seed):
         super().__init__(world, start, {"want": {}, "level": {}, "rolls": {}}, seed)
-        self.teach, self.id, self.likes, self.most = plan["teacher"], start.get("id"), {}, 0
+        self.teach, self.likes, self.most = plan["teacher"], {}, 0
+        self.closed = self.teach.closed(start)
+        for part in plan.get("swap", ()):
+            for name in PARTS[part]:
+                setattr(self, name, types.MethodType(getattr(CopyBot, name), self))
+        if self.teach.set.get("apart"):
+            self.others = [d for d in self.others if d.id not in self.closed]
+            if self.luck.id in self.closed:
+                self.luck = self.rnd.choice(self.others)
         if self.teach.set["lobby"]:
             self.rivals = self.lobby()
 
@@ -142,7 +179,7 @@ class CopyBot(season.Season):
 
     def look(self):
         """What similar boards became. Asked again whenever what is held has changed."""
-        self.likes, self.last_ = self.teach.wants(self.coming, self.own, self.id), (None, [])
+        self.likes, self.last_ = self.teach.wants(self.coming, self.own, self.closed), (None, [])
         # Units that must be unlocked first are in the shop once enough similar players had them.
         for u, (like, _) in self.likes.items():
             c = self.w.price.get(u)
@@ -164,6 +201,10 @@ class CopyBot(season.Season):
         # Anything else only while the bench holds less than those players had on theirs.
         return self.off_board(on) + self.w.price[unit] <= self.most and (n > 0 or like > 0 or not self.teach.set["known"])
 
+    def first(self, u):
+        """The order in which a shop is bought from: what makes a star first, then what similar players had most."""
+        return (-(self.own[u] % 3 == 2), -(self.teach.set["pairs"] and self.own[u] > 0), -self.likes.get(u, (0, 0))[0], -self.w.price[u], u)
+
     def off_board(self, on):
         return sum(self.w.price[u] * n for u, n in self.own.items() if u not in on)
 
@@ -177,7 +218,7 @@ class CopyBot(season.Season):
             if sum(left):
                 out.append(self.rnd.choices(pool, left)[0])
         bought = False
-        for u in sorted(out, key=lambda u: (-(self.own[u] % 3 == 2), -(self.teach.set["pairs"] and self.own[u] > 0), -self.likes.get(u, (0, 0))[0], -price[u], u)):
+        for u in sorted(out, key=self.first):
             if self.gold - price[u] >= max(0, keep - self.teach.set["slack"]) and self.wanted(u, self.fielded()):
                 self.own[u] += 1
                 self.gold -= price[u]
@@ -209,6 +250,12 @@ class CopyBot(season.Season):
         need = shop.level_price(self.level, self.xp, min(10, self.level + do["up"]))[0] // shop.XP_BUY
         return need if need <= do["buys"] + self.teach.set["over"] and shop.XP_BUY * need <= self.gold else 0
 
+    def again(self, do):
+        """Roll once more? Up to `more` times the copied rolls while the copied gold is left."""
+        most = max(do["rolls"] * self.teach.set["more"], self.teach.set["late"] if self.coming >= "4" else 0)
+        keep = max(0, do["keep"]) if self.teach.set.get("debt") is False else do["keep"]
+        return self.rolls < most and self.gold - shop.ROLL >= keep
+
     def shop_phase(self, label):
         self.phase, self.coming = strength.phase(label), label
         if label not in self.luck.board:
@@ -216,7 +263,7 @@ class CopyBot(season.Season):
         self.gold = max(0, season.paid(self.gold, self.streak, label) + round(self.luck.extra.get(label, 0)))
         self.level, self.xp = season.experience(self.level, self.xp, shop.FREE_XP)
         held = sum(self.w.price[u] * n for u, n in self.own.items())
-        do = self.teach.money(label, (step(self.level, self.xp), self.gold, held, self.hp, self.streak), self.id, self.rnd)
+        do = self.teach.money(label, (step(self.level, self.xp), self.gold, held, self.hp, self.streak), self.closed, self.rnd)
         gone = collections.Counter()
         for d in self.rivals:
             gone.update(d.taken.get(label, {}))
@@ -230,8 +277,7 @@ class CopyBot(season.Season):
                 self.gold -= shop.XP_BUY
                 self.level, self.xp = season.experience(self.level, self.xp, shop.XP_BUY)
         self.rolls = 0
-        most = max(do["rolls"] * self.teach.set["more"], self.teach.set["late"] if label >= "4" else 0)
-        while self.rolls < most and self.gold - shop.ROLL >= do["keep"]:
+        while self.again(do):
             self.gold -= shop.ROLL
             self.rolls += 1
             self.one_shop(do["keep"] + shop.ROLL * max(0, do["rolls"] - self.rolls), gone)
@@ -241,17 +287,31 @@ class CopyBot(season.Season):
         self.label, self.board_ = label, self.board()
 
     def finish(self, keep):
-        """`keep`: gold the copied player ended on. Reach its interest step by selling units off the board, if few are enough.
-        Gold above 50 earns nothing more: it goes into experience."""
+        """`keep`: gold the copied player ended on."""
+        self.reach(keep)
+        self.overflow(keep)
+
+    def reach(self, keep):
+        """Reach the copied interest step by selling units off the board, if few are enough."""
         goal = min(50, keep // 10 * 10)
         if 0 < goal - self.gold <= self.teach.set["save"]:
             for u in self.spare(self.fielded()):
                 if self.gold >= goal:
                     break
                 self.sell(u)
+
+    def overflow(self, keep):
+        """Gold above 50 earns nothing more: it goes into experience."""
         while self.level < 10 and self.gold - shop.XP_BUY >= max(50, keep) + self.teach.set["cap"]:
             self.gold -= shop.XP_BUY
             self.level, self.xp = season.experience(self.level, self.xp, shop.XP_BUY)
+
+    def after(self, chance, lost):
+        """Without a count of what the winner had left (`lost`), the chance is the quick model's, which is too sure of itself."""
+        sure, edge = self.teach.set.get("sure", 1), self.teach.set.get("edge", 0)
+        if lost is None and (sure != 1 or edge) and 0 < chance < 1:
+            chance = 1 / (1 + math.exp(-sure * math.log(chance / (1 - chance)) - edge))
+        return super().after(chance, lost)
 
     def off(self):
         """Gold in units with no copy on the board."""
@@ -264,5 +324,12 @@ class CopyBot(season.Season):
                             on=len(self.board_), cost=sum(p[u[0]] for u in sold) / max(1, len(sold)))
 
 
+def world(games, price, eye, settings):
+    """The simulated world this version plays in."""
+    return season.World(games, price, eye, settings.get("ends", False))
+
+
 def play(world, starts, teacher, fight, seed):
+    if world.ends != bool(teacher.set.get("ends")):
+        raise ValueError("this version plays in another world: make it with copybot.world")
     return season.play(world, starts, [{"teacher": teacher}] * len(starts), fight, seed, CopyBot)

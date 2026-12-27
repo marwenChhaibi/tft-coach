@@ -106,7 +106,7 @@ def total_xp(level, xp):
 class Donor:
     """What one recorded game gives a simulated one: a rival for every round, extra gold, items coming in."""
 
-    def __init__(self, game, price):
+    def __init__(self, game, price, ends=False):
         self.id, self.board, self.level, self.extra, self.items, self.taken = game["id"], {}, {}, {}, {}, {}
         before, streak = None, 0
         for r in game["rounds"]:
@@ -126,7 +126,13 @@ class Donor:
             if r["kind"] == "PVP" and r["won"] is not None:
                 streak = next_streak(streak, r["won"])
             before = r
-        self.last = max(self.board, default="")
+        # The boards a simulated player meets. Recordings do not say the gold of a player's last round, so `known` leaves out the
+        # round they went out in, and as rivals they would leave a round early. `ends` lets them play it.
+        self.fights, end = dict(self.board), game["rounds"][-1] if game["rounds"] else None
+        if ends and end and real_round(end["r"]) and end["r"] not in self.fights and end["me"] and end["lvl"] is not None:
+            self.fights[end["r"]], self.level[end["r"]] = list(end["me"]), end["lvl"]
+            self.taken[end["r"]] = copies(end["me"] + end["bench"], price)
+        self.last = max(self.fights, default="")
 
 
 def copies(units, price):
@@ -165,12 +171,13 @@ class Eye:
 class World:
     """Everything the simulated games draw from: donors, health lost, prices, the round labels."""
 
-    def __init__(self, games, price, eye):
-        self.price, self.eye = price, eye
-        self.donors = [d for d in (Donor(g, price) for g in games) if len(d.board) >= 5]
+    def __init__(self, games, price, eye, ends=False):
+        """`ends`: rivals also play the round they went out in."""
+        self.price, self.eye, self.ends = price, eye, bool(ends)
+        self.donors = [d for d in (Donor(g, price, ends) for g in games) if len(d.board) >= 5]
         if len(self.donors) < 7:
             raise ValueError("a lobby needs seven rivals")
-        self.labels = sorted({k for d in self.donors for k in d.board})
+        self.labels = sorted({k for d in self.donors for k in d.fights})
         self.lost = collections.defaultdict(list)
         held = collections.defaultdict(list)
         self.wears = collections.defaultdict(collections.Counter)         # {unit: {item: how often it carries it}}
@@ -395,7 +402,7 @@ class Season:
 
     def rival(self):
         """A rival still in the game at this round, or None: you are the last one."""
-        alive = [d for d in self.rivals if self.label in d.board]
+        alive = [d for d in self.rivals if self.label in d.fights]
         return self.rnd.choice(alive) if alive else None
 
     def note(self):
@@ -432,7 +439,7 @@ def play(world, starts, plans, fight, seed=19, player=None):
                 s.place = 1
             elif fought(label):
                 asked.append((s, d))
-        got = fight([(label, s.board_, d.board[label], s.level, d.level[label]) for s, d in asked]) if asked else []
+        got = fight([(label, s.board_, d.fights[label], s.level, d.level[label]) for s, d in asked]) if asked else []
         for (s, _), x in zip(asked, got):
             s.after(*x)
         for s in now:

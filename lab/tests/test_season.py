@@ -67,6 +67,17 @@ class Money(unittest.TestCase):
     def test_streak(self):
         self.assertEqual([season.next_streak(*x) for x in ((2, 1), (2, 0), (-2, 0), (-2, 1))], [3, -1, -3, 1])
 
+    def test_a_rival_can_play_the_round_it_went_out_in(self):
+        """Recordings do not say the gold of a player's last round."""
+        g = game(1, last=6)
+        end = g["rounds"][-1]
+        end.update(gold=None, lvl=7)
+        old, new = season.Donor(g, PRICE), season.Donor(g, PRICE, ends=True)
+        self.assertEqual((old.last, new.last), (LABELS[4], LABELS[5]))
+        self.assertEqual((new.fights[LABELS[5]], new.level[LABELS[5]]), (end["me"], 7))
+        self.assertEqual(new.taken[LABELS[5]], season.copies(end["me"], PRICE))
+        self.assertEqual((old.board, old.fights), (new.board, old.board))   # the money of that round stays unknown
+
     def test_extra_gold_of_a_recorded_game(self):
         me = [[UNITS[0], 1, []]]
         a, b = round_("2-1", me, gold=10, lvl=4, won=1), round_("2-2", me, gold=5, lvl=4, xp=2 + 4, won=1, rolls=3)

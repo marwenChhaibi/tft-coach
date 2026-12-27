@@ -25,7 +25,7 @@ KEEP = 10                # gold left after buying the level
 COPIES = 6               # copies of one cheap unit that make a reroll
 CHEAP = (1, 2, 3)
 INCOME, MAX_INTEREST, FREE_XP, XP_BUY = 5, 5, 2, 4
-TARGET = 0.8             # the goal the improvement plan sets for the next 20 games
+TARGET = 0.69            # the one goal of both habits over the next 20 games; two_habits.py reads it here too
 BLOCK = 20
 Z = 1.96
 

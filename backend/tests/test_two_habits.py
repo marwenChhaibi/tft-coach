@@ -59,7 +59,7 @@ class TestCount(Base):
         out = self.view([])
         self.assertEqual((out["games"], out["goal_games"], out["last_game"]), (0, 20, None))
         self.assertEqual(self.rates(out), {"level-on-time": (0, 0), "items-built": (0, 0)})
-        self.assertEqual([h["target"] for h in out["habits"]], [0.8, 0.6])
+        self.assertEqual([h["target"] for h in out["habits"]], [0.69, 0.69])
 
     def test_both_habits_of_one_good_game(self):
         out = self.view([played(bench=[(SWORD, 1), ("DA_Component_Spatula", 2)])])
@@ -156,7 +156,7 @@ class TestVerdict(Base):
             t = played(k, {**RICH, "4-2": (7, 0, 0)}, board=[("DA_D19", 2, [fx.IE])])
             at(t, "4-2")["rolls"] = 6
             return t
-        levels = self.view([rolled(k) if k < 13 else played(k) for k in range(20)])["habits"][0]     # 47 of 60
+        levels = self.view([rolled(k) if k < 19 else played(k) for k in range(20)])["habits"][0]     # 41 of 60
         self.assertEqual((levels["reached"], levels["short_only_by_rolls"]), (False, True))
 
 

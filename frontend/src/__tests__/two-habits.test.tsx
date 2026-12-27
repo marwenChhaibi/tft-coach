@@ -9,8 +9,8 @@ const ID = "level-on-time", ITEMS = "items-built";
 const base = (over: Partial<TwoHabits> = {}): TwoHabits => ({
   games: 0, goal_games: 20, start: 1798241400, last_game: null, not_recorded: [], ranked_games: [], checked_until: null, parts_missing: 0,
   habits: [
-    { id: ID, good: 0, of: 0, target: 0.8, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
-    { id: ITEMS, good: 0, of: 0, target: 0.6, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
+    { id: ID, good: 0, of: 0, target: 0.69, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
+    { id: ITEMS, good: 0, of: 0, target: 0.69, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
   ],
   ...over,
 });
@@ -36,8 +36,8 @@ describe("two habits block", () => {
     d.habits[1] = { ...d.habits[1], good: 2, of: 6 };
     const c = show(d);
     expect(c).toHaveTextContent("75%");
-    expect(c).toHaveTextContent(/3 of 4 · target 80%/);
-    expect(c).toHaveTextContent(/2 of 6 · target 60%/);
+    expect(c).toHaveTextContent(/3 of 4 · target 69%/);
+    expect(c).toHaveTextContent(/2 of 6 · target 69%/);
     expect(screen.getByText(/Not level 7 at 3-7/)).toBeInTheDocument();
     expect(screen.getByText(/6 rolls, main item holder is a 3-cost/)).toBeInTheDocument();
     expect(screen.getByText(/3 loose components at 3-2/)).toBeInTheDocument();

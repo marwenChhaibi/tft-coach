@@ -241,7 +241,7 @@ class TestCard(unittest.TestCase):
         p = a["payload"]
         self.assertEqual(set(p), {"habit", "blocks", "left_out", "target"})
         self.assertEqual((p["habit"], p["left_out"], p["target"]),
-                         ("level-on-time", {"reroll": 0, "not_standard": 1, "no_data": 1}, 0.8))
+                         ("level-on-time", {"reroll": 0, "not_standard": 1, "no_data": 1}, 0.69))
         first, last = p["blocks"]
         self.assertEqual({k: v for k, v in first.items() if k != "range"},
                          {"games": 20, "from": "2026-11-28", "to": "2026-12-19", "chances": 60, "taken": 49})

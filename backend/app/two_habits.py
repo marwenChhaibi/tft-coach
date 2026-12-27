@@ -22,7 +22,7 @@ START = int(datetime.datetime(2026, 12, 25, 23, 30, tzinfo=datetime.timezone.utc
 GOAL = 20
 FIGHTS = ("3-2", "4-2")
 LOOSE_OK = 1
-ITEMS, ITEMS_TARGET = "items-built", 0.6
+ITEMS = "items-built"
 SKIP = ("Spatula", "FryingPan")
 ROLLS = 5                            # rolls over 4-1 and 4-2 that make a real roll
 LENGTH = 1800                        # Riot gives only the end: a game is taken to have begun this long before
@@ -156,7 +156,7 @@ def view(s, start=START, goal=GOAL):
         last = {**_row(newest), "missed": found["missed"], "not_counted": found["not_counted"]}
     return {"games": len(games), "goal_games": goal, "start": start,
             "habits": [_rate(habit.ID, habit.TARGET, [j["levels"] for j in judged], full, rolled),
-                       _rate(ITEMS, ITEMS_TARGET, [j["items"] for j in judged], full)],
+                       _rate(ITEMS, habit.TARGET, [j["items"] for j in judged], full)],
             "last_game": last, "not_recorded": [_row(g) for g in gone],
             "ranked_games": [_row(g) for g in reversed(every)],
             # Games without a recording are known up to here only; None = Riot was not asked since the start.

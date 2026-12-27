@@ -224,8 +224,8 @@ const GAME_TEMPO: GameTempo = {
 const TWO_HABITS: TwoHabits = {
   games: 6, goal_games: 20, start: 1798241400, not_recorded: [], ranked_games: [], checked_until: null, parts_missing: 0,
   habits: [
-    { id: "level-on-time", good: 7, of: 10, target: 0.8, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
-    { id: "items-built", good: 5, of: 12, target: 0.6, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
+    { id: "level-on-time", good: 7, of: 10, target: 0.69, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
+    { id: "items-built", good: 5, of: 12, target: 0.69, reached: null, rolled_for_a_reason: 0, short_only_by_rolls: false },
   ],
   last_game: {
     match_id: "MOCK_097", ended_at: "2026-12-20T18:00:00+01:00", placement: 4, last_round: "5-6", recorded: true, not_counted: [],

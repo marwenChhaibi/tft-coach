@@ -166,14 +166,30 @@ class Proof(unittest.TestCase):
         self.assertEqual([len(v) for v in got.values()], [20] * 5)
         self.assertNotIn("choice", got["4-2"][0])
 
+    def test_where_a_fact_is_planted(self):
+        some, seen = rows(60, 8), []
+        def plant(rows_, u, shares, fact, points):
+            seen.append(fact)
+            return matters_proof.chances(u, shares), points
+        with mock.patch.dict(matters_proof.ROWS, dict.fromkeys(matters.ROUNDS, some)), mock.patch.dict(matters_proof.SHARES, dict.fromkeys(matters.ROUNDS, np.full(4, .25))), \
+                mock.patch.object(matters_proof, "planted", plant), mock.patch.object(matters, "ask", lambda rows_, facts, quick: {f: matters.FEW for f in facts}):
+            for what, fact, where, count in (("right", "pairs", ["3-2", "3-5", "4-2"], 13), ("other", "pairs", ["4-5", "5-1"], 13), ("other", "streak", list(matters.ROUNDS), 13),
+                                             ("right", "two", list(matters.ROUNDS), 13), ("power", "pairs", ["3-2", "3-5", "4-2"], 3)):
+                got = matters_proof.one((what, "habits", fact, 30, 0))
+                self.assertEqual((list(got["moved"]), sum(map(len, got["rounds"].values()))), (where, count), (what, fact))
+        self.assertEqual(len(seen), 18)
+        self.assertEqual({j[2] for j in matters_proof.jobs("other", 1, 30)}, {"streak", "pairs", "parts", "reroll"})
+        self.assertEqual({j[2] for j in matters_proof.jobs("right", 1, 30)}, {"health", "two", "pairs"})
+
     def test_the_marks(self):
         no, yes = {"answer": "can't show that it matters", "parts": [False, True]}, {"answer": "matters", "parts": [True, True, True]}
         def one(what, kind, fact, points, n, *names):
-            got = {r: {f: yes if (r, f) in names else no for f in matters.FACTS} for r in matters.ROUNDS}
+            got = {r: {f: yes if (r, f) in names else no for f in matters.asked(r)} for r in matters.ROUNDS}
             return {"what": what, "kind": kind, "fact": fact, "points": points, "set": n, "rounds": got, "moved": dict.fromkeys(matters.ROUNDS, points), "sizes": {"passed": True}}
         three = [(r, "two") for r in matters.ROUNDS[:3]]
         sets = {"null": [one("null", "plain", None, None, 0), one("null", "plain", None, None, 1, ("4-2", "two"), ("4-5", "two"))],
                 "right": [one("right", "habits", "two", 30, 0, *three), one("right", "habits", "two", 30, 1, *three[:2]), one("right", "habits", "two", 30, 2, *three, ("5-1", "health"))],
+                "other": [one("other", "habits", "streak", 30, n, *([("4-2", "health")] if n < 2 else [])) for n in range(20)] + [one("other", "habits", "parts", 30, n, *([("4-2", "health")] if n < 1 else [])) for n in range(20)],
                 "power": [one("power", "habits", "two", p, n, *([("4-2", "two")] if p >= 20 or n == 0 else [])) for p in (10, 20, 30) for n in range(5)]}
         with tempfile.TemporaryDirectory() as d:
             for name, some in sets.items():
@@ -181,6 +197,8 @@ class Proof(unittest.TestCase):
             got = matters_proof.score(d)
         self.assertEqual((got["null"]["plain"]["sets"], got["null"]["plain"]["with a fact named"]), (2, 1))
         self.assertEqual([got["right"]["two"][k] for k in ("sets", "right", "named in most rounds")], [3, 1, 2])
+        self.assertEqual([got["other"][f]["passed"] for f in ("streak", "parts")], [False, True])
+        self.assertEqual((got["null"]["plain"]["passed"], got["right"]["two"]["passed"], got["passed"]), (False, False, False))
         self.assertEqual((got["power"]["4-2 two"]["smallest found"], got["power"]["4-5 two"]["smallest found"]), (20, None))
 
 
@@ -192,7 +210,7 @@ class Once(unittest.TestCase):
         (self.data / "lab").mkdir()
         (self.data / "lab" / "costs.json").write_text(json.dumps(PRICE))
         self.answers = dict.fromkeys(matters.FACTS, {"answer": "matters"})
-        for where, name, f in ((value, "listed", lambda d: (self.games, "abc")), (matters, "ask", lambda rows: self.answers),
+        for where, name, f in ((value, "listed", lambda d: (self.games, "abc")), (matters, "ask", lambda rows, facts: {f: self.answers[f] for f in facts}),
                                (choices, "same_code", lambda d: None), (choices, "short", lambda rows: [])):
             p = mock.patch.object(where, name, f)
             p.start()
@@ -214,6 +232,10 @@ class Once(unittest.TestCase):
             matters.judge(self.data, self.page, " ")                # nobody said yes
         got = matters.judge(self.data, self.page, "someone, today")
         self.assertEqual((list(got["rounds"]), got["C3 stops"]), (list(matters.ROUNDS), True))
+        said = {(r, f) for r, x in got["rounds"].items() for f, a in x.items() if a != matters.FEW}
+        self.assertEqual(said, {(r, f) for f, rounds in matters.ASKED.items() for r in rounds})
+        self.assertEqual(len(said), 13)
+        self.assertEqual({len(x) for x in got["rounds"].values()}, {6})            # the others are there, with "too few players to tell"
         with self.assertRaises(FileExistsError):
             matters.judge(self.data, self.page, "someone, today")
 

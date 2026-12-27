@@ -4,7 +4,7 @@
     python -m tftlab.matters freeze [--data /data] --page FILE --who NAME --commit ID    (after the page is committed)
     python -m tftlab.matters judge  [--data /data] --page FILE --ok TEXT    (every fact and round, once, ever; TEXT: who allowed it, when)
 
-The rules are in docs/tests/what-changes-the-choice.md. It says what is usual, never what is better; no final place is read.
+The rules are in docs/tests/what-changes-the-choice-2.md: 13 questions. The first version asked 29 and missed a mark on made-up choices. It says what is usual, never what is better; no final place is read.
 The facts come from `value.spot` and the model from `choice.py`, both frozen for earlier tests. Two facts are new to the model:
 loose components, and leaning on one cheap unit. The proof on made-up choices is in `matters_proof.py`.
 """
@@ -25,11 +25,17 @@ from . import choice, choices, costs, lock, season, value
 ROUNDS = ("3-2", "3-5", "4-2", "4-5", "5-1")                # not 4-1: the choice model failed there
 MAIN = ("4-2", "4-5")                                       # no fact changes the answer in either: C3 stops
 FACTS = {"health": (9,), "streak": (10, 11), "two": (12,), "pairs": (13,), "parts": (14,), "reroll": (15,)}     # its columns in the full model
+ASKED = {"health": ROUNDS, "two": ROUNDS, "pairs": ("3-2", "3-5", "4-2")}     # 13 questions; the other facts stay in the model, but nothing is said about them
+FEW = {"answer": "can't say yet", "why": "too few players to tell"}
 GOLD, MISSING = 5, 4                                        # how far apart two matched spots may be
 HEALTH, TWO, PAIRS, PARTS, RUN, CHEAP, COPIES = 20, 2, 2, 2, 2, 3, 5     # the dividing lines, the same as in the exam
 GAMES, PLAYERS = 30, 10                                     # what each side needs after matching
-WIDE, USUAL = (.1, 99.9), (2.5, 97.5)                       # 99.8% for all questions together, 95% for one
+WIDE, USUAL = (.2, 99.8), (2.5, 97.5)                       # 99.6% for all 13 questions together, 95% for one
 LOWER = .10                                                 # the cards' error against both simple rivals
+
+
+def asked(round_):
+    return tuple(f for f, rounds in ASKED.items() if round_ in rounds)
 
 
 # ---------- one game -> one spot ----------
@@ -158,7 +164,7 @@ def draws(n):
 
 
 def worse(without, full, players):
-    """(how much larger the error is without the fact, its 99.8% range when whole players are drawn again)"""
+    """(how much larger the error is without the fact, its 99.6% range when whole players are drawn again)"""
     names, who = np.unique(players, return_inverse=True)
     gap, n = np.bincount(who, without - full, len(names)), np.bincount(who, minlength=len(names))
     w = draws(len(names))
@@ -204,7 +210,7 @@ def ask(rows, facts=tuple(FACTS), quick=False):
         usual = [choice.CHOICES[int(np.argmax(v))] for v in (a, b)]
         matters = len(parts) == 3 and all(parts.values())
         got.update({"card": {"choice": choice.CHOICES[c], "side A": card[0].tolist(), "side B": card[1].tolist()}, "real": {"side A": a.tolist(), "side B": b.tolist()},
-                    "change, 95%": [float((a - b)[c]), low, high], "error without it, 99.8%": [gap, *wide], "parts": parts, "usual choice": usual,
+                    "change, 95%": [float((a - b)[c]), low, high], "error without it, 99.6%": [gap, *wide], "parts": parts, "usual choice": usual,
                     "answer": "changes the answer" if matters and usual[0] != usual[1] else "matters" if matters else "can't show that it matters"})
     return out
 
@@ -233,7 +239,7 @@ def count(games_, price):
     for r in ROUNDS:
         rows, left = spots(games_, r, price)
         out[r] = {"used": len(rows), "players": len({s["player"] for s in rows}), "left out": left,
-                  "matched": {f: {"games": m.games, "players": m.players, "enough": m.enough} for f in FACTS for m in [Matched(rows, f)]}}
+                  "matched": {f: {"games": m.games, "players": m.players, "enough": m.enough} for f in asked(r) for m in [Matched(rows, f)]}}
     return {**out, "fingerprints": contents(games_, price)}
 
 
@@ -290,7 +296,7 @@ def judge(data_dir, page, ok, now=time.time):
     for r in ROUNDS:
         rows, _ = spots(games_, r, price)
         why = choices.short(rows)
-        got[r] = {f: {"answer": "can't say yet", "why": why} for f in FACTS} if why else ask(rows)
+        got[r] = {**dict.fromkeys(FACTS, FEW), **({f: {"answer": "can't say yet", "why": why} for f in asked(r)} if why else ask(rows, asked(r)))}
     out = {"at": now(), "ok": ok, "commit": kept["commit"], "tried": f"{sum('card' in x for v in got.values() for x in v.values())} questions were tried",
            "rounds": got, "sizes": sizes(got), "C3 stops": not any(x["answer"] == "changes the answer" for r in MAIN for x in got[r].values())}
     (folder(data_dir) / "result" / "result.json").write_text(json.dumps(out, indent=1), encoding="utf-8")

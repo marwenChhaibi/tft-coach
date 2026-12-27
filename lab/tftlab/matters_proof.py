@@ -2,8 +2,9 @@
 
     python -m tftlab.matters_proof null  --out FILE [--sets 20]                 (choices follow level and gold only)
     python -m tftlab.matters_proof right --out FILE [--sets 10] [--points 30]   (one fact is behind them: is it the one named?)
+    python -m tftlab.matters_proof other --out FILE [--sets 100] [--points 30]  (a fact we do not ask about is behind them: is one we ask about blamed?)
     python -m tftlab.matters_proof power --out FILE [--sets 20]                 (how small a change is still found)
-    python -m tftlab.matters_proof score --out FOLDER                           (the marks, from null.jsonl, right.jsonl and power.jsonl)
+    python -m tftlab.matters_proof score --out FOLDER                           (the marks, from the four files null, right, other and power)
 
 Players, number of spots and facts are those of the real test. The real choice is never read: `facts` calls `matters.spot`, which has none.
 Every set is one line in FILE; sets already there are not run again, so a stopped run can go on.
@@ -24,6 +25,7 @@ SPOTS = {"3-2": 894, "3-5": 910, "4-2": 913, "4-5": 925, "5-1": 938}     # spots
 SHARES = {}                                                 # {round: how often each choice was made}, from the results of the first choice tests
 NULLS = ("plain", "habits", "habits and steps")
 POINTS = (5, 10, 15, 20, 30, 40)
+VERSION = 2                                                 # in every seed: no set of the first version comes back
 HABIT = .5                                                  # how far players lean to a choice of their own, in log odds
 
 
@@ -33,7 +35,7 @@ def facts(data_dir):
     price, out = value.table(data_dir), {}
     for r in matters.ROUNDS:
         rows = [dict(x, id=g["id"], player=g["player"]) for g in games_ for x in [matters.spot(g, r, price)] if not isinstance(x, str)]
-        out[r] = random.Random(f"proof|{r}").sample(rows, min(SPOTS[r], len(rows)))
+        out[r] = random.Random(f"proof {VERSION}|{r}").sample(rows, min(SPOTS[r], len(rows)))
     return out
 
 
@@ -101,15 +103,17 @@ def one(job):
     out = {"what": what, "kind": kind, "fact": fact, "points": points, "set": n, "rounds": {}, "moved": {}}
     whole = {}
     for r, rows in ROWS.items():
-        rng = np.random.default_rng([n, matters.ROUNDS.index(r), sorted([*matters.FACTS, "none"]).index(fact or "none"), int(points or 0), len(what)])
+        rng = np.random.default_rng([VERSION, n, matters.ROUNDS.index(r), sorted([*matters.FACTS, "none"]).index(fact or "none"), int(points or 0), WHAT.index(what)])
         u = pull(rows, kind, rng)
-        p, moved = planted(rows, u, SHARES[r], fact, points) if fact else (chances(u, SHARES[r]), None)
-        if fact and moved is None:
+        behind = fact and (fact in matters.asked(r)) != (what == "other")            # "other" plants a fact only where we do not ask about it
+        if what == "power" and not behind:
             continue
+        p, moved = planted(rows, u, SHARES[r], fact, points) if behind else (chances(u, SHARES[r]), None)
         y = (p.cumsum(1) > rng.random((len(rows), 1))).argmax(1)
         made = [dict(s, choice=choice.CHOICES[k]) for s, k in zip(rows, y)]
-        got = whole[r] = matters.ask(made, (fact,) if what == "power" else tuple(matters.FACTS), quick=True)
-        out["moved"][r] = moved
+        got = whole[r] = matters.ask(made, (fact,) if what == "power" else matters.asked(r), quick=True)
+        if moved is not None:
+            out["moved"][r] = moved
         out["rounds"][r] = {f: {"answer": x["answer"], "parts": list(x.get("parts", {}).values()), "choice": x.get("card", {}).get("choice")} for f, x in got.items()}
     if what != "power":
         out["sizes"] = matters.sizes(whole)
@@ -117,6 +121,7 @@ def one(job):
 
 
 ROWS = {}
+WHAT = ("null", "right", "other", "power")
 
 
 def begin(data_dir):
@@ -128,34 +133,39 @@ def jobs(what, sets, points):
     if what == "null":
         return [(what, k, None, None, n) for n in range(sets) for k in NULLS]
     if what == "right":
-        return [(what, "habits", f, points, n) for n in range(sets) for f in matters.FACTS]
-    return [(what, "habits", f, p, n) for n in range(sets) for p in POINTS for f in matters.FACTS]
+        return [(what, "habits", f, points, n) for n in range(sets) for f in matters.ASKED]
+    if what == "other":
+        return [(what, "habits", f, points, n) for n in range(sets) for f in matters.FACTS if f not in matters.ASKED or len(matters.ASKED[f]) < len(matters.ROUNDS)]
+    return [(what, "habits", f, p, n) for n in range(sets) for p in POINTS for f in matters.ASKED]
 
 
 def score(folder):
     """The marks of the page, fixed before the first set was scored.
 
-    null: of all sets, how many name any fact in any round (mark: at most 1 of 20).
-    right: a set is right when the planted fact is named in more than half of its rounds and no other fact is named in any (mark: at least 8 of 10).
+    null: of all sets, how many name any fact in any round (mark: at most 1 of 20, for each kind).
+    right: a set is right when the planted fact is named in more than half of its rounds and no other fact is named in any (mark: at least 8 of 10, for each fact).
+    other: a fact we do not ask about is behind the choices; how many sets name any fact (mark: at most 1 of 20, for each such fact).
     power: the smallest change named in at least 8 of 10 sets, for each round and fact."""
     named = lambda x: x["answer"] in ("matters", "changes the answer")
     read = lambda name: [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines()] if (p := Path(folder) / f"{name}.jsonl").exists() else []
-    out = {"null": {}, "right": {}, "power": {}}
-    for k in NULLS:
-        some = [x for x in read("null") if x["kind"] == k]
-        wrong = [[(r, f) for r, got in x["rounds"].items() for f, a in got.items() if named(a)] for x in some]
-        out["null"][k] = {"sets": len(some), "with a fact named": sum(map(bool, wrong)), "named": [w for w in wrong if w]}
-    for f in matters.FACTS:
+    out = {"null": {}, "right": {}, "other": {}, "power": {}}
+    for what, by in (("null", "kind"), ("other", "fact")):
+        every = read(what)
+        for k in dict.fromkeys(x[by] for x in every):
+            wrong = [[(r, f) for r, got in x["rounds"].items() for f, a in got.items() if named(a)] for x in every if x[by] == k]
+            bad = sum(map(bool, wrong))
+            out[what][k] = {"sets": len(wrong), "with a fact named": bad, "named": [w for w in wrong if w], "passed": bad <= len(wrong) / 20}
+    for f in matters.ASKED:
         some, good, found, other = [x for x in read("right") if x["fact"] == f], 0, 0, []
         for x in some:
             mine = [named(x["rounds"][r][f]) for r in x["moved"]]
             wrong = [(r, g) for r, got in x["rounds"].items() for g, a in got.items() if g != f and named(a)]
             most = sum(mine) > len(mine) / 2
             good, found, other = good + (most and not wrong), found + most, other + wrong
-        out["right"][f] = {"sets": len(some), "right": good, "named in most rounds": found, "others named": other, "cards passed together": sum(x["sizes"]["passed"] for x in some)}
+        out["right"][f] = {"sets": len(some), "right": good, "named in most rounds": found, "others named": other, "passed": bool(some) and good >= .8 * len(some), "cards passed together": sum(x["sizes"]["passed"] for x in some)}
     some = read("power")
-    for f in matters.FACTS:
-        for r in matters.ROUNDS:
+    for f, rounds in matters.ASKED.items():
+        for r in rounds:
             row = {}
             for p in POINTS:
                 got = [(x["rounds"][r][f], x["moved"][r]) for x in some if x["fact"] == f and x["points"] == p and r in x["moved"]]
@@ -164,12 +174,13 @@ def score(folder):
                               "parts": [sum(len(a["parts"]) > i and a["parts"][i] for a, _ in got) for i in range(3)]}
             enough = [v["really moved"] for v in row.values() if v["found"] >= .8 * v["sets"]]
             out["power"][f"{r} {f}"] = {"smallest found": min(enough) if enough else None, "sizes": row}
-    return out
+    done = [len(out["null"]) == len(NULLS), len(out["other"]) == len({j[2] for j in jobs("other", 1, 0)})]
+    return {**out, "passed": all(done) and all(x["passed"] for k in ("null", "right", "other") for x in out[k].values())}
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("what", choices=("null", "right", "power", "score"))
+    ap.add_argument("what", choices=(*WHAT, "score"))
     ap.add_argument("--data", default="/data")
     ap.add_argument("--out", required=True, help="the file of the sets; for score, the folder they are in")
     ap.add_argument("--sets", type=int, default=20)

@@ -50,6 +50,13 @@ Every container gets `--memory`: 2g for tests and scripts, 4g at most for a trai
 | `blocks.py` | Long work in small saved blocks: stopped at any moment, it goes on later with the same result. `scripts/idle.ps1` runs such work only while the PC is free |
 | `table.py` | Counts all of it, for the plan's data table |
 
+`lab/judging/` holds the scripts around the copy bot. They run inside the lab image and read `data/`, which is not in this repo.
+`judge.py` compares one bot version with 20 set-aside players: `rehearse`, `announce`, then one `run` per try, three tries at
+most, and it refuses anything that is not what was announced. `tune.py` is the practice on the other 30 players; the short ones
+(`xp`, `leak`, `spread`, `sure`, `edge`, `rival`, `out`, `out2`, `out3`, `places`, `base`) each answered one question before
+version 2, and `same.py` checks that version 1 still plays as before. `judge-version1.py` is the first judging script, never run:
+kept as it was announced, except for one line of its description.
+
 In rounds it did not judge, MetaTFT leaves the win chance and the traits of an earlier fight standing. `fights.py` drops
 them (`mt` empty, `tr` and `op_tr` empty), as `tftcoach/metatft.py` does for the card. So an empty trait list next to a full
 board means "not known", not "no traits".

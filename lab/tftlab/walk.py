@@ -5,8 +5,9 @@
 Private: for after a game, never live. It says what is usual, never what is better, and never uses a final place.
 Nothing here is judged or learned anew: every part is the frozen one of join.py, learned from the challenger games alone.
 What the plan may be used for is fixed in USE: no plan at 3-5, no planned rolls at 3-2, never a planned board or item holder.
-The frozen parts count the gold at the start 1 too high after most won fights and 1 to 3 too low after monsters. "had" shows the
-repaired gold and the health the round began with; "read by the parts" is what the challenger table and the plan went by.
+"had" shows the gold and health the round began with; "read by the parts" is what the challenger table and the plan went by. Since the gold
+repair of 27 December 2026 (choice.inputs) both hold the same gold. Before it the parts read it 1 too high after most won fights and 1 to 3
+too low after monsters.
 """
 from __future__ import annotations
 

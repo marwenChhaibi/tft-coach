@@ -75,9 +75,9 @@ def inputs(rounds):
         two += stars == 2
         if stars == 1:
             copies[season.form(name)] += 1
-    # paid() wants the streak with 4-1 in it: that is the one 4-1 pays for
+    # the recorded gold already holds the win; the streak has 4-1 in it, and it pays after monsters too
     return {"level": level, "missing": max(0, shop.XP_NEXT[level] - less - xp) if level in shop.XP_NEXT else 0,
-            "gold": season.paid(last["gold"], streak, last["kind"] == "PVP", last["won"]),
+            "gold": last["gold"] + shop.income(last["gold"], streak),
             "health": last["hp1"], "streak": streak, "two": two, "pairs": sum(n == 2 for n in copies.values()),
             "reroll": level <= 6 or any(u[1] >= 3 for u in last["me"] + last["bench"])}
 

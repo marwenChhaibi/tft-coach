@@ -45,8 +45,17 @@ class Reading(unittest.TestCase):
         x = choice.inputs(choice.before(game()))
         self.assertEqual((x["level"], x["missing"], x["health"], x["two"], x["pairs"]), (7, 48, 80, 1, 1))
         self.assertEqual(x["streak"], 11)                       # eleven fights won, the monster rounds do not count
-        self.assertEqual(x["gold"], choice.season.paid(30, 11, True, 1))
-        self.assertGreater(x["gold"], 30)
+        self.assertEqual(x["gold"], 30 + 5 + 3 + choice.shop.streak_gold(11))   # the recorded 30 already holds the win
+
+    def test_the_gold_at_the_start_of_the_round(self):
+        for held in (0, 9, 10, 29, 49, 50, 80):
+            won = choice.inputs(choice.before(game(last={"gold": held})))
+            lost = choice.inputs(choice.before(game(last={"gold": held, "won": 0})))
+            monsters = choice.inputs(choice.before(game(last={"gold": held, "kind": "PVE"})))
+            self.assertEqual(won["gold"], held + choice.shop.income(held, 11), held)              # no second win gold
+            self.assertEqual(lost["gold"], held + choice.shop.income(held, -1), held)
+            self.assertEqual(monsters["gold"], held + choice.shop.income(held, 10), held)         # ten fights won: a streak pays after monsters too
+            self.assertGreater(monsters["gold"], held + choice.shop.income(held, 0), held)
 
     def test_free_experience_can_give_the_level(self):
         x = choice.inputs(choice.before(game(last={"xp": 59})))

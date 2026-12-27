@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tftlab import choice, choices, lock, season
+from tftlab import choice, choices, lock, shop
 
 from .test_choice import rnd
 
@@ -51,7 +51,7 @@ class Rounds(unittest.TestCase):
             s = choices.spots([g], now)[0][0]
             streak = sum(not k.endswith("-7") for k in LABELS[:LABELS.index(now)])
             self.assertEqual((s["health"], s["streak"], s["choice"]), (33, streak, "save"), now)
-            self.assertEqual(s["gold"], season.paid(41, streak, not last.endswith("-7"), 1))
+            self.assertEqual(s["gold"], 41 + shop.income(41, streak))
 
     def test_nothing_of_the_round_or_later_reaches_the_inputs(self):
         for now in choices.ROUNDS:

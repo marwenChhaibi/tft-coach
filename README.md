@@ -5,7 +5,7 @@
 
 After-game TFT coach. It compares each of your games with ranked boards from
 players on the challenger ladder, on the same patch, and lists 3–5 things that
-went wrong, ranked by how many places they are linked to.
+went wrong, ranked by the gap in places they go with. That is a link, not proof of a cause.
 
 Nothing runs while a game is open, and nothing gives advice during a match:
 this stays inside Riot's third-party policy (learning tools after the game are
@@ -16,9 +16,9 @@ allowed; real-time "roll now / level now" advice is not).
 | Layer | What | Status |
 |---|---|---|
 | L0 | Patch names (CommunityDragon, auto-refresh each patch) + challenger ladder + their recent ranked games in SQLite | built |
-| L1 | After-game report: comp strength, carry stars, carry items, level, unspent gold, augments | built |
+| L1 | After-game report: comp strength, carry stars, carry items, level, unspent gold | built |
 | L2 | Before-game planner | built: `data/reports/plan.html` |
-| L3 | Recurring habits ranked by places a game, week by week (index page) | built |
+| L3 | Recurring habits ranked by the gap in places they go with, week by week (index page) | built |
 | L4 | Round-by-round report from TFTAcademy's log and MetaTFT's game store, against the lobby's top 4; economy, APM, auto-refresh | built |
 | L5 | Practice quiz: your own decision points + what the ladder plays now | built: `data/reports/quiz.html` |
 | L6 | You vs challengers round by round: top-ladder players' MetaTFT app recordings (level, gold, rolls, 2-stars, HP per round) | built: `data/reports/challengers.html` |
@@ -49,10 +49,10 @@ docker run --rm --network none -v "$env:APPDATA\TFTAcademy:/academy:ro" -v "$env
 ```
 
 Reports land in `data/reports/` (`index.html` lists your games). Each game has
-one page, `<match>.html`: the 3 costliest mistakes first ("Fix these first"),
-ranked by places, then the coach's notes, the comparison with top players and the
-round-by-round detail. A finding from the top-player comparison costs the place
-gap measured on top boards; a round habit costs the gap between your own games
+one page, `<match>.html`: the 3 mistakes that go with the biggest gap in places first
+("Fix these first"), then the coach's notes, the comparison with top players and the
+round-by-round detail. A finding from the top-player comparison goes with the place
+gap measured on top boards; a round habit goes with the gap between your own games
 with and without it (L3), so both kinds rank on one scale.
 
 - Riot's current client reports no patch number ("TFT Unreal Version ?.?.?.?"). Those games are
@@ -94,7 +94,7 @@ notes". The auto-refresh runs it when `Desktop\claude api key.txt` exists. Detai
 ### Before your next game (L2)
 
 `docker run --rm --network none -v "$PWD/data:/data" tft-coach plan` writes `data/reports/plan.html`,
-linked at the top of the index. It is read before you queue and holds: your 3 costliest habits
+linked at the top of the index. It is read before you queue and holds: the 3 habits that go with your worst places,
 with one rule each, the level pace of the top 4 in your lobbies, the 8 carries challenger players
 place best with over the last 14 days of the newest set (items, units, level, 2★ rate,
 tactics.tools Diamond+ average), and your own comps in the same 14 days with keep / drop. `coach`
@@ -105,7 +105,7 @@ and the auto-refresh rebuild it after each game. Nothing reads a game in progres
 
 `data/reports/quiz.html`, linked from the index and the plan page, is rebuilt with the plan. About 11
 questions: up to 6 real decision points from your newest recorded games where the coach found a
-costly habit (state at that round, three moves, the coach's rule as the answer, what it cost you),
+habit that goes with worse places (state at that round, three moves, the coach's rule as the answer, the gap it goes with),
 plus questions on the plan's numbers (items on winning carries, the best carry, level pace). Click
 an answer to see why; the score counts as you go. Details: `docs/changes/2026-12-21-l5-quiz.md`.
 
@@ -166,7 +166,7 @@ The TFTAcademy desktop app (Overwolf) keeps a log of every game it saw in
 bench items and augments each round, and every lobby player's health, level and
 final place. TFTAcademy stopped recording on 4 Sep 2026.
 
-MetaTFT (also Overwolf) has recorded every game since. It keeps one file per game
+MetaTFT (also Overwolf) has recorded most games since; now and then one is missing. It keeps one file per game
 in its IndexedDB blob folder (path in the run command above): a snappy-compressed
 V8 structured clone with a snapshot per round (gold at the fight, level and XP,
 health, board, bench, item bench, every shop with buy flags, augments) plus every lobby player's health
@@ -177,7 +177,8 @@ games; XP buys are worked out from the XP gained between rounds. Augments come
 from `overwolf_augments.picked_augment` (the pick is the slot that fills that
 round) and `overwolf_augment_history` (every offer set, one per reroll), so a
 page shows the pick, the other two in the final offer and what was rerolled
-away. MetaTFT stored no augments for Set 19 games (December), only for Set 18.
+away. That works for Set 18 only: MetaTFT stored no augments for Set 19 (December), and Riot's data has none.
+For Set 19 games the coach does not know which augments you took, and no finding takes them into account.
 
 `rounds` (alias `academy`) reads whichever of the two folders is mounted, both
 read-only, so the apps' files are never changed. Ranked games only by default
@@ -186,7 +187,7 @@ read-only, so the apps' files are never changed. Ranked games only by default
 The round-by-round part of each game page (`<match>.html`; old `-rounds.html`
 links redirect there) has what went wrong, health and
 level charts against the average of the players who finished top 4 in your own
-recorded lobbies, roll-downs, augments and a table of every round. Findings:
+recorded lobbies, roll-downs, augments (Set 18 only) and a table of every round. Findings:
 
 - Lose streaks of 4+ PvP fights (PvE and carousels do not break a run).
 - Behind the top 4 by a level or more, or a level or more ahead while still losing.
@@ -202,7 +203,7 @@ fights at 50+, gold on rerolls and XP, units bought); the index compares early
 interest in your top-4 games against the rest. MetaTFT games also show actions
 a minute, for the game and per stage, and the index compares it the same way.
 
-Each is costed in the health you lost in the rounds it covers. The reference is
+Each is measured by the health you lost in the rounds it covers. The reference is
 the top 4 *at your rank*, not challengers, and only rounds with 8+ top-4 samples
 are compared. TFTAcademy rerolls are counted from shop changes, so they can be off
 by one or two; MetaTFT's count is exact once the free refresh each round is left out.

@@ -81,10 +81,15 @@ def next_streak(streak, won):
     return max(streak, 0) + 1 if won else min(streak, 0) - 1
 
 
-def paid(gold, streak, was_fight, won):
-    """Gold after the income that follows a round."""
-    gold += shop.WIN * bool(was_fight and won)
-    return gold + shop.income(gold, streak if was_fight else 0)
+def paid(gold, streak, label):
+    """Gold after the income that opens round `label`. `gold` holds the win of the fight before, as in the recordings. The
+    streak pays after monsters too."""
+    return gold + shop.income(gold, streak) - (label == "2-2")
+
+
+def win_gold(r):
+    """The part of a recorded round's gold that came with its win: it was not there yet in the shop."""
+    return shop.WIN * (r["kind"] == "PVP" and r["won"] == 1)
 
 
 def experience(level, xp, more):
@@ -113,10 +118,10 @@ class Donor:
                 self.taken[k] = copies(r["me"] + r["bench"], price)
                 if before and known(before) and real_round(before["r"]):
                     b = before
-                    gold = paid(b["gold"], streak, b["kind"] == "PVP", b["won"])
+                    gold = paid(b["gold"], streak, k)
                     buys = max(0, round((total_xp(r["lvl"], r["xp"]) - total_xp(b["lvl"], b["xp"]) - shop.FREE_XP)
                                         / shop.XP_BUY))
-                    self.extra[k] = (r["gold"] - gold + shop.ROLL * r["rolls"] + shop.XP_BUY * buys
+                    self.extra[k] = (r["gold"] - win_gold(r) - gold + shop.ROLL * r["rolls"] + shop.XP_BUY * buys
                                      + value(r["me"] + r["bench"], price) - value(b["me"] + b["bench"], price))
             if r["kind"] == "PVP" and r["won"] is not None:
                 streak = next_streak(streak, r["won"])
@@ -205,7 +210,7 @@ class Season:
     def __init__(self, world, start, plan, seed):
         self.w, self.plan, self.rnd = world, plan, random.Random(seed)
         r = start["round"]
-        self.label, self.level, self.xp, self.gold, self.hp = r["r"], r["lvl"], r["xp"], r["gold"], r["hp0"]
+        self.label, self.level, self.xp, self.gold, self.hp = r["r"], r["lvl"], r["xp"], r["gold"] - win_gold(r), r["hp0"]
         self.streak = start.get("streak", 0)
         self.own = copies(r["me"] + r["bench"], world.price)
         self.other = [u for u in r["me"] if u[0] not in world.price]        # what no shop sells stays where it is
@@ -325,11 +330,11 @@ class Season:
 
     # ---------- a round ----------
 
-    def shop_phase(self, label, won):
-        was, self.phase, self.coming = fought(self.label), strength.phase(label), label
+    def shop_phase(self, label):
+        self.phase, self.coming = strength.phase(label), label
         if label not in self.luck.board:                                    # that game is over: go on with one that is not
             self.luck = self.rnd.choice([d for d in self.others if label in d.board] or [self.luck])
-        self.gold = paid(self.gold, self.streak, was, won) + round(self.luck.extra.get(label, 0))
+        self.gold = paid(self.gold, self.streak, label) + round(self.luck.extra.get(label, 0))
         self.gold = max(0, self.gold)
         self.level, self.xp = experience(self.level, self.xp, shop.FREE_XP)
         keep = self.plan.get("keep", {}).get(label, 0)
@@ -401,7 +406,8 @@ class Season:
         """The fight is over. -> won"""
         won = self.rnd.random() < chance
         self.streak = next_streak(self.streak, won)
-        self.log[-1].update(won=int(won), chance=chance)
+        self.gold += shop.WIN * won
+        self.log[-1].update(won=int(won), chance=chance, gold=self.gold)
         if not won:
             self.hp -= self.w.damage(self.label, self.rnd) if lost is None else lost
         if self.hp <= 0:
@@ -427,10 +433,11 @@ def play(world, starts, plans, fight, seed=19):
             elif fought(label):
                 asked.append((s, d))
         got = fight([(label, s.board_, d.board[label], s.level, d.level[label]) for s, d in asked]) if asked else []
-        won = {id(s): s.after(*x) for (s, _), x in zip(asked, got)}
+        for (s, _), x in zip(asked, got):
+            s.after(*x)
         for s in now:
             if s.place is None and n + 1 < len(world.labels):
-                s.shop_phase(world.labels[n + 1], won.get(id(s), True))
+                s.shop_phase(world.labels[n + 1])
                 by[world.labels[n + 1]].append(s)
             elif s.place is None:
                 s.place = 1
@@ -508,7 +515,7 @@ def kept(games):
     for g in games:
         for r in g["rounds"]:
             if real_round(r["r"]) and known(r):
-                gold[r["r"]].append(r["gold"])
+                gold[r["r"]].append(r["gold"] - win_gold(r))
     out, last = {}, None
     for k in ROUNDS:
         if len(gold[k]) >= ENOUGH:
@@ -527,7 +534,7 @@ def same_choices(game, price, late):
         if u[0] in price and u[1] >= want.get(u[0], [0])[0]:
             want[u[0]] = [min(u[1], 3), whole(u[2])]
     return {"want": want, "fixed": [], "level": {r["r"]: r["lvl"] for r in rs}, "rolls": dict.fromkeys(ROUNDS, 99),
-            "keep": {**late, **{r["r"]: r["gold"] for r in rs}}}
+            "keep": {**late, **{r["r"]: r["gold"] - win_gold(r) for r in rs}}}
 
 
 def normed(counts):

@@ -48,8 +48,16 @@ def plan(want=None, **more):
 
 class Money(unittest.TestCase):
     def test_income(self):
-        self.assertEqual(season.paid(20, 1, True, True), 21 + shop.income(21, 1))
-        self.assertEqual(season.paid(20, 5, False, True), 20 + shop.income(20, 0))         # monsters: no streak gold, no win gold
+        self.assertEqual(season.paid(20, 5, "3-1"), 20 + shop.income(20, 5))               # after monsters the streak pays too
+        self.assertEqual(season.paid(20, 1, "2-2"), 20 + shop.income(20, 1) - 1)           # the base is one lower there
+
+    def test_the_win_is_paid_once_when_the_fight_is_over(self):
+        for won in (0, 1):
+            s = season.Season(world(), start([[UNITS[0], 1, []]], gold=19 + won, won=won), plan(), 1)
+            self.assertEqual(s.gold, 19)                                    # the fight at the start is played again
+            s.note()
+            s.after(won, 5)
+            self.assertEqual((s.gold, s.log[-1]["gold"]), (19 + won, 19 + won))
 
     def test_experience_and_levels(self):
         self.assertEqual(season.experience(4, 8, 2), (5, 0))
@@ -63,8 +71,8 @@ class Money(unittest.TestCase):
         me = [[UNITS[0], 1, []]]
         a, b = round_("2-1", me, gold=10, lvl=4, won=1), round_("2-2", me, gold=5, lvl=4, xp=2 + 4, won=1, rolls=3)
         d = season.Donor({"id": "x", "rounds": [a, b]}, PRICE)
-        due = season.paid(10, 0, True, 1)
-        self.assertEqual(d.extra["2-2"], 5 - due + 3 * shop.ROLL + shop.XP_BUY)
+        due = season.paid(10, 1, "2-2")
+        self.assertEqual(d.extra["2-2"], 5 - 1 - due + 3 * shop.ROLL + shop.XP_BUY)        # 1 of the 5 came with the win at 2-2
 
     def test_items_do_not_come_twice_after_a_dip(self):
         rows = [round_(k, [[UNITS[0], 1, ["DA_Sword"] * n]]) for k, n in (("2-1", 2), ("2-2", 1), ("2-3", 3))]
@@ -114,14 +122,14 @@ class Shop(unittest.TestCase):
         for seed in range(20):
             s = season.Season(world(), start([[u, 2, []] for u in UNITS[-5:]], gold=50), plan(
                 rolls={"2-6": 99}, keep={"2-6": 30}), seed)
-            s.shop_phase("2-6", True)
+            s.shop_phase("2-6")
             self.assertGreaterEqual(s.gold, 30)
             self.assertLess(s.gold, 30 + shop.ROLL + 60)
             self.assertGreater(s.rolls, 0)
 
     def test_no_rolls_unless_the_plan_says_so(self):
         s = season.Season(world(), start([[UNITS[0], 1, []]]), plan(), 1)
-        s.shop_phase("2-6", True)
+        s.shop_phase("2-6")
         self.assertEqual(s.rolls, 0)
 
     def test_a_taken_out_unit_is_not_sold(self):
@@ -187,7 +195,7 @@ class Shop(unittest.TestCase):
     def test_level_is_bought_when_there_is_gold(self):
         for gold, level in ((200, 7), (0, 5)):
             s = season.Season(world(), start([[UNITS[0], 1, []]], gold=gold), plan(level={"2-6": 7}), 1)
-            s.shop_phase("2-6", True)
+            s.shop_phase("2-6")
             self.assertEqual(s.level, level)
 
 
@@ -217,9 +225,9 @@ class Games(unittest.TestCase):
         for seed in range(20):
             s = season.Season(w, start([[UNITS[0], 1, []]]), plan(), seed)
             s.luck = next(d for d in w.donors if d.id == "g1")
-            s.shop_phase("3-3", True)
+            s.shop_phase("3-3")
             self.assertIn(s.luck.id, {f"g{i}" for i in range(6, 12)})
-            s.shop_phase("9-1", True)                                       # nobody got that far: no loot, no error
+            s.shop_phase("9-1")                                       # nobody got that far: no loot, no error
 
     def test_a_lobby_needs_seven_rivals(self):
         self.assertRaises(ValueError, world, 6)
@@ -258,7 +266,7 @@ class Check(unittest.TestCase):
         games = [ends(f"g{i}", on, on, 0, gold=i) for i in range(season.ENOUGH + 1)]                    # 50 at 3-2, 0 to 20 at 3-3
         games[0]["rounds"].append(round_("3-5", on, lvl=9, gold=900))                                   # one player is too few
         got = season.kept(games)
-        self.assertEqual((got["3-2"], got["3-3"], got["3-5"], got["8-7"]), (50, 10, 10, 10))
+        self.assertEqual((got["3-2"], got["3-3"], got["3-5"], got["8-7"]), (49, 9, 9, 9))                # less the 1 of the won fight
         self.assertNotIn("3-1", got)
 
     def test_same_choices(self):
@@ -297,7 +305,7 @@ class NoHindsight(unittest.TestCase):
         me = season.start_of(ends("me", [[a, 1, []]], [[d, 3, []]], 50 * self.FAR), "3-2")
         plan = self.past(*games).plan(me)
         self.assertEqual(plan["want"], {c: [2, ["DA_Bow"]]})
-        self.assertEqual((plan["level"]["3-3"], plan["keep"]["3-3"], plan["keep"]["7-1"]), (7, 10, 33))
+        self.assertEqual((plan["level"]["3-3"], plan["keep"]["3-3"], plan["keep"]["7-1"]), (7, 9, 33))   # 10, 1 of it from the win
         self.assertEqual(plan["fixed"], [])
 
     def test_the_own_game_and_its_lobby_are_never_used(self):

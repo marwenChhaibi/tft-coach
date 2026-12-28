@@ -1,0 +1,689 @@
+"""The store of the rank comparison: Challenger, Grandmaster, Master and Diamond, apart from every other store.
+
+    ... tftlab.ranks plan  [--data /data]               (who is on the list and how many requests are still needed; no network)
+    ... tftlab.ranks list                               (network: the ladder lists, once)
+    ... tftlab.ranks run   [--first 20] [--most N]      (network: recordings until every pair has its players)
+    ... tftlab.ranks count                              (counts only)
+
+What it takes and why is on the page "TFT ranks, what they do differently" (reports, 28 December 2026):
+  - A player's rank is the one on MetaTFT's ladder list when the list was read. Nobody of the world's first 300 and nobody
+    with a game in the Challenger store is taken.
+  - The order inside a rank and server is random. The seed is written down before the first request.
+  - Each pair of ranks gets the same number of players from the same servers, at least three, none above half of the pair.
+    Grandmaster and Master players serve both their pairs wherever the servers allow it.
+  - For each player TAKE recordings, the 5 newest usable ones count. One recording per lobby, over all ranks.
+  - A game whose file names another rank is left out and counted.
+Only counts are shown here. The games are open to nobody yet: lock.games does not know this store.
+
+Every day the Challenger list and its games come first (closed). It stops when a game starts, and goes on later from what it
+has: no page and no recording is asked for twice.
+
+Files: ranks/seed.json, ranks/list.json (names, like the Challenger list), ranks/record.jsonl (no names),
+raw/ranks/<id>.json.gz (as served, with names), lab/ranks.jsonl.gz (hashed names, also those of the lobby). It writes
+nothing else. In particular the lasting record of the Challenger store never hears of it.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import gzip
+import json
+import math
+import random
+import re
+import time
+import urllib.error
+import urllib.parse
+from pathlib import Path
+
+from tftcoach import challengers, day, gate
+
+from . import exam, fights, lobbies, names, patches
+from .patches import utc
+
+TIERS = ("CHALLENGER", "GRANDMASTER", "MASTER", "DIAMOND")
+OTHERS = ("EMERALD", "PLATINUM", "GOLD", "SILVER", "BRONZE", "IRON")
+C, G, M, D = TIERS
+PAIRS = ((C, G, 175, 88), (G, M, 280, 140), (M, D, 340, 170))    # players per rank: wanted, and the floor to open it
+USED = 5                       # games per player that count
+TAKE = 7                       # recordings per player that we fetch: some fall out
+TRIES = 12                     # recordings per player that we ask for at most
+PERIOD = "19.2b"
+FROM, UNTIL = utc(2026, 12, 20), challengers.LAST_COUNT          # its games that ended in this time
+TOP = 300                      # the world's first places belong to the Challenger store
+DEEP = 1000                    # places per server that the site lists
+LIST = "https://api.metatft.com/tft-leaderboard/v2/{server}?offset={offset}&limit=100"
+AGAIN = 100                    # players asked between two full counts
+PRIOR = 8                      # players that the guess of a share weighs as much as
+DAILY = 60                     # seconds that a sign of the daily download counts
+HOURLY = 500                   # requests in any hour, of all jobs together, before this one waits (see pause)
+LAST_HOUR = 82800              # from 23:00 UTC on: the next hours belong to the Challenger list and its games
+FRESH = 30                     # seconds that a look for a running game counts
+
+
+# ---------- files ----------
+
+def _file(data_dir, name):
+    return Path(data_dir) / "ranks" / name
+
+
+def raw_path(data_dir, uid):
+    return Path(data_dir) / "raw" / "ranks" / f"{uid}.json.gz"
+
+
+def _save(path, x):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    if path.suffix == ".gz":
+        with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as f:
+            json.dump(x, f, separators=(",", ":"), ensure_ascii=False)
+    else:
+        tmp.write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _load(path, other=None):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return other
+
+
+def read_list(data_dir):
+    return _load(_file(data_dir, "list.json"))
+
+
+def record(data_dir):
+    try:
+        lines = _file(data_dir, "record.jsonl").read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    out = []
+    for x in lines:
+        try:
+            out.append(json.loads(x))
+        except ValueError:                       # cut short by a crash
+            pass
+    return out
+
+
+class _Everybody:
+    def __contains__(self, _):
+        return True
+
+
+class Quiet(names.Hasher):
+    """The same hash as names.Hasher, but it adds nobody to the list of names."""
+
+    def __init__(self, data_dir):
+        self.salt, self.known = names._salt(data_dir), _Everybody()
+
+
+# ---------- may we ask? ----------
+
+def closed(data_dir, now):
+    """Why no rank download may run now, or ""."""
+    if why := gate.closed(data_dir, now):
+        return why
+    try:
+        if abs(now - (Path(data_dir) / "lab" / "daily-alive").stat().st_mtime) < DAILY:
+            return "the daily download is at work"
+    except FileNotFoundError:
+        pass
+    if challengers.running(data_dir, now):
+        return "the Challenger list job is running"
+    if now % 86400 >= LAST_HOUR:
+        return "the hour before the next Challenger list stays free"
+    events = challengers.read_record(data_dir)
+    if not day.listed(events, now):
+        return "today's Challenger list comes first"
+    listed = max(e["t"] for e in events if e["job"] == "games" and e["what"] == "finish")
+    if not any(e["job"] == "fights" and e["what"] == "finish" and e["why"] == "complete" and e["run"] >= listed for e in events):
+        return "the Challenger games of today's list come first"
+    return ""
+
+
+def playing(data_dir, now, sleep=time.sleep):
+    """Why we must keep quiet for the player of this PC, or "". Only a fresh "no" of the look for a game means free."""
+    p = Path(data_dir) / "game-look"
+    for wait in (12, 0):
+        try:
+            word, age = p.read_text(encoding="utf-8").strip(), now - p.stat().st_mtime
+        except OSError:
+            word, age = "", 0
+        if word == "yes" and age <= FRESH:
+            return "game open"
+        if word == "no" and age <= FRESH:
+            return ""
+        if wait:                                 # caught while it was being written: one more look
+            sleep(wait)
+            now += wait
+    return "no fresh look for a running game"
+
+
+def pause(data_dir, now, most=None):
+    """Seconds until the last hour holds fewer than `most` requests of all jobs together.
+
+    On 28 December 2026 the site answered "too many requests, come back in an hour" after 1,423 requests in an hour, at 60 a
+    minute. The night before, 927 in an hour were fine. Where the limit lies is not known, so we stay well below both.
+    """
+    times = []
+    for f in {gate.log_file(data_dir, now - 3600), gate.log_file(data_dir, now)}:
+        try:
+            lines = f.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            continue
+        found = (re.match(r'\{"t": ([\d.]+)', x) for x in lines)
+        times += [float(m[1]) for m in found if m and float(m[1]) > now - 3600]
+    most = HOURLY if most is None else most
+    return sorted(times)[-most] + 3600 - now if len(times) >= most else 0
+
+
+def asker(data_dir, get, now, sleep, stop, log):
+    """`get` with the rules of the daily download: one wait a day for "too many requests", a refusal ends it for every job."""
+    waits = [0] if gate.limited_today(data_dir, "ranks", now()) else []
+
+    def halted(what):
+        gate.stop(data_dir, what, now())
+        log(f"ranks: STOPPED by MetaTFT ({what}). It stays stopped until someone gives a new go")
+
+    def ask(url):
+        def wait(seconds):
+            if waits:
+                raise challengers.RateLimited(url, seconds)
+            waits.append(seconds)
+            sleep(seconds)
+            if why := stop():
+                raise fights.Halted(why)
+        while True:
+            if why := stop():
+                raise fights.Halted(why)
+            if (left := pause(data_dir, now())) <= 0:
+                break
+            sleep(min(60, left + .01))
+        try:
+            return get(url, sleep=wait)
+        except challengers.RateLimited:
+            halted("too many requests")
+            raise
+        except urllib.error.HTTPError as exc:
+            if exc.code in fights.REFUSED:
+                halted(f"answer {exc.code}")
+            raise
+    return ask
+
+
+def _ends(exc):
+    """Must the run end with this error, whatever the next request would give?"""
+    return isinstance(exc, (fights.Halted, gate.Closed, challengers.RateLimited)) or getattr(exc, "code", None) in fights.REFUSED
+
+
+# ---------- the list ----------
+
+def _taken(data_dir):
+    """The hashed names of the players in the Challenger store."""
+    return {g["player"] for g in fights.read_all(data_dir, "challengers")}
+
+
+def make_list(data_dir, get, now=time.time, sleep=time.sleep):
+    """Read the ladder of every server and keep who may be asked, in random order. get(url, sleep=)."""
+    seed = _load(_file(data_dir, "seed.json"))
+    if not seed:                                 # before the first request, so nobody can choose it by what it gives
+        seed = {"seed": random.SystemRandom().randrange(10 ** 9), "at": now()}
+        _save(_file(data_dir, "seed.json"), seed)
+
+    def page(server, offset):
+        return (get(LIST.format(server=server, offset=offset), sleep=sleep) or {}).get("data") or []
+    top = {r["player_id"] for offset in range(0, TOP, 100) for r in page("global", offset)}
+    who, taken, cells, left = Quiet(data_dir), _taken(data_dir), collections.defaultdict(list), collections.Counter()
+    for server in challengers.REGIONS:
+        for offset in range(0, DEEP, 100):
+            rows, t = page(server, offset), now()
+            for r in rows:
+                tier, _, rest = str(r.get("rating") or "").partition(" ")
+                name = r.get("riot_id") or ""
+                if tier not in TIERS or "#" not in name:
+                    left["another rank or no name"] += 1
+                elif r["player_id"] in top:
+                    left["world's first 300"] += 1
+                elif {who(name), who(name.partition("#")[0])} & taken:
+                    left["in the Challenger store"] += 1
+                else:
+                    division, _, points = rest.partition(" ")
+                    cells[server, tier].append({
+                        "id": r["player_id"], "riot_id": name, "server": server, "tier": tier, "division": division,
+                        "points": int(re.sub(r"\D", "", points) or 0), "place": r.get("rank"), "read": t,
+                        "source": LIST.partition("?")[0].format(server=server)})
+            if len(rows) < 100:
+                break
+    players = []
+    for (server, tier), group in sorted(cells.items()):
+        group.sort(key=lambda p: str(p["id"]))
+        random.Random(f"{seed['seed']} {server} {tier}").shuffle(group)
+        players += group
+    out = {"seed": seed["seed"], "at": now(), "left_out": dict(left), "players": players}
+    _save(_file(data_dir, "list.json"), out)
+    return out
+
+
+# ---------- how many players from which server ----------
+
+def _most(caps, want):
+    """The most players a pair can have with no server above half of them, up to `want`."""
+    return next((t for t in range(want, 0, -1) if sum(min(c, t // 2) for c in caps.values()) >= t), 0)
+
+
+def quotas(avail, share, found, pairs=None):
+    """{(number of the pair, server): players per rank}: the same on both sides.
+
+    avail: {(server, tier): players we can get}, share: how many of the asked have enough recordings, found: players here.
+    Cheapest first, where a player already here or already wanted for the other pair is free, with a push towards more
+    servers that is smaller than the cost of a new player.
+    """
+    pairs = PAIRS if pairs is None else pairs
+    out, held = {}, dict(found)
+    for p, (a, b, want, _) in enumerate(pairs):
+        caps = {s: c for s in {s for s, _ in avail} if (c := min(avail.get((s, a), 0), avail.get((s, b), 0)))}
+        total = _most(caps, want)
+        n = dict.fromkeys(sorted(caps), 0)
+
+        def cost(s):
+            new = [t for t in (a, b) if n[s] >= held.get((s, t), 0)]
+            return sum(1 / max(share.get((s, t), 0), .01) + USED for t in new) + USED * n[s] / total
+        for i in range(total):
+            free = [s for s in n if n[s] < min(caps[s], total // 2)]
+            few = [s for s in free if not n[s]] if i < 3 else []         # at least three servers
+            n[min(few or free, key=cost)] += 1
+        for s, k in n.items():
+            if k:
+                out[p, s] = k
+                for t in (a, b):
+                    held[s, t] = max(held.get((s, t), 0), k)
+    return out
+
+
+def need(quota, pairs=None):
+    """{(server, tier): players}: a player who serves two pairs counts once."""
+    out = {}
+    for (p, s), k in quota.items():
+        for t in (PAIRS if pairs is None else pairs)[p][:2]:
+            out[s, t] = max(out.get((s, t), 0), k)
+    return out
+
+
+def _guess(data_dir):
+    """(server, tier) -> share of the listed players with enough recordings, from the small counts made before."""
+    asked, good = collections.Counter(), collections.Counter()
+    for f in sorted(Path(data_dir).glob("ranks/share-*.json")):
+        for r in _load(f)["asked"]:
+            if r.get("ok"):
+                for k in ((), r["server"], (r["server"], r["tier"])):
+                    asked[k] += 1
+                    good[k] += r["games"] >= USED
+
+    def share(server, tier):
+        x = .5
+        for k in ((), server, (server, tier)):   # each step weighs the step before as PRIOR players
+            x = (good[k] + PRIOR * x) / (asked[k] + PRIOR)
+        return x
+    return share
+
+
+# ---------- what we have ----------
+
+def _tier(word):
+    word = str(word or "").split()
+    return word[0].upper() if word else "UNKNOWN"
+
+
+def _row(raw, uid, player, who):
+    """One lab line of a recording, or None when it is of no use here."""
+    if not isinstance(raw, dict) or fights.private(raw):
+        return None
+    row = fights.compact(raw, "ranks", who, uid)
+    return row and {**row, "who": player["id"], "server": player["server"], "tier": player["tier"],
+                    "named": raw.get("summoner_tier") or "Unknown", "lobby": sorted({who(n) for n in exam.lobby(raw) if n})}
+
+
+def _why_not(g, taken=()):
+    named = _tier(g["named"])
+    stamp = patches.stamp(g["set"], g["ended"])
+    if g["player"] in taken:
+        return "player is in the Challenger store"
+    if named != g["tier"] and named in TIERS + OTHERS:
+        return "file names another rank"
+    if not FROM <= g["ended"] < UNTIL or stamp["period"] != PERIOD or stamp["uncertain"]:
+        return "outside the time or patch"
+    return ""
+
+
+def _usable(rows, taken, want=USED):
+    left, good = collections.Counter(), []
+    for g in rows:
+        if why := _why_not(g, taken):
+            left[why] += 1
+        else:
+            good.append(g)
+    lobby = lobbies.same(good, {g["id"]: set(g["lobby"]) for g in good})
+    first, out = {}, collections.defaultdict(list)
+    for g in sorted(good, key=lambda g: g["id"]):
+        if first.setdefault(lobby[g["id"]], g["id"]) == g["id"]:
+            out[g["who"]].append(g)
+        else:
+            left["same lobby as another one"] += 1
+    return {p: sorted(v, key=lambda g: (-g["ended"], g["id"]))[:want] for p, v in out.items()}, dict(left)
+
+
+def usable(data_dir, want=USED):
+    """({player: the newest `want` games that count}, {why a game was left out: how many}). For counts, not for a look."""
+    return _usable(fights.read_all(data_dir, "ranks"), _taken(data_dir), want)
+
+
+def _full(games):
+    """{(server, tier): players with enough games}"""
+    return collections.Counter((v[0]["server"], v[0]["tier"]) for v in games.values() if len(v) >= USED)
+
+
+def count(data_dir):
+    rows, taken = fights.read_all(data_dir, "ranks"), _taken(data_dir)
+    games, left = _usable(rows, taken)
+    asked = [e for e in record(data_dir) if e["what"] == "asked"]
+    full = _full(games)
+    n = quotas(full, dict.fromkeys(full, 1), full)
+    pairs = [{"ranks": [a, b], "wanted": want, "floor": floor, "players": sum(k for (q, _), k in n.items() if q == p),
+              "servers": {s: k for (q, s), k in sorted(n.items()) if q == p}} for p, (a, b, want, floor) in enumerate(PAIRS)]
+    ranks = {}
+    for t in TIERS:
+        mine = [e for e in asked if e["tier"] == t]
+        ranks[t] = {"asked": len(mine), "recorded": sum(e["games"] > 0 for e in mine),
+                    "enough recordings": sum(e["games"] >= USED for e in mine),
+                    "players": sum(k for (_, x), k in full.items() if x == t),
+                    "games": sum(len(v) for v in games.values() if v[0]["tier"] == t and len(v) >= USED),
+                    "servers": {s: k for (s, x), k in sorted(full.items()) if x == t}}
+    differ = {}
+    for s in sorted({g["server"] for g in rows}):
+        mine = [g for g in rows if g["server"] == s]
+        differ[s] = [sum(_why_not(g) == "file names another rank" for g in mine), len(mine)]
+    return {"pairs": pairs, "ranks": ranks, "left_out": left, "files that name another rank": differ,
+            "unknown": sum(_tier(g["named"]) not in TIERS + OTHERS for v in games.values() for g in v),
+            "serve both pairs": {b: sum(min(k, n.get((p + 1, s), 0)) for (q, s), k in n.items() if q == p)
+                                 for p, (_, b, _, _) in enumerate(PAIRS[:-1])}}
+
+
+def say(c):
+    out = []
+    for p in c["pairs"]:
+        out.append(f"{p['ranks'][0].title()} - {p['ranks'][1].title()}: {p['players']} of {p['wanted']} players per rank "
+                   f"(not opened below {p['floor']}); " + ", ".join(f"{s} {k}" for s, k in p["servers"].items()))
+    for t, r in c["ranks"].items():
+        out.append(f"{t.title()}: asked {r['asked']}, any recording {r['recorded']}, {USED} or more {r['enough recordings']}, "
+                   f"players that count {r['players']} with {r['games']} games")
+    out.append("left out: " + (", ".join(f"{k} {v}" for k, v in sorted(c["left_out"].items())) or "nothing"))
+    out.append("files that name another rank: " + ", ".join(f"{s} {a}/{b}" for s, (a, b) in c["files that name another rank"].items()))
+    out.append(f"games whose file names no rank: {c['unknown']}; players in both pairs: "
+               + ", ".join(f"{t.title()} {k}" for t, k in c["serve both pairs"].items()))
+    return out
+
+
+# ---------- the download ----------
+
+class _State:
+    """Who was asked, who is next, and how many are still missing."""
+
+    def __init__(self, data_dir):
+        self.d, self.rows, self.events = data_dir, fights.read_all(data_dir, "ranks"), record(data_dir)
+        self.taken, self.who, self.guess = _taken(data_dir), Quiet(data_dir), _guess(data_dir)
+        listed = read_list(data_dir)
+        self.seed, self.players = listed["seed"], {p["id"]: p for p in listed["players"]}
+        self.asked = {e["id"]: e for e in self.events if e["what"] == "asked"}
+        self.queue = collections.defaultdict(list)
+        for p in listed["players"]:
+            if p["id"] not in self.asked:
+                self.queue[p["server"], p["tier"]].append(p)
+        self.seen = {e["id"] for e in self.events if e["what"] in ("got", "useless", "failed")}
+        self.recount()
+
+    def recount(self):
+        self.found = _full(_usable(self.rows, self.taken)[0])
+        asked = collections.Counter((e["server"], e["tier"]) for e in self.asked.values())
+        self.share, avail = {}, {}
+        for c in {*self.queue, *asked}:
+            self.share[c] = (self.found[c] + PRIOR * self.guess(*c)) / (asked[c] + PRIOR)
+            avail[c] = self.found[c] + math.ceil(len(self.queue[c]) * self.share[c])
+        here = quotas(self.found, self.share, self.found)            # enough already? then nothing more is asked for
+        done = all(sum(k for (q, _), k in here.items() if q == p) >= x[2] for p, x in enumerate(PAIRS))
+        self.quota = here if done else quotas(avail, self.share, self.found)
+        self.missing = {c: k - self.found[c] for c, k in need(self.quota).items() if k > self.found[c] and self.queue[c]}
+
+    def next(self, first):
+        """The next player to ask, or None: a random cell, one that needs more questions more often."""
+        cells = self.missing
+        if first:
+            n = collections.Counter(e["tier"] for e in self.asked.values())
+            short = [t for t in TIERS if n[t] < first and any(q for (_, x), q in self.queue.items() if x == t)]
+            if not short:
+                return None
+            t = min(short, key=lambda t: n[t])
+            cells = {c: k for c, k in self.missing.items() if c[1] == t} or {c: len(q) for c, q in self.queue.items() if c[1] == t}
+        cells = {c: k / self.share[c] for c, k in sorted(cells.items()) if self.queue[c]}
+        if not cells:
+            return None
+        rng = random.Random(f"{self.seed} draw {len(self.asked)}")
+        return self.queue[rng.choices(list(cells), list(cells.values()))[0]].pop(0)
+
+
+def plan(data_dir):
+    """What a run would still ask for, without asking: {"requests", "pairs", "cells"}."""
+    s = _State(data_dir)
+    cells = {c: [k, math.ceil(k / s.share[c])] for c, k in sorted(s.missing.items())}
+    return {"requests": sum(ask + k * TAKE for k, ask in cells.values()),
+            "pages": sum(ask for _, ask in cells.values()), "recordings": sum(k * TAKE for k, _ in cells.values()),
+            "pairs": [{"ranks": [a, b], "wanted": want, "floor": floor, "players": sum(k for (q, _), k in s.quota.items() if q == p),
+                       "servers": {x: k for (q, x), k in sorted(s.quota.items()) if q == p}}
+                      for p, (a, b, want, floor) in enumerate(PAIRS)],
+            "cells": {f"{a} {b}": v for (a, b), v in cells.items()}}
+
+
+def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=None, most=None, stop=lambda: ""):
+    """Ask until every pair has its players, or until `first` players of each rank were asked, or `most` requests were sent.
+    Returns the number of new recordings, or None when it did not start."""
+    if why := closed(data_dir, now()) or stop():
+        log(f"ranks: not now, {why}")
+        return None
+    sent = [0]
+
+    def halt():
+        return stop() or (f"{most} requests sent" if most and sent[0] >= most else "")
+    get = get or challengers.through(data_dir, "ranks", now, halt)
+    ask_ = asker(data_dir, get, now, sleep, halt, log)
+
+    def ask(url, **_):
+        out = ask_(url)
+        sent[0] += 1
+        return out
+    started, new, fails = now(), 0, 0
+
+    def note(what, **more):
+        p = _file(data_dir, "record.jsonl")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": now(), "run": started, "what": what, **more}) + "\n")
+
+    def failed(exc, uid, what):
+        nonlocal fails
+        note(what, id=uid, code=getattr(exc, "code", None))
+        log(f"  {uid}: failed ({type(exc).__name__} {getattr(exc, 'code', '')})")
+        fails += 1
+        if fails >= fights.MAX_FAILS:
+            raise fights.Halted(f"{fails} failures in a row")
+
+    def may():
+        """Wait for a short sign of the daily job; anything else that closes the door ends the run."""
+        for _ in range(DAILY // 5 + 2):
+            why = stop() or closed(data_dir, now())
+            if why != "the daily download is at work":
+                break
+            sleep(5)
+        if why:
+            raise fights.Halted(why)
+
+    def take(p, files):
+        """The recordings of one player, newest first, until TAKE are good or USED can't be reached any more."""
+        nonlocal new, fails
+        good = [g for g in s.rows if g["who"] == p["id"] and not _why_not(g, s.taken)]
+        n, files = len(good), files[:TRIES]
+        for i, (uid, url) in enumerate(files):
+            if n >= TAKE or n + len(files) - i < USED:
+                break
+            if uid in s.seen:
+                continue
+            if fights.raw_path(data_dir, uid).exists():              # the Challenger store has this very recording
+                note("useless", id=uid, why="in the Challenger store")
+                s.seen.add(uid)
+                break
+            try:
+                raw = ask(url)
+            except Exception as exc:             # one bad file must not end the run
+                if _ends(exc):
+                    raise
+                s.seen.add(uid)
+                failed(exc, uid, "failed")
+                continue
+            fails = 0
+            s.seen.add(uid)
+            row = _row(raw, uid, p, s.who)
+            if row is None:
+                note("useless", id=uid, why="private, not ranked or too short")
+                continue
+            _save(raw_path(data_dir, uid), raw)
+            note("got", id=uid, who=p["id"])
+            s.rows.append(row)
+            new += 1
+            n += not _why_not(row, s.taken)
+        note("done", id=p["id"], good=n)
+        return n >= USED
+
+    def page(p):
+        """Ask for the player's page: the recordings in our time, newest first."""
+        nonlocal fails
+        name, _, tag = p["riot_id"].partition("#")
+        try:
+            prof = ask(challengers.PROFILE.format(region=challengers.REGIONS[p["server"]], name=urllib.parse.quote(name, safe=""),
+                                                  tag=urllib.parse.quote(tag, safe="")))
+            fails = 0
+        except urllib.error.HTTPError as exc:
+            if exc.code not in fights.GONE:
+                raise
+            prof = None                          # renamed or gone: an answer, with no recordings
+        prof = prof if isinstance(prof, dict) else {}
+        files = sorted(((m["created_timestamp"], m["uuid"], m["match_data_url"]) for m in prof.get("app_matches") or []
+                        if m.get("match_data_url") and FROM * 1000 <= (m.get("created_timestamp") or 0) < UNTIL * 1000
+                        and re.fullmatch(r"[\w-]+", str(m.get("uuid")))), reverse=True)
+        e = {"id": p["id"], "server": p["server"], "tier": p["tier"], "games": len(files), "listed": p["read"],
+             "page": _tier((prof.get("ranked") or {}).get("rating_text")),
+             "files": [[uid, url] for _, uid, url in files[:TRIES]] if len(files) >= USED else []}
+        note("asked", **e)
+        s.asked[p["id"]] = e
+        return e["files"]
+
+    why, s = "complete", None
+    note("start", first=first)
+    try:
+        if not read_list(data_dir):
+            got = make_list(data_dir, ask, now, sleep)
+            log(f"ranks: {len(got['players'])} players on the list, left out: {got['left_out']}")
+        s = _State(data_dir)
+        here = {g["id"] for g in s.rows}
+        for e in s.events:                       # a run that broke off had kept files it had no line for yet
+            if e["what"] == "got" and e["id"] not in here and e["who"] in s.players:
+                with gzip.open(raw_path(data_dir, e["id"]), "rt", encoding="utf-8") as f:
+                    s.rows.append(_row(json.load(f), e["id"], s.players[e["who"]], s.who))
+        done = {e["id"] for e in s.events if e["what"] == "done"}
+        for e in list(s.asked.values()):         # and a player it was in the middle of
+            if e["files"] and e["id"] not in done and e["id"] in s.players:
+                may()
+                take(s.players[e["id"]], e["files"])
+        s.recount()
+        since = 0
+        while True:
+            p = s.next(first)
+            if p is None:
+                if not since or first:
+                    break
+                s.recount()                      # by the full count: is it really enough?
+                since = 0
+                continue
+            may()
+            since += 1
+            cell = (p["server"], p["tier"])
+            try:
+                files = page(p)
+            except Exception as exc:
+                if _ends(exc):
+                    raise
+                failed(exc, p["id"], "page failed")
+                continue
+            if files and take(p, files) and cell in s.missing:
+                s.missing[cell] -= 1
+                if not s.missing[cell]:
+                    del s.missing[cell]
+            if since >= AGAIN:
+                fights.write(data_dir, "ranks", s.rows)
+                s.recount()
+                since = 0
+                log(f"ranks: {len(s.asked)} players asked, {sum(s.found.values())} count, {len(s.rows)} recordings, {sent[0]} requests")
+        short = [f"{a.title()}-{b.title()}" for i, (a, b, want, _) in enumerate(PAIRS)
+                 if sum(k for (q, _), k in s.quota.items() if q == i) < want]
+        if short and not first:
+            why = "nobody left to ask for " + ", ".join(short)
+        elif first:
+            why = f"the first {first} players of each rank"
+    except Exception as exc:
+        if not (_ends(exc) or isinstance(exc, (OSError, urllib.error.HTTPError))):
+            note("finish", why=type(exc).__name__, new=new, requests=sent[0])
+            raise
+        why = str(exc) or type(exc).__name__
+    finally:
+        if s and s.rows:
+            fights.write(data_dir, "ranks", s.rows)
+    note("finish", why=why, new=new, requests=sent[0])
+    log(f"ranks: {new} new recordings, {sent[0]} requests answered, ended: {why}")
+    return new
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("what", choices=("list", "plan", "run", "count"))
+    ap.add_argument("--data", default="/data")
+    ap.add_argument("--first", type=int)
+    ap.add_argument("--most", type=int)
+    a = ap.parse_args()
+
+    def stop():
+        return playing(a.data, time.time())
+    if a.what == "run":
+        run(a.data, first=a.first, most=a.most, stop=stop)
+    elif a.what == "list":
+        if why := closed(a.data, time.time()) or stop():
+            print(f"ranks: not now, {why}")
+            return
+        ask = asker(a.data, challengers.through(a.data, "ranks", time.time, stop), time.time, time.sleep, stop, print)
+        got = make_list(a.data, lambda url, sleep: ask(url))
+        n = collections.Counter((p["server"], p["tier"]) for p in got["players"])
+        for s in challengers.REGIONS:
+            print(s, [n[s, t] for t in TIERS])
+        print("left out:", got["left_out"])
+    elif a.what == "plan":
+        p = plan(a.data)
+        for x in p["pairs"]:
+            print(f"{x['ranks'][0].title()} - {x['ranks'][1].title()}: {x['players']} of {x['wanted']} players per rank;",
+                  ", ".join(f"{s} {k}" for s, k in x["servers"].items()))
+        for c, (k, ask) in p["cells"].items():
+            print(f"  {c}: {k} players, about {ask} to ask")
+        print(f"requests still needed: about {p['requests']} ({p['pages']} player pages, {p['recordings']} recordings)")
+    else:
+        print("\n".join(say(count(a.data))))
+
+
+if __name__ == "__main__":
+    main()

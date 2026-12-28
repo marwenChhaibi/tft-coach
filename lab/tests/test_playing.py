@@ -49,6 +49,9 @@ class IdleRunner(unittest.TestCase):
     @unittest.skipUnless(SCRIPTS.exists(), "the repository is not mounted")
     def test_the_chain_starts_it_and_keeps_the_image_new(self):
         self.assertIn(r"\scripts\lab.vbs", (SCRIPTS / "refresh.vbs").read_text())
+        # waited for: the daily job right after it opens a lab container, and the image is not built beside one
+        step = [x for x in (SCRIPTS / "refresh.vbs").read_text().splitlines() if x.startswith("sh.Run") and "lab.vbs" in x]
+        self.assertTrue(step[0].endswith(", 0, True"), step)
         text = (SCRIPTS / "lab.vbs").read_text()
         self.assertIn(r"\scripts\idle.ps1", text)
         self.assertIn("log -1 --format=%H -- lab tftcoach", text)

@@ -93,6 +93,14 @@ def people(data):
         stages = fights._json(g.get("stage_data"))
         for s in stages if isinstance(stages, list) else []:
             strangers |= set((s.get("roster") or {}).get("player_status") or {})
+    listed = data / "ranks" / "list.json"             # the ladder lists of the rank comparison
+    if listed.exists():
+        have = {p.name for p in (data / "raw" / "ranks").glob("*.json.gz")}
+        players = json.loads(listed.read_text(encoding="utf-8"))["players"]
+        ids |= {p["riot_id"] for p in players}
+        if have:
+            got = {json.loads(x).get("who") for x in (data / "ranks" / "record.jsonl").read_text(encoding="utf-8").splitlines()}
+            strangers |= {p["riot_id"].partition("#")[0] for p in players if p["id"] in got}
     followed.discard(None)
     return followed, strangers - followed, ids, puuids - {None, "", "BOT"}
 

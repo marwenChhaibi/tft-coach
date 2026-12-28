@@ -157,8 +157,9 @@ If Date >= DateSerial(2026, 12, 30) And fso.FolderExists(repo & "\data\lab") And
     End If
 End If
 
-' The lab: its image follows the last lab commit, and waiting heavy runs get their one door, idle.ps1. Not waited for.
-sh.Run "wscript.exe //B """ & repo & "\scripts\lab.vbs""", 0, False
+' The lab: its image follows the last lab commit, and waiting heavy runs get their one door, idle.ps1. Waited for (a build
+' takes seconds): the daily job below opens a lab container, and no image is built beside one.
+sh.Run "wscript.exe //B """ & repo & "\scripts\lab.vbs""", 0, True
 
 ' Once after each list until 5 January, then retries until 10 January: the recordings of the challenger games L6
 ' listed, for the lab. Last, so no MetaTFT step above is still running; not waited for.

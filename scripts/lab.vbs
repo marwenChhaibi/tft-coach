@@ -1,5 +1,6 @@
 ' tft-coach lab: keeps the tft-lab image on the last lab commit, and starts the heavy runs that are waiting.
-' Started hidden by refresh.vbs, never waited for, never while a game is open.
+' Started hidden by refresh.vbs, which waits for it (daily.vbs comes next and its container would block the build).
+' Never while a game is open.
 '
 ' 1. The image. It carries the commit it was built from as a label. When lab\ or tftcoach\ has a newer commit, it is built
 '    again from that commit, so work that is not committed yet never gets in. Log: data\lab\image-last.log.

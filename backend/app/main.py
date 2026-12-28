@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 
 from tftcoach.plan import _rule as plan_rule
 
-from . import after_game, card, pregame, two_habits
+from . import after_game, card, pregame, review, two_habits
 from .icons import asset_path
 from .state import Holder, Paths, set_label
 
@@ -166,6 +166,14 @@ def create_app(holder: Holder | None = None, watch=True, notes=None):
         d = st(request).game_lobby(match_id)
         if d is None:
             raise HTTPException(404, f"no lobby boards for game {match_id}")
+        return d
+
+    @app.get("/api/games/{match_id}/review")
+    def game_review(request: Request, match_id: str):
+        """The rules next to what you did. On this PC only: it shows the notes after a game."""
+        d = noting(request, lambda s: review.view(s, notes, match_id))
+        if d is None:
+            raise HTTPException(404, f"no review for game {match_id}")
         return d
 
     @app.get("/api/assets/{kind}/{name}")

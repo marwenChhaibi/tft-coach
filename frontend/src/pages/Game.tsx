@@ -5,6 +5,7 @@ import type { GameDetail, Round } from "../api/types";
 import { normalizeGameLobby } from "../api/lobby";
 import { SnapTable } from "./Lobby";
 import { TempoCard } from "./Tempo";
+import { GameReview } from "../components/GameReview";
 import { ColumnChart } from "../charts/ColumnChart";
 import { LineChart } from "../charts/LineChart";
 import { Banner, Card, DataTable, Empty, IconName, ItemRow, Loading, PlaceBadge, StatTile, TraitChips, UnitAvatar, ErrorBox } from "../components/ui";
@@ -71,6 +72,7 @@ export function GameView({ g }: { g: GameDetail }) {
             : <Empty>No debrief for this game. Run the coach's debrief to add one.</Empty>}
         </Card>
       </div>
+      <GameReview id={g.match_id} />
       <Card title="Final board" sub={`${finalBoard.length} units at ${last?.round ?? "the end"}`}>
         {finalBoard.length ? (
           <ul className="board">

@@ -5,7 +5,7 @@ import type {
   AfterGame, Advice, BoardUnit, Challengers, CompStat, Finding, GameDetail, GameRow, GameTempo, ItemStat,
   MetaUnit, NamedStat, Profile, Ref, Round, RoundAvg,
   SetInfo, Summary,
-  Tempo, Trait, PregamePage, TwoHabits, UnitStat,
+  Tempo, Trait, GameReviewPage, PregamePage, TwoHabits, UnitStat,
 } from "../api/types";
 import { RAW_GAMES } from "./raw";
 import { AUGMENTS, ITEMS, SET18_UNITS, SET19_UNITS, type PoolUnit } from "./pools";
@@ -546,6 +546,19 @@ export function meta(set: string | null): Record<string, any> {
     openers: openers.sort((a, b) => a.avg_place - b.avg_place), starters, comps: metaComps, items: metaItems,
   };
 }
+const REVIEW: GameReviewPage = {
+  in_game: false, tapped: true, cells: true, patch: "19.2b", rules_patch: "19.2b",
+  lines: [
+    { kind: "augment", name: "Sample augment", at: "2-1", rule: "Sample rule one.", asks: "Two units in front.",
+      question: "Were there exactly two units in row 1?", label: "Arithmetic", checked: "Cannot", did: "Exactly two units in row 1 in 7 of 17 fights.", seen: true },
+    { kind: "augment", name: "Sample unwritten", at: "3-2", rule: null, asks: null, question: null, label: null, checked: null, did: "No rule written.", seen: false },
+    { kind: "encounter", name: "Sample encounter", at: null, rule: "Sample rule two.", asks: null,
+      question: "Did you use the reroll?", label: "Opinion", checked: "Cannot", did: "Only you know.", seen: false },
+    { kind: "placement", name: "Sample unit", at: null, rule: "Sample rule three.", asks: "Empty hexes around it.",
+      question: "Did it have a neighbour?", label: "Arithmetic", checked: "No, but we can", did: "It had a neighbour in 0 of 8 fights.", seen: true },
+  ],
+};
+
 // ---- Round 4: /api/lobby and /api/games/{id}/lobby (generated, in tftcoach/lobby.py's shape) ----
 const LOBBY_CARRIES = [...META_CARRIES, "Kaisa", "Vayne", "Senna", "Jax", "Lucian", "Malzahar"];
 const LOBBY_STAGES = ["3-2", "4-1", "4-5"];
@@ -655,6 +668,7 @@ export function route(url: string): unknown {
   const set = u.searchParams.get("set");
   const limit = u.searchParams.get("limit");
   const p = u.pathname.replace(/\/+$/, "");
+  if (/^\/api\/games\/.+\/review$/.test(p)) return REVIEW;
   const lm = p.match(/^\/api\/games\/(.+)\/lobby$/);
   if (lm) return gameLobby(decodeURIComponent(lm[1])) ?? undefined;
   const m = p.match(/^\/api\/games\/(.+)$/);

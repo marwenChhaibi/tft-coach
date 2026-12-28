@@ -152,6 +152,22 @@ export interface AfterGame {
   augments: string[];
 }
 
+/** One rule next to what you did. `did` null = nothing to check; `seen` false = "not seen", "only you know", ... */
+export interface GameReviewLine {
+  kind: "augment" | "encounter" | "placement";
+  name: string;
+  at: string | null;
+  rule: string | null; asks: string | null; question: string | null; label: string | null; checked: string | null;
+  did: string | null;
+  seen: boolean;
+}
+/** /api/games/{id}/review. */
+export interface GameReviewPage {
+  in_game: boolean; tapped: boolean; cells: boolean;
+  patch: string | null; rules_patch: string | null;
+  lines: GameReviewLine[];
+}
+
 interface PlaceSplit { yes: { n: number; place: number | null }; no: { n: number; place: number | null } }
 
 /** /api/tempo: your level and gold timing next to challenger recordings. */

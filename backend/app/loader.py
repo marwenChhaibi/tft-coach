@@ -98,8 +98,21 @@ def _eog_board(g):
     return out or None
 
 
+def _own_cells(g):
+    """{round: [{unit, stars, items, loc}]}: your own board at the start of the fight, the first record of each round."""
+    out = {}
+    for stage in g.get("stage_data") or []:
+        label = ((stage.get("match_info") or {}).get("round_type") or {}).get("stage")
+        board = (stage.get("matchup_boards") or {}).get("player_board")
+        if label and label not in out and isinstance(board, list) and board:
+            out[label] = [{"unit": u["unit"], "stars": metatft._int(u.get("tier"), 1), "loc": u.get("loc"),
+                           "items": [i for i in u.get("items") or [] if i]}
+                          for u in board if isinstance(u, dict) and u.get("unit")]
+    return out
+
+
 def load_metatft(path, queues=(metatft.RANKED,)):
-    """metatft.load, plus t['final_board'] from the end-of-game board."""
+    """metatft.load, plus t['final_board'] from the end-of-game board and t['cells'] (own boards, never a rival's)."""
     root = Path(path)
     if not root.is_dir():
         raise FileNotFoundError(f"MetaTFT game store not found at {root}")
@@ -117,6 +130,7 @@ def load_metatft(path, queues=(metatft.RANKED,)):
         if t is None:
             continue
         t["final_board"] = _eog_board(g)
+        t["cells"] = _own_cells(g)
         key = t["match_id"]
         if key not in best or len(t["rounds"]) > len(best[key]["rounds"]):
             best[key] = t

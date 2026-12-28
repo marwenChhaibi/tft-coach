@@ -47,6 +47,9 @@ from . import season, shop, stage1, strength
 # ends: rivals also play the round they went out in (`world` below)
 # hurt: a defeat costs what recorded players lost in defeats that looked as likely, and rivals carry health and go out when their own
 #       fights have used it up. Off: a random recorded loss, and rivals go out when their players did
+# climb: going for three stars of a unit that costs up to 3 is a plan of its own (`Climbs` below). Nothing in it is set by hand
+# danger: in stage 4 with this much health or less, a round is copied only from players who had no more than that either
+# empty: in those rounds no limit on the rolls but the copied gold
 # debt: False: never roll with gold it does not have. Version 1 could go a few gold below 0 (37 of 458 trial games)
 # apart: a game that ended within the hour of the one played teaches nothing in it and sends no rival: it may be the same lobby
 VERSIONS = {
@@ -59,6 +62,12 @@ VERSIONS[2] = {**VERSIONS[1], "change": "fight chances corrected, looks 5 rounds
                "ahead": 5, "sure": .68, "edge": .148, "debt": False, "apart": True, "ends": True}
 VERSIONS[3] = {**VERSIONS[2], "change": "fights decide the health lost, rivals carry health, knows how far its best cheap unit is from three stars, fight corrections from whole boards",
                "hurt": True, "stay": 2, "sure": .91, "edge": .297}
+VERSIONS[4] = {**VERSIONS[3], "change": "goes for three stars of a cheap unit, buys every copy and gives up as often as recorded players did; "
+                                      "copies only players who did the same, and without such a unit only players without one",
+               "climb": True}
+VERSIONS[5] = {**VERSIONS[4], "change": "at 20 health or less in stage 4 it copies only players who had no more than that, and rolls until the copied "
+                                      "gold is left",
+               "danger": 20, "empty": True}
 
 # The four decisions a later bot can take over. A switch ("swap" in the plan) hands one of them back to the copy bot, so that
 # what each one is worth can be measured: the methods named here are then the copy bot's own, whatever the later bot does.
@@ -75,6 +84,48 @@ def most_copies(own, price):
     return max((n for u, n in own.items() if price.get(u, 9) <= 3), default=0)
 
 
+def climbing(own, price, least=5):
+    """What the unit costs that is nearest to three stars, from `least` copies on. 0: none."""
+    return max(((n, price[u]) for u, n in own.items() if price.get(u, 9) <= 3 and least <= n < 9), default=(0, 0))[1]
+
+
+class Climbs:
+    """How recorded players went for three stars of a unit that costs up to 3, by stage, cost and copies held.
+    `take`: the part they bought of the copies the shops should have shown them. Not the part that ended with nine: who tried and
+    failed also went for it. From four copies on, only of those who kept what they had.
+    `quits`: how often they had fewer copies one round later: they gave up."""
+    FEW = 20
+
+    def __init__(self, games, price):
+        n = collections.defaultdict(lambda: [0, 0, 0, 0])
+        for g in games:
+            rs = [r for r in g["rounds"] if season.real_round(r["r"]) and season.known(r)]
+            held = [season.copies(r["me"] + r["bench"], price) for r in rs]
+            for had, has, r in zip(held, held[1:], rs[1:]):
+                for u, k in had.items():
+                    c = price.get(u, 9)
+                    if c <= 3 <= k < 9:
+                        shown = min(9 - k, shop.SLOTS * (r["rolls"] + 1) * shop.slot(int(r["lvl"]), c, k))
+                        less = has[u] < k
+                        kept = k == 3 or not less
+                        for key in ((r["r"][0], c, min(k, 6)), (c, min(k, 6))):
+                            for i, x in enumerate((1, max(0, has[u] - k), shown * kept, less)):
+                                n[key][i] += x
+        self.part = {k: (rows, got / shown if shown else 0, less / rows) for k, (rows, got, shown, less) in n.items()}
+
+    def at(self, label, cost, copies):
+        """A stage with too few such spots takes all stages together."""
+        key = cost, min(copies, 6)
+        here = self.part.get((label[0], *key), (0, 0, 0))
+        return here if here[0] >= self.FEW else self.part.get(key, (0, 0, 0))
+
+    def take(self, label, cost, copies):
+        return self.at(label, cost, copies)[1]
+
+    def quits(self, label, cost, copies):
+        return self.at(label, cost, copies)[2]
+
+
 def step(level, xp):
     """Level plus the part of the experience to the next one."""
     need = shop.level_price(level, 0, level + 1)[0] if level < 10 else 0
@@ -89,6 +140,7 @@ class Teacher:
         self.scale = np.array((*settings["scale"], *([settings["stay"]] if settings.get("stay") else [])))
         self.place = {g["id"]: g["place"] for g in games if g["place"]}
         self.ended = {g["id"]: g["ended"] for g in games}
+        self.climbs = Climbs(games, price) if settings.get("climb") else None
         spots, boards = collections.defaultdict(list), collections.defaultdict(list)
         for g in games:
             rs = [r for r in g["rounds"] if season.real_round(r["r"]) and season.known(r)]
@@ -124,7 +176,16 @@ class Teacher:
         now = (step(level, xp), gold, have, r["hp0"], streak)
         if self.set.get("stay"):
             now += (most_copies(season.copies(before["me"] + before["bench"], self.price), self.price),)
-        return now, {"buys": buys, "up": max(0, r["lvl"] - level) if buys else 0, "rolls": r["rolls"], "keep": left, "spare": spare}
+        did = {"buys": buys, "up": max(0, r["lvl"] - level) if buys else 0, "rolls": r["rolls"], "keep": left, "spare": spare}
+        if self.climbs:
+            did["climb"] = climbing(season.copies(before["me"] + before["bench"], self.price), self.price)
+        if self.set.get("danger"):
+            did["low"] = self.low(r["r"], r["hp0"])
+        return now, did
+
+    def low(self, label, health):
+        """In stage 4 and nearly out: such players spend what they saved and empty the bench."""
+        return label[0] == "4" and health <= self.set["danger"]
 
     def closed(self, start):
         """The games that may teach nothing in this one: itself and, with `apart`, whatever may be its lobby seen by another."""
@@ -145,12 +206,22 @@ class Teacher:
         good = [k for k in table if k <= label and len(table[k][0]) >= season.ENOUGH]
         return table[max(good, default=min(table))]
 
-    def money(self, label, now, closed, rnd):
-        """One of the most similar spots, drawn at random. Never one of the `closed` games."""
+    def money(self, label, now, closed, rnd, climb=0):
+        """One of the most similar spots, drawn at random. Never one of the `closed` games. `climb`: what the unit costs that goes
+        for three stars; then only from players with such a unit, if there are enough of them: of that cost, or else of any.
+        0: no unit does, and then only from players without one, who had no reason to stay on a low level."""
         ids, x, did = self.round(self.spots, label)
         far = ((x - np.array(now) / self.scale) ** 2).sum(1)
-        order = [i for i in np.argsort(far, kind="stable") if ids[i] not in closed][:self.set["near"]]
-        return did[rnd.choice(order)]
+        order = [i for i in np.argsort(far, kind="stable") if ids[i] not in closed]
+        if self.set.get("danger") and self.low(label, now[3]):
+            some = [i for i in order if did[i]["low"]]
+            order = some if len(some) >= self.set["near"] else order
+        if self.climbs:
+            for some in ([i for i in order if did[i]["climb"] == climb], [i for i in order if did[i]["climb"]] if climb else []):
+                if len(some) >= self.set["near"]:
+                    order = some
+                    break
+        return did[rnd.choice(order[:self.set["near"]])]
 
     def wants(self, label, held, closed):
         """-> {unit: (part of the similar games with it on the board later, part with three stars)}"""
@@ -168,7 +239,7 @@ class CopyBot(season.Season):
     def __init__(self, world, start, plan, seed):
         super().__init__(world, start, {"want": {}, "level": {}, "rolls": {}}, seed)
         self.teach, self.likes, self.most = plan["teacher"], {}, 0
-        self.closed = self.teach.closed(start)
+        self.closed, self.drawn, self.left = self.teach.closed(start), {}, set()
         for part in plan.get("swap", ()):
             for name in PARTS[part]:
                 setattr(self, name, types.MethodType(getattr(CopyBot, name), self))
@@ -202,14 +273,39 @@ class CopyBot(season.Season):
             if c and like >= self.teach.set["buy"] and u not in self.w.regular[c] and u not in self.unlocked[c]:
                 self.unlocked[c].append(u)
 
+    def goes(self, unit):
+        """Is it taking this unit to three stars? Two draws for a unit in a game: one for its fourth copy, one for going on."""
+        n, c = self.own[unit], self.w.price.get(unit, 9)
+        if not self.teach.climbs or c > 3 or not 3 <= n < 9:
+            return False
+        if unit in self.left:
+            return False
+        if unit not in self.drawn:
+            self.drawn[unit] = self.rnd.random(), self.rnd.random()
+        return self.drawn[unit][n > 3] < self.teach.climbs.take(self.coming, c, n)
+
+    def climb(self):
+        """What the unit costs that goes for three stars and is nearest to it. 0: none does."""
+        return climbing({u: n for u, n in self.own.items() if n > 3 and self.goes(u)}, self.w.price, 4) if self.teach.climbs else 0
+
+    def give_up(self):
+        """Once a round, as often as recorded players did: it stops going for a unit for good and sells the copies above three."""
+        for u in sorted(self.own):
+            if self.own[u] > 3 and self.goes(u) and self.rnd.random() < self.teach.climbs.quits(self.coming, self.w.price[u], self.own[u]):
+                self.left.add(u)
+                self.gold += self.w.price[u] * (self.own[u] - 3)
+                self.own[u] = 3
+
     def spare(self, on):
         c = self.w.price
-        return sorted((u for u, n in self.own.items() if n and u not in on),
+        return sorted((u for u, n in self.own.items() if n and u not in on and not (n > 3 and self.goes(u))),
                       key=lambda u: (self.likes.get(u, (0, 0))[0] + .2 * (self.own[u] == 2), c[u] * self.own[u], u))
 
     def wanted(self, unit, on):
         like, third = self.likes.get(unit, (0, 0))
         n = self.own[unit]
+        if n >= 3 and self.teach.climbs and self.w.price[unit] <= 3:
+            return self.goes(unit)
         if n >= 3:
             return n < 9 and third >= self.teach.set["third"]
         if len(on) < self.level or unit in on or n and like > 0 or like >= self.teach.set["buy"] or like >= self.teach.set["new"] and self.useful(unit, on):
@@ -219,7 +315,7 @@ class CopyBot(season.Season):
 
     def first(self, u):
         """The order in which a shop is bought from: what makes a star first, then what similar players had most."""
-        return (-(self.own[u] % 3 == 2), -(self.teach.set["pairs"] and self.own[u] > 0), -self.likes.get(u, (0, 0))[0], -self.w.price[u], u)
+        return (-(self.own[u] > 3 and self.goes(u)), -(self.own[u] % 3 == 2), -(self.teach.set["pairs"] and self.own[u] > 0), -self.likes.get(u, (0, 0))[0], -self.w.price[u], u)
 
     def off_board(self, on):
         return sum(self.w.price[u] * n for u, n in self.own.items() if u not in on)
@@ -235,7 +331,8 @@ class CopyBot(season.Season):
                 out.append(self.rnd.choices(pool, left)[0])
         bought = False
         for u in sorted(out, key=self.first):
-            if self.gold - price[u] >= max(0, keep - self.teach.set["slack"]) and self.wanted(u, self.fielded()):
+            least = 0 if self.own[u] > 3 and self.goes(u) else max(0, keep - self.teach.set["slack"])    # its copies are never saved on
+            if self.gold - price[u] >= least and self.wanted(u, self.fielded()):
                 self.own[u] += 1
                 self.gold -= price[u]
                 bought = True
@@ -270,6 +367,10 @@ class CopyBot(season.Season):
         """Roll once more? Up to `more` times the copied rolls while the copied gold is left."""
         most = max(do["rolls"] * self.teach.set["more"], self.teach.set["late"] if self.coming >= "4" else 0)
         keep = max(0, do["keep"]) if self.teach.set.get("debt") is False else do["keep"]
+        if self.climb() and self.gold - shop.ROLL >= max(50, keep):
+            return True
+        if self.teach.set.get("empty") and self.teach.low(self.coming, self.hp):
+            most = math.inf
         return self.rolls < most and self.gold - shop.ROLL >= keep
 
     def shop_phase(self, label):
@@ -278,11 +379,13 @@ class CopyBot(season.Season):
             self.luck = self.rnd.choice([d for d in self.others if label in d.board] or [self.luck])
         self.gold = max(0, season.paid(self.gold, self.streak, label) + round(self.luck.extra.get(label, 0)))
         self.level, self.xp = season.experience(self.level, self.xp, shop.FREE_XP)
+        if self.teach.climbs:
+            self.give_up()
         held = sum(self.w.price[u] * n for u, n in self.own.items())
         now = (step(self.level, self.xp), self.gold, held, self.hp, self.streak)
         if self.teach.set.get("stay"):
             now += (most_copies(self.own, self.w.price),)
-        do = self.teach.money(label, now, self.closed, self.rnd)
+        do = self.teach.money(label, now, self.closed, self.rnd, *([self.climb()] if self.teach.climbs else []))
         gone = self.gone(label)
         self.look()
         self.most = do["spare"] * self.teach.set["hold"]
@@ -318,7 +421,9 @@ class CopyBot(season.Season):
                 self.sell(u)
 
     def overflow(self, keep):
-        """Gold above 50 earns nothing more: it goes into experience."""
+        """Gold above 50 earns nothing more: it goes into experience, or into rolls (`again`) while a unit goes for three stars."""
+        if self.climb():
+            return
         while self.level < 10 and self.gold - shop.XP_BUY >= max(50, keep) + self.teach.set["cap"]:
             self.gold -= shop.XP_BUY
             self.level, self.xp = season.experience(self.level, self.xp, shop.XP_BUY)

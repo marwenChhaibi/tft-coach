@@ -227,6 +227,146 @@ class Playing(unittest.TestCase):
                 self.assertLessEqual(r["on"], 10)
 
 
+class Climbing(unittest.TestCase):
+    """Going for three stars of a cheap unit."""
+
+    def pair(self, first, then, label="3-3", **more):
+        return [round_("3-2", [[A, 1, []]] * first, lvl=5), round_(label, [[A, 1, []]] * then, lvl=5, **{"rolls": 9, **more})]
+
+    def climbs(self, *pairs):
+        return copybot.Climbs([one(i, p) for i, p in enumerate(pairs)], PRICE)
+
+    def bot(self, copies, take=1, quits=0, **more):
+        t = teacher(games(), climb=True)
+        t.climbs.take, t.climbs.quits = lambda *a: take, lambda *a: quits
+        b = bot([[A, 1, []]], t, **more)
+        b.own, b.coming, b.likes = collections.Counter({A: copies}), "3-2", {}
+        return b
+
+    def test_the_nearest_to_three_stars_counts(self):
+        two = next(u for u, c in PRICE.items() if c == 2)
+        dear = next(u for u, c in PRICE.items() if c > 3)
+        self.assertEqual(copybot.climbing({A: 5, two: 7, dear: 8}, PRICE), 2)
+        self.assertEqual(copybot.climbing({A: 4, two: 9}, PRICE), 0)
+
+    def test_the_part_bought_of_what_the_shops_should_have_shown(self):
+        few = copybot.Climbs.FEW
+        c = self.climbs(*[self.pair(4, 5)] * few)
+        shown = shop.SLOTS * 10 * shop.slot(5, 1, 4)
+        self.assertAlmostEqual(c.take("3-3", 1, 4), 1 / min(5, shown))
+        self.assertEqual((c.take("3-3", 2, 4), c.quits("3-3", 2, 4)), (0, 0))      # nobody ever held that
+
+    def test_who_gave_up_counts_as_giving_up_and_not_as_buying_less(self):
+        few = copybot.Climbs.FEW
+        c, all_ = self.climbs(*[self.pair(4, 5)] * few, *[self.pair(4, 3)] * few), self.climbs(*[self.pair(4, 5)] * few)
+        self.assertAlmostEqual(c.quits("3-3", 1, 4), .5)
+        self.assertAlmostEqual(c.take("3-3", 1, 4), all_.take("3-3", 1, 4))
+
+    def test_a_stage_with_few_spots_takes_all_stages(self):
+        few = copybot.Climbs.FEW
+        c = self.climbs(*[self.pair(4, 5)] * few, self.pair(4, 3, label="4-1"))
+        self.assertAlmostEqual(c.quits("4-1", 1, 4), 1 / (few + 1))
+        self.assertEqual(c.quits("3-3", 1, 4), 0)
+
+    def test_goes_or_not_for_the_whole_game(self):
+        self.assertTrue(self.bot(4).goes(A))
+        self.assertFalse(self.bot(4, take=0).goes(A))
+        self.assertFalse(self.bot(2).goes(A))
+        self.assertFalse(self.bot(9).goes(A))
+        b = self.bot(4, take=.5)
+        self.assertEqual(len({b.goes(A) for _ in range(50)}), 1)
+
+    def test_a_unit_on_its_way_is_bought_and_never_sold(self):
+        for take in (1, 0):
+            b = self.bot(4, take)
+            self.assertEqual((b.wanted(A, []), A in b.spare([])), (bool(take), not take))
+
+    def test_giving_up_is_for_good_and_sells_what_is_above_three(self):
+        b = self.bot(6, quits=1)
+        gold = b.gold
+        b.give_up()
+        self.assertEqual((b.own[A], b.gold - gold), (3, 3 * PRICE[A]))
+        b.own[A] = 5
+        self.assertFalse(b.goes(A))
+        b = self.bot(6)
+        b.give_up()
+        self.assertEqual(b.own[A], 6)
+
+    def test_gold_above_fifty_is_rolled_and_buys_no_experience(self):
+        do = {"rolls": 0, "keep": 0}
+        for take in (1, 0):
+            b = self.bot(6, take, lvl=5, xp=0)
+            b.rolls, b.gold = 0, 50 + shop.XP_BUY
+            self.assertEqual(b.again(do), bool(take))
+            b.overflow(0)
+            self.assertEqual(b.gold, 50 + shop.XP_BUY * take)
+            b.gold = 50 + shop.ROLL - 1
+            self.assertFalse(b.again(do))
+
+    def test_copies_only_players_who_did_the_same(self):
+        def g(i, copies, rolls):
+            return one(i, self.pair(copies, copies, rolls=rolls))
+        few = [g(i, 1, 1) for i in range(30)]
+        for climbers, rolls in ((12, 7), (11, 1)):                      # fewer than `near` of them: everybody again
+            t = teacher(few + [g(100 + i, 6, 7) for i in range(climbers)], climb=True)
+            now = t.spots["3-3"][1][0] * t.scale
+            self.assertEqual({t.money("3-3", now, set(), random.Random(i), 1)["rolls"] for i in range(20)}, {rolls})
+
+    def test_without_such_a_unit_it_copies_only_players_without_one(self):
+        def g(i, copies, rolls):
+            return one(i, self.pair(copies, copies, rolls=rolls))
+        many = [g(i, 6, 7) for i in range(30)]
+        for others, rolls in ((12, 1), (11, 7)):                        # fewer than `near` of them: everybody again
+            t = teacher(many + [g(100 + i, 1, 1) for i in range(others)], climb=True)
+            now = t.spots["3-3"][1][0] * t.scale
+            self.assertEqual({t.money("3-3", now, set(), random.Random(i), 0)["rolls"] for i in range(20)}, {rolls})
+
+    def test_older_versions_know_nothing_of_it(self):
+        t = teacher(games())
+        self.assertIsNone(t.climbs)
+        b = bot([[A, 1, []]], t)
+        b.own = collections.Counter({A: 6})
+        state = b.rnd.getstate()
+        self.assertEqual((b.goes(A), b.climb()), (False, 0))
+        self.assertEqual(b.rnd.getstate(), state)
+
+
+class NearlyOut(unittest.TestCase):
+    """Stage 4 with little health left."""
+
+    def teach(self, low, label="4-2", **more):
+        """The others are nearer to 20 health than the ones nearly out, so only the rule picks these."""
+        def g(i, health, rolls):
+            return one(i, [round_("3-2", [[A, 1, []]], lvl=5), {**round_(label, [[A, 1, []]], lvl=5, rolls=rolls), "hp0": health}])
+        return teacher([g(i, 21, 1) for i in range(30)] + [g(100 + i, 1, 7) for i in range(low)], **more)
+
+    def rolls(self, t, health, label="4-2"):
+        now = t.spots[label][1][0] * t.scale
+        now[3] = health
+        return {t.money(label, now, set(), random.Random(i))["rolls"] for i in range(20)}
+
+    def test_copies_only_players_who_were_nearly_out_too(self):
+        t = self.teach(12, danger=20)
+        self.assertEqual((self.rolls(t, 20), self.rolls(t, 21)), ({7}, {1}))
+        self.assertEqual(self.rolls(self.teach(12), 20), {1})
+
+    def test_with_fewer_of_them_than_near_everybody_counts(self):
+        self.assertEqual(self.rolls(self.teach(11, danger=20), 20), {1})
+
+    def test_only_in_stage_4(self):
+        t = self.teach(12, danger=20)
+        self.assertEqual([t.low(r, 20) for r in ("3-7", "4-1", "4-7", "5-1")], [False, True, True, False])
+
+    def test_rolls_until_the_copied_gold_is_left(self):
+        do = {"rolls": 0, "keep": 10}
+        for more, health, on in (({"empty": True}, 20, True), ({"empty": True}, 21, False), ({}, 20, False)):
+            b = bot([[A, 1, []]], teacher(games(), danger=20, **more))
+            b.coming, b.hp, b.rolls, b.gold = "4-2", health, 50, 10 + shop.ROLL
+            self.assertEqual(b.again(do), on)
+            b.gold -= 1
+            self.assertFalse(b.again(do))
+
+
 class Frozen(unittest.TestCase):
     def test_version_1_does_not_change(self):
         """A change is a new version, so that the old one can still be played."""
@@ -245,3 +385,10 @@ class Frozen(unittest.TestCase):
             "change": "fights decide the health lost, rivals carry health, knows how far its best cheap unit is from three stars, "
                       "fight corrections from whole boards",
             "hurt": True, "stay": 2, "sure": .91, "edge": .297})
+
+    def test_version_4_does_not_change(self):
+        self.assertEqual({k: v for k, v in copybot.VERSIONS[4].items() if copybot.VERSIONS[3].get(k) != v and k != "change"}, {"climb": True})
+
+    def test_version_5_does_not_change(self):
+        self.assertEqual({k: v for k, v in copybot.VERSIONS[5].items() if copybot.VERSIONS[4].get(k) != v and k != "change"},
+                         {"danger": 20, "empty": True})

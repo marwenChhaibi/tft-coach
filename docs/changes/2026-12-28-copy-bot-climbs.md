@@ -1,0 +1,9 @@
+# Copy bot 4 goes for three stars; copy bot 5 also spends when nearly out
+
+**What:** two new versions in `copybot.py`. Version 4 goes for three stars of a unit that costs up to 3. How often it takes a fourth copy, goes on and gives up is counted in the recorded games by stage, cost and copies held. While it goes, it buys every copy and copies the round only from players who did the same; without such a unit it copies only players without one. Version 5 adds one rule: in stage 4 at 20 health or less it copies only players who had no more than that, and rolls until the copied gold is left. Versions 1 to 3 do not change.
+
+**Why:** the copy bot refused the fourth copy and levelled where players roll, so it finished almost no three-star units. Nearly out, players spend their savings and empty the bench; the bot kept gold.
+
+**Checked:** 17 new tests on made-up games; three of the rules taken out on purpose are each caught. Version 1 games (458 of 458) and version 2 games (574 of 574) are identical to before. On the teaching players, 480 seats on one pool: three-star units a board at 5-1 0.03 before, 0.25 in version 4, 0.29 in version 5; recorded players 0.76. Stage 4 at 20 health or less: gold left 10, recorded players 12.
+
+**Limits:** neither version is a pass. In practice they miss 14 of 96 rounds, version 3 17, version 2 2. Known faults: a third of the three-star units of recorded players; levels lower than recorded players from 5-1 on (7.60 against 7.89 at 5-1), where version 3 was right on average; too healthy late in the game against recorded rivals; nearly out, version 5 rolls more than players did (6 to 8 times against 4.6); against recorded rivals the bots win too many fights in stages 2 and 3. The rules say what recorded players did, not that it wins. Simulator, not proven, partial games: augments are only extra income, positions are the usual cells, encounters are missing.

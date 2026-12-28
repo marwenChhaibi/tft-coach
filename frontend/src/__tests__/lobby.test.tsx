@@ -135,7 +135,7 @@ describe("backend lobby shape (tftcoach/lobby.py)", () => {
     expect(l.rule_counts).toEqual(counts);
     expect(l.contest_stage).toBe("end");
     wrap(<><LobbyView lobby={l} advice /><LobbyView lobby={l} /></>);
-    expect(screen.getByText(/On final boards, your games: 6 with no one else, 4 with 1 other, 0 with 2\+ others/)).toBeInTheDocument();
+    expect(screen.getByText(/On final boards, your games: 6 with none seen, 4 with 1 other seen, 0 with 2\+ others seen/)).toBeInTheDocument();
     expect(screen.getByText("Every board above yours")).toBeInTheDocument();
   });
 
@@ -199,7 +199,9 @@ describe("lobby screen", () => {
     expect(await screen.findByText("You", { selector: "strong" }, { timeout: 5000 })).toBeInTheDocument();
     const raw = gameLobby("MOCK_097")!;
     const contested = raw.players.filter((p: { contested_with_you?: boolean }) => p.contested_with_you).length;
-    expect(screen.queryAllByText("contested you")).toHaveLength(contested);
+    expect(screen.queryAllByText("seen with your units")).toHaveLength(contested);
+    expect(screen.getAllByText(/Boards can be incomplete/)).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/uncontested|contested you/i);
   });
 
   it("meta comp cards carry an open or crowded chip", async () => {

@@ -25,7 +25,8 @@ What `analyse` returns:
   open_comps leaves those out, so a comp is in one list at most.
 - contest: your average place by how many others held your carry unit on their board (0, 1, 2+) at
   3-2 and at 4-1 (MetaTFT boards) or at the end (when a game has no stage boards), the same for every
-  lobby player as a baseline, and one rule when both buckets it compares have MIN_BUCKET games.
+  lobby player as a baseline, and one rule when both buckets it compares have MIN_BUCKET games. The boards
+  are the ones that were met and can miss units or a whole player, so 0 means "none seen", never "nobody".
 - beat_you: the carries that finished above you most often, and how their boards differed from yours at
   3-2, 4-1 and 4-5: level, 2-star units and board value (cost x 3^(stars-1), the gold it took).
 """
@@ -266,21 +267,21 @@ def contest_rule(buckets, pivot=None):
         others = "2 or more" if hi == "2+" else "1 or more"
         base = ""
         if hi == "2+" and every["0"]["games"] and every["2+"]["games"]:
-            base = (f" Across all lobby players: {every['2+']['avg_place']:.1f} contested against "
-                    f"{every['0']['avg_place']:.1f}.")
+            base = (f" Across all lobby players: {every['2+']['avg_place']:.1f} with 2 or more others seen on it "
+                    f"against {every['0']['avg_place']:.1f} with none seen.")
         worse = b["avg_place"] - a["avg_place"]
         if worse >= PIVOT_MIN:
-            text = (f"With {others} others holding your carry {where} you average {b['avg_place']:.1f} "
-                    f"against {a['avg_place']:.1f} when nobody else does ({b['games']} and {a['games']} games)."
+            text = (f"With {others} others seen holding your carry {where} you average {b['avg_place']:.1f} "
+                    f"against {a['avg_place']:.1f} when none was seen with it ({b['games']} and {a['games']} games)."
                     + base + (f" The data says pivot {where if stage != 'end' else 'early'} to {pivot}." if pivot else ""))
         elif worse > 0:
-            text = (f"Being contested barely costs you: with {others} others holding your carry {where} you "
-                    f"average {b['avg_place']:.1f} against {a['avg_place']:.1f} uncontested "
+            text = (f"Sharing your carry barely costs you: with {others} others seen holding it {where} you "
+                    f"average {b['avg_place']:.1f} against {a['avg_place']:.1f} when none was seen with it "
                     f"({b['games']} and {a['games']} games), under {PIVOT_MIN} of a place." + base
                     + " Stay on your comp when it is shared.")
         else:
-            text = (f"Being contested has not cost you: with {others} others holding your carry {where} you "
-                    f"average {b['avg_place']:.1f} against {a['avg_place']:.1f} uncontested "
+            text = (f"Sharing your carry has not cost you: with {others} others seen holding it {where} you "
+                    f"average {b['avg_place']:.1f} against {a['avg_place']:.1f} when none was seen with it "
                     f"({b['games']} and {a['games']} games)." + base + " Stay on your comp when it is shared.")
         return {"stage": stage, "compared": [lo, hi], "uncontested": a, "contested": b,
                 "cost_places": round(worse, 2), "text": text, "counts": None}

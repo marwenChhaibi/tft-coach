@@ -613,7 +613,7 @@ export function lobby(set: string | null): Record<string, any> {
     games: n, players: others + n, stage_games: Math.round(n * 0.6),
     lobby_meta, open_comps, crowded_comps,
     contest: { buckets, rule: { stage: "4-1", compared: ["0", "2+"], cost_places: 1.65, counts: null,
-      text: "With 2 or more others holding your carry at 4-1 you average 5.7 against 4.0 when nobody else does (8 and 24 games). The data says pivot at 4-1 to Zyra." } },
+      text: "With 2 or more others seen holding your carry at 4-1 you average 5.7 against 4.0 when none was seen with it (8 and 24 games). The data says pivot at 4-1 to Zyra." } },
     beat_you: {
       games: n,
       comps: above.map((c, k) => ({

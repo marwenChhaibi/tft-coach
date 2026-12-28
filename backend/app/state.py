@@ -575,8 +575,8 @@ class State:
         if top:
             who = "challenger players" if top["strength_from"] == "challenger" else "Diamond+ boards"
             name = top["carry_name"] or top["carry"]
-            text = (f"{name} is open in your lobbies: {top['lobby_play_rate']:.0%} of the other players finished "
-                    f"with it ({top['lobby_games']} boards), and it reaches top 4 {top['strength']:.0%} of the time "
+            text = (f"{name} is open in your lobbies: {top['lobby_play_rate']:.0%} of the other players were "
+                    f"seen to finish with it ({top['lobby_games']} boards), and it reaches top 4 {top['strength']:.0%} of the time "
                     f"for {who}.")
             if top["yours"]["games"]:
                 text += (f" You played it {top['yours']['games']} times for {top['yours']['avg_place']:.1f} on "

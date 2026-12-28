@@ -281,6 +281,13 @@ the text says it barely costs you and to stay on your comp.
 at 3-2 or 4-1; `units` when their end board shares at least 4 units with yours and at least half of your
 `your_units` distinct units (copies count once). `shared_units` lists them whether or not it is contested.
 
+Boards can miss units or a whole player, so `false` and the bucket `"0"` (and `uncontested`) mean "none seen", not
+"nobody". Show it as "seen with your units" and never write "uncontested".
+
+### `GET /api/card/game-open`
+`{game_open: "yes" | "no" | "unknown"}`: whether a game's program is running on this PC, looked at every 10 seconds by
+`scripts/game-look.vbs`. `unknown` when the look failed or is over 30 seconds old; treat it as "do not know", never as no.
+
 ### `/api/profile` advice
 Up to two more entries with `source: "lobby"`: the contest rule (`key: "lobby:contest"`, only when the
 rule has text) and the top open comp (`key: "lobby:open:<carry>"`, with `icon`).

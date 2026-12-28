@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { NotFound, useApi } from "../api/client";
 import type { GameDetail, Round } from "../api/types";
 import { normalizeGameLobby } from "../api/lobby";
+import { BOARDS_NOTE } from "../components/boardsNote";
 import { SnapTable } from "./Lobby";
 import { TempoCard } from "./Tempo";
 import { GameReview } from "../components/GameReview";
@@ -176,7 +177,8 @@ function LobbySection({ id }: { id: string }) {
   const key = lobby.timeline.filter((r) => KEY_ROUNDS.includes(r.round) || r === last);
   const rounds = allRounds || key.length < 2 ? lobby.timeline : key;
   return (
-    <Card title={title} sub={`The 8 players by place${contested ? ` · ${contested} contested you` : ""}`}>
+    <Card title={title} sub={`The 8 players by place${contested ? ` · ${contested} seen with your units` : ""}`}>
+      <p className="muted small">{BOARDS_NOTE}</p>
       <ol className="lobby-players">
         {lobby.players.map((p) => (
           <li key={p.placement} className={p.is_you ? "you" : undefined}>
@@ -186,7 +188,8 @@ function LobbySection({ id }: { id: string }) {
               <div className="lobby-player-head">
                 <strong>{p.is_you ? "You" : p.name ?? `Player in ${ordinal(p.placement)}`}</strong>
                 {p.carry && <span className="muted small">{p.carry.name}{p.level != null && <> · level {p.level}</>}</span>}
-                {p.contested_you && <span className="badge contested">contested you</span>}
+                {p.contested_you && <span className="badge contested">seen with your units</span>}
+                {!p.is_you && !p.units.length && <span className="muted small">board not seen</span>}
                 {p.contested_you && p.shared_units.length > 0 && (
                   <span className="muted small" title={p.shared_units.join(", ")}>
                     shares {p.shared_units.length}{lobby.your_units ? ` of your ${lobby.your_units}` : ""} units

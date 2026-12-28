@@ -22,8 +22,8 @@ def seen(script, program):
 
 @unittest.skipUnless(SCRIPTS.exists(), "the repository is not mounted")
 class Playing(unittest.TestCase):
-    def test_both_scripts_know_the_games(self):
-        for script in "daily.vbs", "refresh.vbs":
+    def test_the_scripts_know_the_games(self):
+        for script in "daily.vbs", "refresh.vbs", "game-look.vbs":
             for program in RUNNING:
                 self.assertTrue(seen(script, program), f"{script}: {program}")
             for program in NOT_A_GAME:
@@ -33,7 +33,7 @@ class Playing(unittest.TestCase):
         line = re.search(r"^\$GAMES = (.+)$", (SCRIPTS / "idle.ps1").read_text(), re.M).group(1)
         riot = [n for n in re.findall(r"'([^']+)'", line) if re.match("League|TFTClient", n)]
         self.assertEqual(len(riot), 2)
-        for script in "daily.vbs", "refresh.vbs":
+        for script in "daily.vbs", "refresh.vbs", "game-look.vbs":
             for name in riot:
                 self.assertTrue(seen(script, name + ".exe"), f"{script}: {name}")
 

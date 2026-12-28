@@ -11,12 +11,12 @@ import os
 import re
 from contextlib import asynccontextmanager
 
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 
 from tftcoach.plan import _rule as plan_rule
 
-from . import after_game, card, pregame, review, two_habits
+from . import after_game, card, game_open, pregame, review, two_habits
 from .icons import asset_path
 from .state import Holder, Paths, set_label
 
@@ -135,6 +135,11 @@ def create_app(holder: Holder | None = None, watch=True, notes=None):
     @app.get("/api/card/progress")
     def card_progress(request: Request):
         return card.progress(st(request))
+
+    @app.get("/api/card/game-open")
+    def card_game_open(request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return {"game_open": game_open.look(st(request).data_dir)}
 
     @app.get("/api/profile")
     def profile(request: Request, set: str | None = Query(None)):

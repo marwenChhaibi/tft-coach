@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { NotFound, useApi } from "../api/client";
 import { normalizeLobby } from "../api/lobby";
+import { BOARDS_NOTE } from "../components/boardsNote";
 import type { BeatenBy, BoardSnap, Lobby, LobbyComp, SnapRound } from "../api/types";
 import { Legend, PairDots } from "../charts/RowCharts";
 import { Scatter } from "../charts/Scatter";
@@ -37,7 +38,7 @@ export function LobbyView({ lobby, advice }: { lobby: Lobby; advice?: boolean })
   if (!lobby.games || !lobby.comps.length) return <Card><Empty>No lobby data for this set yet.</Empty></Card>;
   return (
     <>
-      <p className="muted small">From {lobby.games} of your games, {lobby.others} other players.</p>
+      <p className="muted small">From {lobby.games} of your games, {lobby.others} other players. {BOARDS_NOTE}</p>
       {advice && <div className="grid-2">
         <CompList title="Open in your lobbies" sub="Strong at high rank, few of the other players in your lobbies on it" comps={lobby.open}
           empty={lobby.comps.some((c) => c.challenger_avg_place != null) ? "Nothing stands out as open yet." : "No challenger or Diamond+ numbers for this set yet, so nothing can be called open."} />
@@ -76,7 +77,7 @@ function CompList({ title, sub, comps, empty }: { title: string; sub: string; co
   );
 }
 
-const bucket = (n: number) => (n >= 2 ? "2+ others" : n === 1 ? "1 other" : "No one else");
+const bucket = (n: number) => (n >= 2 ? "2+ others seen" : n === 1 ? "1 other seen" : "None seen");
 
 const BUCKET_KEYS: [string, number][] = [["0", 0], ["1", 1], ["2+", 2]];
 const stageLabel = (s: string) => (s === "end" ? "Final board" : `At ${s}`);
@@ -92,7 +93,7 @@ function Contest({ lobby, advice }: { lobby: Lobby; advice?: boolean }) {
   );
   return (
     <ChartCard title="When others play your carry"
-      sub={`Your average place by how many other players held your carry${stage === "end" ? " on their final board" : ` at ${stage}`}, next to every lobby player in the same spot`}
+      sub={`Your average place by how many other players were seen with your carry${stage === "end" ? " on their final board" : ` at ${stage}`}, next to every lobby player in the same spot`}
       controls={tabs}
       legend={<Legend items={[{ label: "You", color: "var(--c1)" }, { label: "Lobby baseline", color: "var(--ink-2)", ring: true }]} />}
       table={{

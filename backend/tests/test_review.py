@@ -31,6 +31,11 @@ Patch 19.2b.
 | Bramble Vest | armour | allies near | How many allies stood next to the holder? | tap, cells | Cannot | Opinion | secret.md |
 | Gain 21 Gold | 21 gold now | a level earlier | Were you on time at 3-2, 3-7 and 4-2? | tap, level | Cannot | Arithmetic | secret.md |
 | Odd One | odd | odd | Did the moon rise? | tap | Cannot | Opinion | secret.md |
+| Late Forge | forge | early | In which round did you take it? Did the moon rise? | tap | Cannot | Arithmetic | secret.md |
+| Late Stats | stats | early | In which round did you take it? Did you use all of them? | tap, memory | Cannot | Opinion | secret.md |
+| Late Level | levels | early | In which round did you take it? Were you on time at 3-2, 3-7 and 4-2? | tap, level | Cannot | Arithmetic | secret.md |
+| Two Parts | both | both | Were you on time at 3-2, 3-7 and 4-2? Did the moon rise? | tap, level | Cannot | Arithmetic | secret.md |
+| No Choice | gold | No choice to check: it pays at once | Nothing to check after the game | tap | Cannot | Arithmetic | secret.md |
 
 # Block 2. Placement
 
@@ -163,6 +168,15 @@ class TestReview(unittest.TestCase):
         self.assertEqual(out["augment", "Pyramid Scheme, Level 4"]["did"], "Only you know.")
         self.assertEqual(out["augment", "Odd One"]["did"], "Not worked out by the app.")
         self.assertFalse(any(x["seen"] for x in out.values()))
+
+    def test_no_part_of_a_question_is_dropped_without_a_word(self):
+        out = self.lines(taps={"2-1": "Late Forge", "3-2": "Late Stats", "4-2": "Late Level"})
+        self.assertEqual(out["augment", "Late Forge"]["did"], "Taken at 2-1. The rest not worked out by the app.")
+        self.assertEqual(out["augment", "Late Stats"]["did"], "Taken at 3-2. The rest only you know.")
+        self.assertRegex(out["augment", "Late Level"]["did"], r"^Taken at 4-2; level 6 at 3-2 [^.]*\.$")
+        out = self.lines(taps={"2-1": "Two Parts", "3-2": "No Choice"})
+        self.assertRegex(out["augment", "Two Parts"]["did"], r"^Level 6 at 3-2 .*\. The rest not worked out by the app\.$")
+        self.assertIsNone(out["augment", "No Choice"]["did"])
 
     def test_no_cells_or_no_roles_is_not_seen(self):
         self.assertEqual(self.lines(taps={"2-1": "Group Hug"})["augment", "Group Hug"]["did"], "Not seen.")

@@ -443,6 +443,15 @@ FRONT_ITEMS = ("Evenshroud", "Ionic Spark", "Sunfire", "Bramble Vest", "Aegis of
 
 # ---------- one line ----------
 
+TAKEN = "In which round did you take it"
+
+
+def _unread(question):
+    """A question of several parts, with a part no answer here is about."""
+    parts = re.findall(r"[^?]+\?", question)
+    return len(parts) > 1 and any(TAKEN not in p and not any(k.search(p) for k, _ in WHOLE + ONE) for p in parts)
+
+
 def line(kind, name, at, row, did, seen=True):
     keep = {k: row[k] for k in ("rule", "asks", "question", "label", "checked")} if row else dict.fromkeys(
         ("rule", "asks", "question", "label", "checked"))
@@ -450,7 +459,7 @@ def line(kind, name, at, row, did, seen=True):
 
 
 def judge(kind, name, at, row, answers):
-    """The line for a row, from the answers found. A part only the player knows is said next to them."""
+    """The line for a row, from the answers found. A part without an answer is said next to them."""
     q = row["question"]
     if q.startswith(("Nothing", "Can't say")):
         return line(kind, name, at, row, None)
@@ -458,7 +467,8 @@ def judge(kind, name, at, row, answers):
     memory = "memory" in row["needs"]
     if said:
         did = "; ".join(said)
-        return line(kind, name, at, row, did[0].upper() + did[1:] + (f". The rest {ONLY_YOU}" if memory else "") + ".")
+        rest = ONLY_YOU if memory else NOT_READ if _unread(q) else NOT_SEEN if len(said) < len(answers) else None
+        return line(kind, name, at, row, did[0].upper() + did[1:] + (f". The rest {rest}" if rest else "") + ".")
     why = ONLY_YOU if memory else NOT_READ if answers == [] else NOT_SEEN
     return line(kind, name, at, row, why[0].upper() + why[1:] + ".", False)
 
@@ -480,10 +490,9 @@ def augment_line(game, name, at, table, taps):
     if row is None:
         return line("augment", name, at, None, NO_RULE[0].upper() + NO_RULE[1:] + ".", False)
     g, q = game(at), row["question"]
-    if q.startswith("In which round did you take it"):
-        return judge("augment", name, at, row, [f"taken at {at}"])
     item = ITEM_OF.get(norm(name), name)
-    return judge("augment", name, at, row, _about(g, row, lambda us: [u for u in us if g.has(u, item)]) + _whole(g, row))
+    taken = [f"taken at {at}"] if TAKEN in q else []
+    return judge("augment", name, at, row, taken + _about(g, row, lambda us: [u for u in us if g.has(u, item)]) + _whole(g, row))
 
 
 def encounter_line(game, name, table, taps):

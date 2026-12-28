@@ -1,4 +1,6 @@
 """The fixed list of comps and its one try, on made-up games."""
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -55,6 +57,18 @@ class Measuring(unittest.TestCase):
         self.assertLess(one["gap"], -.5)
         self.assertLess(abs(one["same_board"][0]), .35)
 
+    def test_a_lobby_recorded_several_times_counts_once(self):
+        # every game stored under four players: the by-player error does not see that these are one lobby
+        made = [dict(g, id=f"{g['id']} {k}", player=f"{g['player']} {k}") for g in games(300, {"ua": -1.5}) for k in range(4)]
+        lead = [("3-2", ("ua",), "better")]
+        apart, alone, joined = (leads.measure(made, lead, lobby=how)[0] for how in (
+            None, {g["id"]: g["id"] for g in made}, {g["id"]: g["id"].split()[0] for g in made}))
+        self.assertEqual(alone["gap"], apart["gap"])
+        self.assertAlmostEqual(alone["error"] / apart["error"], 1, 2)       # no lobby shared: as before
+        self.assertEqual(joined["gap"], apart["gap"])
+        self.assertGreater(joined["error"], 1.5 * apart["error"])
+        self.assertGreater(joined["chance"], apart["chance"])
+
     def test_scan_finds_the_best_unit_and_checks_it_on_other_players(self):
         found, (before, after) = leads.scan(games(900, MIXED), "3-2", splits=4)
         self.assertEqual(len(found), 16)
@@ -92,6 +106,19 @@ class OneTry(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     leads.judge(d, now=lambda: leads.UNTIL)
                 self.assertEqual(opened.call_count, 1)
+
+    def test_the_one_try_reads_names_after_the_opening_and_counts_lobbies(self):
+        order, made = [], games(4, {})
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "lab").mkdir()
+            with mock.patch.object(leads, "fresh", return_value=["a"]), \
+                    mock.patch.object(leads.lock, "opened", side_effect=lambda *a: order.append("opened") or made), \
+                    mock.patch.object(leads.lobbies, "names", side_effect=lambda *a: order.append("names") or {}), \
+                    mock.patch.object(leads.lobbies, "same", return_value={g["id"]: "one" for g in made}), \
+                    mock.patch.object(leads, "measure", return_value=[]) as measure, contextlib.redirect_stdout(io.StringIO()):
+                leads.judge(d, now=lambda: leads.UNTIL)
+        self.assertEqual(order, ["opened", "names"])
+        self.assertEqual(set(measure.call_args.kwargs["lobby"].values()), {"one"})
 
     def test_the_list_is_the_one_written_on_25_december(self):
         self.assertEqual(len(leads.LEADS), 7)

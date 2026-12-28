@@ -101,8 +101,9 @@ def smooth(rows, extra=None):
     return lambda v: v - a @ (solve @ v)
 
 
-def gap(rows, mark, clean=None):
-    """(gap in places, its error) of the marked rows against the rest; the error counts each player once."""
+def gap(rows, mark, clean=None, lobby=None):
+    """(gap in places, its error) of the marked rows against the rest; the error counts each player once.
+    With `lobby` {game id: lobby} it also counts each lobby once, and the largest error is the one used."""
     mark = np.asarray(mark, float)
     n = mark.sum()
     if n < MIN_GAMES or len(rows) - n < MIN_GAMES:
@@ -110,13 +111,16 @@ def gap(rows, mark, clean=None):
     clean = clean or smooth(rows)
     y, h = clean(np.array([s["place"] for s in rows], float)), clean(mark)
     b = float(h @ y / (h @ h))
-    score = {}
+    score, shared = {}, {}
     for s, v in zip(rows, h * (y - b * h)):
         score[s["player"]] = score.get(s["player"], 0.0) + v
+        if lobby is not None:
+            shared[lobby[s["id"]]] = shared.get(lobby[s["id"]], 0.0) + v
     k = len(score)
     by_player = sum(v * v for v in score.values()) * k / max(k - 1, 1)
     by_game = float(((h * (y - b * h)) ** 2).sum())
-    return b, WIDEN * math.sqrt(max(by_player, by_game)) / float(h @ h)      # the more careful of the two
+    by_lobby = sum(v * v for v in shared.values()) * len(shared) / max(len(shared) - 1, 1)
+    return b, WIDEN * math.sqrt(max(by_player, by_game, by_lobby)) / float(h @ h)      # the most careful of them
 
 
 def every_unit(rows, copies=2):

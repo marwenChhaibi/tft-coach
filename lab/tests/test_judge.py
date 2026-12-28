@@ -133,10 +133,24 @@ class Split(unittest.TestCase):
                         judge.opened()
 
     def test_the_replay_model_sees_no_lobby_of_a_judging_player(self):
-        games = [{"id": "a", "player": "p1"}, {"id": "b", "player": "p2"}, {"id": "c", "player": "p3"}]
-        with mock.patch.object(judge.stage1, "lobbies", lambda g: {"a": "one", "b": "one", "c": "two"}), \
-                mock.patch.object(judge.stage1b, "rows_of", lambda g: [{"lobby": "one"}, {"lobby": "two"}]):
-            self.assertEqual(judge.unseen_rows(games, [games[0]]), [{"lobby": "two"}])
+        games = [{"id": i, "player": f"p{i}", "ended": 0.0, "rounds": []} for i in "abcd"]
+        names = {i: frozenset(f"{'one' if i in 'ab' else i} {n}" for n in range(8)) for i in "abcd"}
+        rows = [{"game": i, "lobby": i} for i in "abcd"]
+        with mock.patch.object(judge.stage1, "lobbies", lambda g: {"a": "a", "b": "b", "c": "a", "d": "d"}), \
+                mock.patch.object(judge.stage1b, "rows_of", lambda g: rows):
+            self.assertEqual(judge.unseen_rows(games, [games[0]], names), rows[3:])      # b by its names, c by a shared fight
+
+    def test_the_replay_model_gets_the_names_of_both_sides(self):
+        games, asked = [{"id": "a"}, {"id": "b"}], []
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "frozen.json").write_text(json.dumps({"games": ["a"]}))
+            with mock.patch.object(judge.stage1b, "Explainer"), mock.patch.object(judge.stage1b, "folder", lambda data: Path(d)), \
+                    mock.patch.object(judge.stage1, "load", lambda data: games), \
+                    mock.patch.object(judge.lobbies, "names", lambda data, ids: asked.append(set(ids)) or "names"), \
+                    mock.patch.object(judge, "unseen_rows", lambda *got: got), \
+                    mock.patch.object(judge.stage1b, "learn", lambda rows, cost: rows):
+                self.assertEqual(judge.fight_model("replay", [{"id": "j"}]), ([{"id": "a"}], [{"id": "j"}], "names"))
+        self.assertEqual(asked, [{"a", "j"}])
 
 
 class Tries(unittest.TestCase):

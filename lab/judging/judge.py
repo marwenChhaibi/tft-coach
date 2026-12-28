@@ -15,7 +15,7 @@ import sys
 
 import numpy as np
 
-from tftlab import copybot, costs, lock, season, stage1, stage1b
+from tftlab import copybot, costs, lobbies, lock, season, stage1, stage1b
 
 MARKS, MARKS_SHA = "/gate2/arithmetic.py", "585ec175b4883c6758ed810adc04380c5968eb2d8859b1dd1d9a0243c0d29b58"
 DATA, OUT = "/data", "/out"
@@ -109,19 +109,20 @@ class Plan(season.Season):
 
 
 def fight_model(mode, played):
-    """The frozen fight model; for the replay one learned by the same steps without any lobby of a judging player."""
+    """The frozen fight model; for the replay one learned by the same steps without any lobby of a judging player
+    (the lobby rule of 28 December 2026, `lobbies.py`)."""
     frozen = stage1b.Explainer(DATA).model
     if mode != "replay":
         return frozen
     with open(stage1b.folder(DATA) / "frozen.json", encoding="utf-8") as f:
         ids = set(json.load(f)["games"])
-    return stage1b.learn(unseen_rows([g for g in stage1.load(DATA) if g["id"] in ids], played), frozen.cost)
+    games = [g for g in stage1.load(DATA) if g["id"] in ids]
+    return stage1b.learn(unseen_rows(games, played, lobbies.names(DATA, {g["id"] for g in [*games, *played]})), frozen.cost)
 
 
-def unseen_rows(games, played):
-    home, who = stage1.lobbies(games), {g["player"] for g in played}
-    met = {home[g["id"]] for g in games if g["player"] in who}
-    return [r for r in stage1b.rows_of(games) if r["lobby"] not in met]
+def unseen_rows(games, played, names):
+    left = lobbies.unseen(games, played, names)
+    return [r for r in stage1b.rows_of(games) if r["game"] in left]
 
 
 def job(a):

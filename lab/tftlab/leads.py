@@ -12,6 +12,8 @@ The rule, written before the games: judge all leads together, once, at the first
 patch that ended from FROM and before UNTIL, or after UNTIL with what there is. A lead holds when its gap (`comp.gap`:
 same health, gold, level and experience one round earlier, same player) points the way it was written, at 90% for the
 whole list together (Holm's method). The gap at equal board strength is printed beside it and decides nothing.
+The error is the largest of three: each player counted once, each game counted once, each lobby counted once
+(`lobbies.py`; written on 28 December 2026, before the leads were judged).
 
 Holds means: players who hold this finish so. It does not prove that holding it is the reason.
 """
@@ -26,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import comp, lock
+from . import comp, lobbies, lock
 
 PERIOD = "19.2b"
 FROM, UNTIL = 1798243200, 1799154000        # 26 December 2026 00:00 UTC, 5 January 2027 13:00 UTC
@@ -72,8 +74,8 @@ def holm(chances, luck=LUCK):
     return out
 
 
-def measure(games, leads=LEADS, period=PERIOD, model=None):
-    """One dict per lead. With a fight model also the gap at equal board strength."""
+def measure(games, leads=LEADS, period=PERIOD, model=None, lobby=None):
+    """One dict per lead. With a fight model also the gap at equal board strength. `lobby`: what `together` gives."""
     out, seen = [], {}
     for at, units, way in leads:
         if at not in seen:
@@ -86,15 +88,23 @@ def measure(games, leads=LEADS, period=PERIOD, model=None):
         mine = [s for s, m in zip(rows, mark) if m]
         one = {"at": at, "units": units, "way": way, "games": len(mine), "others": len(rows) - len(mine),
                "players": len({s["player"] for s in mine}), "gap": None, "chance": None}
-        r = comp.gap(rows, mark, clean) if clean else None
+        r = comp.gap(rows, mark, clean, lobby) if clean else None
         if r:
             one.update(place=float(np.mean([s["place"] for s in mine])), gap=r[0], error=r[1], chance=chance(*r, way))
             if level:
-                one["same_board"] = comp.gap(rows, mark, level)
+                one["same_board"] = comp.gap(rows, mark, level, lobby)
         out.append(one)
     for one, ok in zip(out, holm([o["chance"] for o in out])):
         one["holds"] = ok
     return out
+
+
+def together(data_dir, games):
+    """{game id: lobby}. Reads the names of games that were already handed out, so an opening comes first."""
+    known = lobbies.names(data_dir, [g["id"] for g in games])
+    lobby = lobbies.same(games, known)
+    print(f"{len(games)} recordings from {len(set(lobby.values()))} lobbies, {len(games) - len(known)} recordings without names")
+    return lobby
 
 
 def say(o):
@@ -135,7 +145,8 @@ def judge(data_dir, model=None, now=time.time):
         raise SystemExit(no)
     with open(file, "x", encoding="utf-8") as f:            # the try is used from here on, even if what follows fails
         json.dump({"at": now(), "leads": LEADS, "ids": ids}, f)
-    out = measure(lock.opened(data_dir, "challengers", "leads", "the fixed list of 25 December 2026", set(ids)), model=model)
+    games = lock.opened(data_dir, "challengers", "leads", "the fixed list of 25 December 2026", set(ids))
+    out = measure(games, model=model, lobby=together(data_dir, games))
     with open(file.with_name("leads-result.json"), "x", encoding="utf-8") as f:
         json.dump(out, f)
     return out
@@ -198,7 +209,8 @@ def main():
     model = Explainer(a.data).model
     if a.what == "open":
         print("On the games the list came from. This proves nothing.")
-        out = measure(lock.games(a.data, "challengers"), model=model)
+        games = lock.games(a.data, "challengers")
+        out = measure(games, model=model, lobby=together(a.data, games))
     else:
         out = judge(a.data, model)
     print("\n".join(map(say, out)))

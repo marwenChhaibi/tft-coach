@@ -221,7 +221,7 @@ class Teacher:
                 if len(some) >= self.set["near"]:
                     order = some
                     break
-        return did[rnd.choice(order[:self.set["near"]])]
+        return dict(did[rnd.choice(order[:self.set["near"]])])                # a copy: the one who asked may change it, the taught game stays
 
     def wants(self, label, held, closed):
         """-> {unit: (part of the similar games with it on the board later, part with three stars)}"""

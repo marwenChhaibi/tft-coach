@@ -1,5 +1,8 @@
 """The simple plans on made-up games."""
+import random
 import unittest
+
+import numpy as np
 
 from tftlab import copybot, plans, season, shop
 from tests.test_copybot import games, teacher
@@ -112,3 +115,67 @@ class Lobby(unittest.TestCase):
         for t in a:
             self.assertEqual(sorted(x[1] for x in t), list(range(1, 9)))
             self.assertEqual([x[0] for x in t], [plans.KINDS[k] for k in kinds])
+
+
+def told(x, skip=("kept",)):
+    """Everything inside `x` as text, the same text for the same content. `kept` is the eye's memory of its own sums."""
+    if isinstance(x, dict):
+        return "{" + ",".join(sorted(f"{told(k)}:{told(v)}" for k, v in x.items())) + "}"
+    if isinstance(x, (set, frozenset)):
+        return "<" + ",".join(sorted(map(told, x))) + ">"
+    if isinstance(x, (list, tuple)):
+        return "[" + ",".join(map(told, x)) + "]"
+    if isinstance(x, np.ndarray):
+        return told(x.tolist())
+    if hasattr(x, "__qualname__"):                              # a function: its name and what it carries along
+        return x.__qualname__ + told([c.cell_contents for c in getattr(x, "__closure__", None) or ()])
+    if hasattr(x, "__dict__"):                                  # also an object that is called like a function
+        return type(x).__name__ + told({k: v for k, v in vars(x).items() if k not in skip})
+    return repr(x)
+
+
+def parts(**shared):
+    """Every part of what is common to all seats, by name, as text."""
+    return {f"{name}: {k}": told(v) for name, x in shared.items() for k, v in (vars(x) if hasattr(x, "__dict__") else {"all": x}).items()
+            if k != "kept"}
+
+
+def changed(before, after):
+    return sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+
+
+class Shared(unittest.TestCase):
+    """What is common to all seats is never written to: neither the taught games nor the world, whoever sits at the table."""
+
+    def setUp(self):
+        self.t, self.w = teacher(games(), hurt=True), world()
+        self.eight = [start(board(CHEAP[:4]), gold=200) for _ in range(8)]          # rich: every plan finds something to buy
+
+    def play(self, kinds, tables=1, seed=3):
+        return [[(s.place, s.log, dict(s.own)) for s in t]
+                for t in plans.lobbies(self.w, [self.eight] * tables, self.t, kinds, fight, seed)]
+
+    def test_every_kind_of_seat_leaves_it_as_it_was(self):
+        for kind in (*plans.KINDS, None):
+            kinds = [kind] * 8 if kind else [k for k in plans.KINDS for _ in "ab"]
+            with self.subTest(kind=kind or "all kinds together"):
+                self.setUp()
+                before = parts(teacher=self.t, world=self.w, starts=self.eight)
+                self.play(kinds, 3)
+                self.assertEqual(changed(before, parts(teacher=self.t, world=self.w, starts=self.eight)), [])
+
+    def test_the_money_choice_given_out_is_not_the_record_itself(self):
+        label = min(self.t.spots)
+        before = parts(teacher=self.t)
+        for n in range(20):
+            did = self.t.money(label, (5, 30, 20, 80, 0), set(), random.Random(n))
+            did.update(buys=99, keep=-99)
+        self.assertEqual(changed(before, parts(teacher=self.t)), [])
+
+    def test_a_lobby_alone_and_after_others_is_the_same(self):
+        kinds = [k for k in plans.KINDS for _ in "ab"]
+        alone = self.play(kinds)
+        for seed in range(4, 8):
+            self.play(kinds, 2, seed)
+        self.assertEqual(self.play(kinds), alone)
+        self.assertEqual(self.play(kinds, 3)[:1], alone)

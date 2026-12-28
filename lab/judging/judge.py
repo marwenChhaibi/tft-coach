@@ -61,9 +61,19 @@ def fingerprints():
 
 # ---------- the players ----------
 
+def fixed(games):
+    """Only the 995 games the 30 and the 20 players were split on. A later download may bring older games of new players,
+    and those would move the split."""
+    with open(f"{DATA}/lab/copybot/games-995.json", encoding="utf-8") as f:
+        ids = set(json.load(f)["ids"])
+    kept = [g for g in games if g["id"] in ids]
+    if len(kept) != len(ids):
+        raise ValueError(f"{len(ids) - len(kept)} of the {len(ids)} fixed games are missing")
+    return kept
+
+
 def opened():
-    games = [g for g in lock.games(DATA, "challengers") if g["stamp"]["period"] == "19.2b"]
-    return [g for g in games if any(r["r"] == "2-1" and season.known(r) for r in g["rounds"])]
+    return fixed(lock.games(DATA, "challengers"))
 
 
 def order(players):

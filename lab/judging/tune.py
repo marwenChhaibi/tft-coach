@@ -5,6 +5,7 @@ import hashlib, json, multiprocessing as mp, pickle, sys, time
 import numpy as np
 from tftlab import copybot as cb, costs, lock, season as s
 from tftlab.stage1b import Explainer
+from judge import fixed
 R=[r for r in s.ROUNDS if "2-2"<=r<="6-1" and r[2]!="4"]; W=("gold","lvl","hp0"); T=6
 PLAN=s.Season
 class Old(PLAN):
@@ -13,8 +14,7 @@ class Old(PLAN):
         super().note(); p,c=self.w.price,[u for u in self.board_ if u[0] in self.w.price]
         self.log[-1].update(off=self.off(),held=sum(p[u]*n for u,n in self.own.items()),two=sum(u[1]>=2 for u in c),on=len(self.board_),cost=sum(p[u[0]] for u in c)/max(1,len(c)))
 def load():
-    G=[g for g in lock.games("/data","challengers") if g["stamp"]["period"]=="19.2b"]
-    G=[g for g in G if any(r["r"]=="2-1" and s.known(r) for r in g["rounds"])]
+    G=fixed(lock.games("/data","challengers"))
     order=sorted({g["player"] for g in G},key=lambda p:hashlib.sha256(("gate 2 "+p).encode()).hexdigest())
     judge=set(order[:20]); assert sum(g["player"] in judge for g in G)==421
     G=[g for g in G if g["player"] not in judge]; assert len(G)==574

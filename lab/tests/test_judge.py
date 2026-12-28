@@ -118,6 +118,20 @@ class Split(unittest.TestCase):
                 judge.sides("run")
             self.assertEqual(len(judge.sides("rehearse")[1]), 10)
 
+    def test_a_later_download_does_not_move_the_split(self):
+        games = [{"id": f"g{i}", "player": f"p{i}"} for i in range(50)]
+        with tempfile.TemporaryDirectory() as d:
+            at = Path(d, "lab", "copybot")
+            at.mkdir(parents=True)
+            (at / "games-995.json").write_text(json.dumps({"ids": [g["id"] for g in games]}))
+            newer = games + [{"id": f"n{i}", "player": f"q{i}"} for i in range(30)]
+            with mock.patch.object(judge, "DATA", d):
+                with mock.patch.object(judge.lock, "games", lambda data, store: newer):
+                    self.assertEqual(judge.opened(), games)
+                with mock.patch.object(judge.lock, "games", lambda data, store: newer[1:]):
+                    with self.assertRaises(ValueError):
+                        judge.opened()
+
     def test_the_replay_model_sees_no_lobby_of_a_judging_player(self):
         games = [{"id": "a", "player": "p1"}, {"id": "b", "player": "p2"}, {"id": "c", "player": "p3"}]
         with mock.patch.object(judge.stage1, "lobbies", lambda g: {"a": "one", "b": "one", "c": "two"}), \

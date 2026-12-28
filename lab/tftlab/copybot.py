@@ -357,3 +357,12 @@ def play(world, starts, teacher, fight, seed):
     if world.ends != bool(teacher.set.get("ends")) or bool(world.hurt) != bool(teacher.set.get("hurt")):
         raise ValueError("this version plays in another world: make it with copybot.world")
     return season.play(world, starts, [{"teacher": teacher}] * len(starts), fight, seed, CopyBot)
+
+
+def lobbies(world, tables, teachers, fight, seed):
+    """Whole lobbies of eight live seats on one pool. `teachers`: one for every seat, or one for all of them."""
+    if isinstance(teachers, Teacher):
+        teachers = [[teachers] * 8] * len(tables)
+    if any(bool(t.set.get("hurt")) != bool(world.hurt) for ts in teachers for t in ts):
+        raise ValueError("this version plays in another world: make it with copybot.world")
+    return season.lobbies(world, tables, [[{"teacher": t} for t in ts] for ts in teachers], fight, seed, CopyBot)

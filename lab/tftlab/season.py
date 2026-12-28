@@ -273,6 +273,7 @@ class Season:
         self.log, self.place, self.rolls = [], None, r["rolls"]
         self.coming = self.label                                            # the round whose shop is open
         self.due, self.met = None, None                                     # `World.hurt` only: the loss at stake, the rival met
+        self.table = None                                                   # `lobbies` only: the eight seats, this one included
 
     # ---------- rivals with health (`World.hurt`) ----------
 
@@ -313,6 +314,11 @@ class Season:
     def gone(self, label):
         """{unit: copies} in the hands of rivals still in, which the shop does not have."""
         out = collections.Counter()
+        if self.table is not None:                                          # what the other seats really hold now
+            for s in self.table:
+                if s is not self and s.place is None:
+                    out.update(s.own)
+            return out
         for n, d in enumerate(self.rivals):
             if not self.w.hurt:
                 out.update(d.taken.get(label, {}))
@@ -539,6 +545,73 @@ def play(world, starts, plans, fight, seed=19, player=None):
             elif s.place is None:
                 s.place = 1
     return all_
+
+
+def lobbies(world, tables, plans, fight, seed=19, player=None):
+    """Whole lobbies: eight simulated seats that draw from one pool and fight each other. No recorded board is met and no
+    recorded rival holds a unit; a seat that goes out gives its units back. `tables`: eight starts each, all at one round, and
+    `plans`: a plan for every seat. -> [[eight seats]]. The seats shop one after the other, in a new order every round."""
+    if not world.hurt:
+        raise ValueError("seats that fight each other need a world whose fights decide the health lost")
+    if any(len(t) != 8 or len({x["round"]["r"] for x in t}) != 1 for t in tables):
+        raise ValueError("a lobby is eight starts at the same round")
+    out = [[(player or Season)(world, s, p, f"{seed} {n} {i}") for i, (s, p) in enumerate(zip(t, ps))] for n, (t, ps) in enumerate(zip(tables, plans))]
+    rnds = [random.Random(f"{seed} {n}") for n in range(len(out))]
+    for t in out:
+        for s in t:
+            s.table = t
+    for n, label in enumerate(world.labels):
+        now = [(t, rnd) for t, rnd in zip(out, rnds) if t[0].label <= label and any(s.place is None for s in t)]
+        met = [table_pairs(t, rnd) for t, rnd in now]
+        for t, _ in now:
+            for s in t:
+                if s.place is None:
+                    s.note()
+        if fought(label):
+            asked = [(label, a.board_, b.board_, a.level, b.level) for pairs in met for a, b, _ in pairs]
+            got = iter(fight(asked) if asked else [])
+            for (t, rnd), pairs in zip(now, met):
+                table_round(world, label, t, rnd, [(*p, next(got)[0]) for p in pairs])
+        for t, rnd in now:
+            left = [s for s in t if s.place is None]
+            if len(left) > 1 and n + 1 < len(world.labels):
+                for s in rnd.sample(left, len(left)):
+                    s.shop_phase(world.labels[n + 1])
+            else:
+                rank(left, {s: s.hp for s in left}, rnd, 1)
+    return out
+
+
+def table_pairs(table, rnd):
+    """-> [(seat, seat, the second only a copy?)] for the seats still in"""
+    left = [s for s in table if s.place is None]
+    rnd.shuffle(left)
+    pairs = [(left[k], left[k + 1], False) for k in range(0, len(left) - 1, 2)]
+    if len(left) % 2 and len(left) > 1:
+        pairs.append((left[-1], rnd.choice(left[:-1]), True))
+    return pairs
+
+
+def table_round(world, label, table, rnd, fights):
+    """The fights of one lobby in one round, all at the same time. No seat has an edge: they all play alike."""
+    before = {s: s.hp for s in table if s.place is None}
+    for a, b, copy, chance in fights:
+        fair = a.fair(chance)
+        won = rnd.random() < fair
+        for s, first, says, mine in ((a, won, chance, fair), (b, not won, 1 - chance, 1 - fair)):
+            if s is b and copy:
+                continue
+            s.streak = next_streak(s.streak, first)
+            s.gold += shop.WIN * first
+            s.hp -= 0 if first else world.blow(label, says, rnd)
+            s.log[-1].update(won=int(first), chance=mine, gold=s.gold)
+    rank([s for s in before if s.hp <= 0], before, rnd, 1 + sum(s.hp > 0 for s in before))
+
+
+def rank(seats, health, rnd, place):
+    """Places from `place` on, the most health first."""
+    for k, s in enumerate(sorted(seats, key=lambda s: (-health[s], rnd.random()))):
+        s.place = place + k
 
 
 def hurt_round(world, label, now, fight, last):

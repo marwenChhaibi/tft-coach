@@ -435,6 +435,62 @@ ONE = [(re.compile(k), f) for k, f in (
     (r"alone in its row", _of_holder(lambda us, u: all(v is u or v["at"][0] != u["at"][0] for v in us), "the holder was alone in its row")),
     (r"every place", lambda g, boards, who: _places(type("B", (), {"boards": boards, "at": g.at}), None)))]
 
+# What a pick gives: seen on your board, never "it came from the augment": the recording does not say where an item is from.
+LATER = ("Latent Forge", "World Tour", "Forged In Strength")       # their items come long after the pick, not before the next fight
+GIVES = {"One Buff Two Buff": ("DA_RedBuff", "DA_BlueBuff"), "Zz'Rot Portal": ("DA_ZZRotPortal",)}
+NOT_FINISHED = re.compile(r"Component|Emblem|Artifact|Unique|Quest|Consumable|Dangerous|HeavenlyPrayer|Encore")
+
+
+def _next_fight(g, name, q):
+    units = next((b[1] for b in g.boards if b[0] == g.since), None)      # the round of a pick is a player fight
+    if units is None:
+        return None
+    when = f"in the next fight ({g.since})"
+    if name in GIVES:
+        on = [(i, any(g.has(u, i) for u in units)) for i in map(g.names, GIVES[name])]
+        return ", ".join(f"{i} {'was' if x else 'was not'} on a unit" for i, x in on) + f" {when}"
+    items = [i for u in units for i in u["items"]]
+    if "artifact" in q:
+        what, n = "artifact", sum("Artifact" in i for i in items)
+    elif "radiant item" in q:
+        what, n = "radiant item", sum("Radiant" in i for i in items)
+    else:
+        what, n = "finished item", sum(not NOT_FINISHED.search(i) for i in items)
+    if n > 1:
+        return f"{n} {what}s were on units {when}"
+    return f"{('an' if what[0] == 'a' else 'a') if n else 'no'} {what} was on a unit {when}"
+
+
+def _emblem(g, name, q):
+    """`name` "Jazz Circlet" or "Jazz Crown": only that emblem. Any other name: any emblem."""
+    m = re.match(r"(.+) (Circlet|Crown)$", name)
+    official = {k.lower(): v for k, v in g.official.items()}
+    known = {t.lower() for t in g.model.members} if g.model else set()
+    on = judged = active = 0
+    for _, units, _ in g.boards:
+        got = {i.lower().split("_emblem")[0] for u in units for i in u["items"] if "_emblem" in i.lower()
+               and (not m or norm(m[1]) in (norm(official.get(i.lower().split("_emblem")[0])), norm(g.names(i)).removesuffix("emblem")))}
+        on += bool(got)
+        if got & known:
+            judged += 1
+            active += bool(got & {t["id"].lower() for t in g.model.active([{"id": u["id"], "items": u["items"]} for u in units])})
+    what = f"{m[1]} Emblem" if m else "emblem"
+    says = in_fights(on, len(g.boards), f"{'an' if what[0] in 'AEIOUe' else 'a'} {what} was on a unit")
+    if not says or not on or "trait active" not in q:
+        return says
+    if not judged:
+        return f"{says}, trait {NOT_SEEN}"
+    of = f"those {on}" if judged == on else f"the {judged} that can be read"
+    return f"{says}, with {'the' if m else 'its'} trait active in {active} of {of}"
+
+
+GIVEN = [(re.compile(k), f) for k, f in (
+    (r"emblem on a unit", _emblem), (r"(artifact|items?) on (a unit|units) in the next fight", _next_fight))]
+
+
+def _given(row, text):
+    return [f for k, f in GIVEN if k.search(text) and not (f is _next_fight and row["name"] in LATER)]
+
 # Riot's list, which the taps use, against the rules table: DA_GainGold, DA_FeelingLucky, DA_CritQuintessence
 ROW_OF = {"Knowledge Download II": "Gain 21 Gold", "Feeling Lucky+": "Feeling Lucky", "Crit Rune+": "Crit Rune"}
 ITEM_OF = {"soloplate": "Gargoyle Stoneplate", "spiritofredemption": "Spirit Visage"}      # the item the rule is about
@@ -446,10 +502,11 @@ FRONT_ITEMS = ("Evenshroud", "Ionic Spark", "Sunfire", "Bramble Vest", "Aegis of
 TAKEN = "In which round did you take it"
 
 
-def _unread(question):
+def _unread(row):
     """A question of several parts, with a part no answer here is about."""
-    parts = re.findall(r"[^?]+\?", question)
-    return len(parts) > 1 and any(TAKEN not in p and not any(k.search(p) for k, _ in WHOLE + ONE) for p in parts)
+    parts = re.findall(r"[^?]+\?", row["question"])
+    return len(parts) > 1 and any(
+        TAKEN not in p and not _given(row, p) and not any(k.search(p) for k, _ in WHOLE + ONE) for p in parts)
 
 
 def line(kind, name, at, row, did, seen=True):
@@ -467,7 +524,7 @@ def judge(kind, name, at, row, answers):
     memory = "memory" in row["needs"]
     if said:
         did = "; ".join(said)
-        rest = ONLY_YOU if memory else NOT_READ if _unread(q) else NOT_SEEN if len(said) < len(answers) else None
+        rest = ONLY_YOU if memory else NOT_READ if _unread(row) else NOT_SEEN if len(said) < len(answers) else None
         return line(kind, name, at, row, did[0].upper() + did[1:] + (f". The rest {rest}" if rest else "") + ".")
     why = ONLY_YOU if memory else NOT_READ if answers == [] else NOT_SEEN
     return line(kind, name, at, row, why[0].upper() + why[1:] + ".", False)
@@ -492,7 +549,8 @@ def augment_line(game, name, at, table, taps):
     g, q = game(at), row["question"]
     item = ITEM_OF.get(norm(name), name)
     taken = [f"taken at {at}"] if TAKEN in q else []
-    return judge("augment", name, at, row, taken + _about(g, row, lambda us: [u for u in us if g.has(u, item)]) + _whole(g, row))
+    given = [f(g, name_of_row, q) for f in _given(row, q)]
+    return judge("augment", name, at, row, taken + given + _about(g, row, lambda us: [u for u in us if g.has(u, item)]) + _whole(g, row))
 
 
 def encounter_line(game, name, table, taps):

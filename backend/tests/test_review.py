@@ -36,6 +36,14 @@ Patch 19.2b.
 | Late Level | levels | early | In which round did you take it? Were you on time at 3-2, 3-7 and 4-2? | tap, level | Cannot | Arithmetic | secret.md |
 | Two Parts | both | both | Were you on time at 3-2, 3-7 and 4-2? Did the moon rise? | tap, level | Cannot | Arithmetic | secret.md |
 | No Choice | gold | No choice to check: it pays at once | Nothing to check after the game | tap | Cannot | Arithmetic | secret.md |
+| Small Forge | an artifact | use it | Was the artifact on a unit in the next fight? | tap, items | Cannot | Opinion | secret.md |
+| Relic | radiant | use it | Was the radiant item on a unit in the next fight? | tap, items | Cannot | Opinion | secret.md |
+| Smith | items | use them | Were the items on units in the next fight? | tap, items | Cannot | Opinion | secret.md |
+| One Buff Two Buff | two items | use them | Were both items on units in the next fight? | tap, items | Cannot | Opinion | secret.md |
+| World Tour | later | early | In which round did you take it? Were the items on units in the next fight? | tap, items | Cannot | Opinion | secret.md |
+| Tide Circlet | an emblem | the trait | Was the emblem on a unit, with the trait active? | tap, units, items | Cannot | Opinion | secret.md |
+| Branching Out | an emblem | the trait | Was the emblem on a unit, with the trait active? | tap, units, items | Cannot | Opinion | secret.md |
+| Tide Crown | an emblem | the trait | Was the emblem on a unit, with the trait active? Was the item on a unit in the next fight? | tap, units, items | Cannot | Opinion | secret.md |
 
 # Block 2. Placement
 
@@ -177,6 +185,60 @@ class TestReview(unittest.TestCase):
         out = self.lines(taps={"2-1": "Two Parts", "3-2": "No Choice"})
         self.assertRegex(out["augment", "Two Parts"]["did"], r"^Level 6 at 3-2 .*\. The rest not worked out by the app\.$")
         self.assertIsNone(out["augment", "No Choice"]["did"])
+
+    def did(self, name, *items, at="2-1", boards=None):
+        boards = boards if boards is not None else [u("DA_Amumu19", "A1", *items), u("DA_D19", "D7")]
+        return self.lines(taps={at: name}, boards=boards)["augment", name]["did"]
+
+    def test_what_was_on_a_unit_in_the_next_fight(self):
+        art, rad = "DA_Artifact_Fishbones", "DA_InfinityEdgeRadiant"
+        for name, items, says in (
+                ("Small Forge", [art], "An artifact was on a unit in the next fight (2-1)."),
+                ("Small Forge", [SWORD], "No artifact was on a unit in the next fight (2-1)."),
+                ("Relic", [rad], "A radiant item was on a unit in the next fight (2-1)."),
+                ("Relic", [SWORD], "No radiant item was on a unit in the next fight (2-1)."),
+                ("Smith", [SWORD, rad], "2 finished items were on units in the next fight (2-1)."),
+                ("Smith", [art, "DA_Component_BFSword", "DA_Tide19_Emblem"], "No finished item was on a unit in the next fight (2-1)."),
+                ("Smith", ["DA_Bard19_UniqueItem"], "No finished item was on a unit in the next fight (2-1).")):
+            with self.subTest(name=name, items=items):
+                self.assertEqual(self.did(name, *items), says)
+
+    def test_an_augment_that_always_gives_the_same_items_names_them(self):
+        self.assertRegex(self.did("One Buff Two Buff", "DA_RedBuff"),
+                         r"^Red Buff was on a unit, \w+ Buff was not on a unit in the next fight \(2-1\)\.$")
+
+    def test_an_item_that_comes_later_is_not_looked_for_in_the_next_fight(self):
+        self.assertEqual(self.did("World Tour", SWORD), "Taken at 2-1. The rest not worked out by the app.")
+
+    def test_no_board_in_the_round_of_the_pick_is_not_seen(self):
+        self.assertEqual(self.did("Small Forge", boards=[]), "Not seen.")
+        g = SimpleNamespace(since="2-1", boards=[("2-2", [{"items": ["DA_Artifact_Fishbones"]}], [])])
+        self.assertIsNone(review._next_fight(g, "Small Forge", "Was the artifact on a unit in the next fight?"))
+
+    def test_an_emblem_and_its_trait(self):
+        tide, moon = "DA_Tide19_Emblem", "DA_Moon19_Emblem"
+        on = {"DA_Tide19"}
+        g = SimpleNamespace(names=lambda i: i, official={"DA_Tide19": "Tide", "DA_Moon19": "Moon"},
+                            model=SimpleNamespace(members={"DA_Tide19": 1, "DA_Moon19": 1},
+                                                  active=lambda us: [{"id": x} for x in on if len(us) > 1]),
+                            boards=[("2-1", [{"id": "a", "items": [tide]}, {"id": "b", "items": []}], []),
+                                    ("2-2", [{"id": "a", "items": [tide]}], []), ("2-3", [{"id": "a", "items": [moon]}], [])])
+        q = "Was the emblem on a unit, with the trait active?"
+        self.assertEqual(review._emblem(g, "Tide Circlet", q),
+                         "a Tide Emblem was on a unit in 2 of 3 fights, with the trait active in 1 of those 2")
+        self.assertEqual(review._emblem(g, "Branching Out", q),
+                         "an emblem was on a unit in 3 of 3 fights, with its trait active in 1 of those 3")
+        self.assertEqual(review._emblem(g, "Branching Out", "Was the emblem on a unit?"), "an emblem was on a unit in 3 of 3 fights")
+        self.assertEqual(review._emblem(g, "Sun Crown", q), "a Sun Emblem was on a unit in 0 of 3 fights")
+        g.model.members = {"DA_Moon19": 1}                       # a trait the app cannot count is not "not active"
+        self.assertEqual(review._emblem(g, "Tide Crown", q), "a Tide Emblem was on a unit in 2 of 3 fights, trait not seen")
+        self.assertIn("in 0 of the 1 that can be read", review._emblem(g, "Branching Out", q))
+        g.boards = []
+        self.assertIsNone(review._emblem(g, "Tide Circlet", q))
+
+    def test_a_crown_answers_both_parts(self):
+        self.assertRegex(self.did("Tide Crown", SWORD),
+                         r"^A Tide Emblem was on a unit in 0 of \d+ fights; a finished item was on a unit in the next fight \(2-1\)\.$")
 
     def test_no_cells_or_no_roles_is_not_seen(self):
         self.assertEqual(self.lines(taps={"2-1": "Group Hug"})["augment", "Group Hug"]["did"], "Not seen.")

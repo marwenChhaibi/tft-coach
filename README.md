@@ -111,7 +111,7 @@ an answer to see why; the score counts as you go. Details: `docs/changes/2026-12
 
 ### You vs challengers (L6)
 
-The `challengers` command (network, twice per UTC day, run by the auto-refresh) walks the top 300
+The `challengers` command (network, once per UTC day, run by the auto-refresh) walks the top 300
 of MetaTFT's global leaderboard and, for the players who record their games with the MetaTFT app,
 downloads up to 15 of their newest ranked games of the last 14 days, each once. It keeps only a
 per-round summary in `data/challengers/games.json`. `data/reports/challengers.html` puts your games

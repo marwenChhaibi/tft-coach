@@ -1,4 +1,4 @@
-"""tftcoach/day.py: MetaTFT's list twice and statistics once per UTC day, in order (list, recordings, statistics). Made-up site."""
+"""tftcoach/day.py: MetaTFT's list and statistics once per UTC day, in order (list, recordings, statistics). Made-up site."""
 import calendar
 import json
 import tempfile
@@ -62,12 +62,12 @@ class DayTest(unittest.TestCase):
         self.event("games", "finish", t, **{"why": "complete", "pages": 300, **more})
 
     def tick(self):
-        """One tick of refresh.vbs: the list, the statistics by rank, and last the recordings (after each list, as in the lab's daily.py)."""
+        """One tick of refresh.vbs: the list, the statistics by rank, and last the recordings."""
         main(["--data-dir", self.d, "challengers"])
         events = challengers.read_record(self.d)
         collect.run(self.d, now=self.now, sleep=lambda s: None, log=lambda m: None, get_tactics=lambda *a, **k: None)
-        lists = [e["t"] for e in events if e["job"] == "games" and e["what"] == "finish"]
-        if day.listed(events, self.now) and not any(e["job"] == "fights" and e["run"] >= lists[-1] for e in events):
+        today = self.now // day.DAY
+        if day.listed(events, self.now) and not any(e["job"] == "fights" and e["run"] // day.DAY == today for e in events):
             self.asked.append(("recordings", self.now))
             self.event("fights", "start")
 
@@ -85,8 +85,7 @@ class DayTest(unittest.TestCase):
     def test_a_whole_day_and_the_next(self):
         ran = self.jobs(utc(2026, 12, 29), 48)
         lists = [h for job, h in ran if job == "list"]
-        self.assertEqual(lists, [0, 12, 24, 36], "a list at midnight and one at midday")
-        self.assertEqual(len([1 for job, h in ran if job == "recordings"]), 4, "the recordings follow each list")
+        self.assertEqual(lists, [0, 24], "one list a day, nothing around midday")
         first_day = [job for job, h in ran if h < 1]
         self.assertEqual(first_day, ["list", "recordings", "statistics"])
         self.assertEqual([job for job, h in ran if 24 <= h < 24.5][:3], ["list", "recordings", "statistics"])
@@ -95,7 +94,7 @@ class DayTest(unittest.TestCase):
         self.now = utc(2027, 1, 2)
         self.go()
         ran = self.jobs(utc(2027, 1, 4), 72)
-        self.assertEqual([h for job, h in ran if job == "list"], [0, 12, 24 + 13 + 5 / 60, 48, 60])
+        self.assertEqual([h for job, h in ran if job == "list"], [0, 24 + 13 + 5 / 60, 48])
         fifth = [(job, h - 24) for job, h in ran if 24 <= h < 48]
         self.assertEqual([job for job, h in fifth][:3], ["list", "recordings", "statistics"])
         self.assertGreater(min(h for job, h in fifth), 13)
@@ -113,20 +112,14 @@ class DayTest(unittest.TestCase):
             with self.subTest(why):
                 challengers.record_path(self.d).unlink(missing_ok=True)
                 self.list_(why=why)
-                self.assertIn("done", day.no_list(self.d, self.now + 12 * HOUR - 1))
-                self.assertEqual(day.no_list(self.d, self.now + 12 * HOUR), "")
+                self.assertIn("done", day.no_list(self.d, self.now + 12 * HOUR))
+                self.assertEqual(day.no_list(self.d, self.now + 24 * HOUR), "")
         challengers.record_path(self.d).unlink()
         self.list_(why="no ladder", pages=None)
         self.assertEqual(day.no_list(self.d, self.now + 300), "")
         self.list_(why="offline")
         self.assertIn("no answer", day.no_list(self.d, self.now + 300))
         self.assertEqual(day.no_list(self.d, self.now + HOUR), "")
-
-    def test_a_late_morning_list_moves_the_midday_one(self):
-        self.now += 11 * HOUR
-        self.list_()
-        self.assertIn("done", day.no_list(self.d, self.now + 2 * HOUR))
-        self.assertEqual(day.no_list(self.d, self.now + day.APART), "")
 
     def test_the_statistics_wait_for_both_but_not_for_ever(self):
         self.assertIn("list", day.no_statistics(self.d, self.now))

@@ -19,7 +19,7 @@ import time
 import urllib.error
 from pathlib import Path
 
-from tftcoach import challengers, gate
+from tftcoach import challengers, day, gate
 
 from . import fights, lock, samespot
 from .patches import utc
@@ -44,17 +44,19 @@ def closed(data_dir, now):
         return "already ran today"
     if now - ((challengers.load(data_dir).get("_meta") or {}).get("running", 0)) < challengers.RUNNING_H * 3600:
         return "the challenger download is running"
+    if day.last_count(now) and not day.listed(events, now):
+        return "today's list, after 13:00 UTC, comes first"
     if now % DAY < EVENING * 3600 and not _list_ready(events, now):
         return "waiting for today's list of games"
     return ""
 
 
 def _list_ready(events, now):
-    """Are today's games listed, and their addresses looked up after that?"""
-    ends = {j: [e["t"] for e in events if e["job"] == j and e["what"] == "finish" and e["why"] in ok]
+    """Are today's games listed, by a list that started today, and their addresses looked up after that?"""
+    ends = {j: [e for e in events if e["job"] == j and e["what"] == "finish" and e["why"] in ok]
             for j, ok in (("games", LISTED), ("boards", ("complete",)))}
-    today = [t for t in ends["games"] if t // DAY == now // DAY]
-    return bool(today) and any(t >= today[-1] for t in ends["boards"])
+    today = [e["t"] for e in ends["games"] if e["run"] // DAY == now // DAY]
+    return bool(today) and any(e["t"] >= today[-1] for e in ends["boards"])
 
 
 class Alive:

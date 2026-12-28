@@ -112,7 +112,7 @@ class CollectTest(unittest.TestCase):
         snaps = self.q("SELECT COUNT(*) FROM snapshots")
         self.run_all(now=NOW + 600, fetch=spy)
         self.assertEqual(len(asked), 38)
-        self.run_all(now=NOW + 13 * 3600, fetch=spy)
+        self.run_all(now=NOW + 25 * 3600, fetch=spy)
         self.assertEqual(len(asked), 76)
         self.assertEqual(self.q("SELECT COUNT(*) FROM snapshots"), snaps)
 
@@ -127,13 +127,13 @@ class CollectTest(unittest.TestCase):
 
     def test_newest_snapshot_replaces_the_old_one_in_the_views(self):
         self.run_all()
-        self.run_all(now=NOW + 13 * 3600, fetch=lambda u: stat_api(u, [1] * 8) if "metatft" in u else fetch(u))
+        self.run_all(now=NOW + 25 * 3600, fetch=lambda u: stat_api(u, [1] * 8) if "metatft" in u else fetch(u))
         self.assertEqual(self.q("SELECT n, avg FROM latest WHERE source='metatft' AND rank='GOLD' AND kind='unit' "
                                 "AND key='DA_XAA19'"), [(16, 4.5)])
 
     def test_going_back_to_an_older_answer_is_the_newest_again(self):
         for i, p in enumerate(([2] * 8, [1] * 8, [2] * 8)):
-            self.run_all(now=NOW + i * 13 * 3600, fetch=lambda u, p=p: stat_api(u, p) if "metatft" in u else fetch(u))
+            self.run_all(now=NOW + i * 25 * 3600, fetch=lambda u, p=p: stat_api(u, p) if "metatft" in u else fetch(u))
         self.assertEqual(self.q("SELECT n FROM latest WHERE source='metatft' AND rank='GOLD' AND kind='item' LIMIT 1"),
                          [(16,)])
 
@@ -143,7 +143,7 @@ class CollectTest(unittest.TestCase):
             if "metatft" in u:
                 raise collect.Stop("HTTP 429")
             return fetch(u)
-        ok, log = self.run_all(now=NOW + 13 * 3600, fetch=broken)
+        ok, log = self.run_all(now=NOW + 25 * 3600, fetch=broken)
         self.assertFalse(ok)
         self.assertIn("HTTP 429", log)
         self.assertEqual(self.q("SELECT COUNT(*) FROM latest_snapshots WHERE source='metatft'"), [(33,)])
@@ -272,7 +272,7 @@ class CollectTest(unittest.TestCase):
                 asked.append(u)
                 raise collect.Stop("HTTP 429")
             return fetch(u)
-        ok, log = self.run_all(now=NOW + 13 * 3600, fetch=refuse)
+        ok, log = self.run_all(now=NOW + 25 * 3600, fetch=refuse)
         self.assertFalse(ok)
         self.assertEqual(len(asked), 1)                                         # the other ranks are not asked
         self.assertEqual(tactics_comps.load(self.dir, "master")["fetched_at"], NOW)

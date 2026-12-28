@@ -1,6 +1,7 @@
 """One database for every source we may use, ready for analysis: data/collect/collect.db.
 
-`collect` fetches what is due (each source at most every 12 h, one request at a time with a pause) and
+`collect` fetches what is due (MetaTFT once per UTC day and last of its jobs, see day.py;
+the other sources at most every 12 h; one request at a time with a pause) and
 reads the files other jobs already downloaded, so nothing is requested twice. `collect --riot` adds raw
 ranked games from several ranks and regions through Riot's official API.
 
@@ -33,7 +34,7 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
-from . import gate, tactics, tactics_comps
+from . import day, gate, tactics, tactics_comps
 from .boards import board_from_participant
 from .riot import ELITE_TIERS, RANKED_TFT_QUEUE, RiotAuthError
 
@@ -555,7 +556,7 @@ def run(data_dir, fetch=None, sleep=time.sleep, now=None, log=print, force=False
     now = time.time() if now is None else now
     shut = ""
     if fetch is None:                        # MetaTFT is asked through the gate; the other sites pass straight through
-        shut = gate.closed(data_dir, now)
+        shut = gate.closed(data_dir, now) or ("" if force else day.no_statistics(data_dir, now))
         door = gate.Gate(data_dir, "collect")
         fetch = lambda url: fetch_json(url, door.open)  # noqa: E731
     if shut:
@@ -563,7 +564,7 @@ def run(data_dir, fetch=None, sleep=time.sleep, now=None, log=print, force=False
     con = connect(path(data_dir))
     kw = dict(now=now, log=log, force=force, data_dir=data_dir, fetch=fetch, sleep=sleep)
     try:
-        ok = [bool(shut) or step(con, "metatft", metatft, every=EVERY, **kw),
+        ok = [bool(shut) or step(con, "metatft", metatft, every=day.since(now), **kw),
               step(con, "tactics.tools", tactics_tools, every=EVERY, get=get_tactics, **kw),
               step(con, "tactics.tools comps", tactics_tools_comps, every=HOUR, **kw),
               step(con, "tftacademy", academy, every=EVERY, **kw),

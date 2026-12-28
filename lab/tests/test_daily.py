@@ -271,6 +271,24 @@ class Daily(unittest.TestCase):
         self.refuses(t, "list of games")
         self.assertEqual(self.run_(utc(2026, 12, 27, daily.EVENING)), 10)
 
+    def test_5_january_waits_for_the_list_after_13_even_in_the_evening(self):
+        z, day5 = samespot.deadline(), utc(2027, 1, 5)
+        self.go(utc(2027, 1, 2))
+        self.event(day5 + 1200, "games", "finish", run=day5 - 600, why="complete", pages=300)      # begun on the 4th
+        self.event(day5 + 1300, "boards", "finish", why="complete")
+        for t in (day5 + 3600, z + 60, day5 + 23 * 3600):
+            self.refuses(t, "comes first")
+        self.event(z + 1800, "games", "finish", run=z + 60, why="complete", pages=300)
+        self.refuses(z + 1900, "list of games")
+        self.event(z + 2000, "boards", "finish", why="complete")
+        self.assertEqual(self.run_(z + 2100), 10)
+
+    def test_a_list_that_began_yesterday_is_not_todays(self):
+        t = utc(2026, 12, 28) + 1800
+        self.event(t - 600, "games", "finish", run=t - 3000, why="complete")
+        self.event(t - 500, "boards", "finish", why="complete")
+        self.refuses(t, "list of games")
+
     def test_a_list_cut_at_200_games_counts_and_the_rest_comes_the_next_day(self):
         t = self.t + DAY
         self.event(t - 600, "games", "finish", why="200-game cap")

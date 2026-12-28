@@ -6,10 +6,10 @@
   rounds (alias academy)  L4: round-by-round reports from TFTAcademy's log and MetaTFT's game store
                           (--if-changed: do nothing when no recorder file changed since the last run)
   stats                   download tactics.tools unit and item stats (at most every 12 h; needs network)
-  challengers             L6: download top-ladder players' round-by-round MetaTFT app recordings (at most
-                          every 12 h; needs network); rounds compares you with them (challengers.html)
-  collect                 every other source into one database for analysis, data/collect/collect.db (each at
-                          most every 12 h; needs network). --riot: raw games of several ranks and
+  challengers             L6: download top-ladder players' round-by-round MetaTFT app recordings (once
+                          per UTC day; needs network); rounds compares you with them (challengers.html)
+  collect                 every other source into one database for analysis, data/collect/collect.db (MetaTFT
+                          once per UTC day, others at most every 12 h; needs network). --riot: raw games of several ranks and
                           regions (needs the Riot key). --report: what is in it
   debrief                 AI debrief: Claude explains the computed numbers of your latest games, once per
                           game (needs network and an Anthropic API key; rounds puts it on the page)
@@ -20,9 +20,10 @@ import argparse
 import datetime as dt
 import os
 import sys
+import time
 from pathlib import Path
 
-from . import academy, challengers, coach, collect, debrief, habits, metatft, patchdata, plan, quiz, refresh, report, rounds, sync, tactics
+from . import academy, challengers, coach, collect, day, debrief, habits, metatft, patchdata, plan, quiz, refresh, report, rounds, sync, tactics
 from .db import DB
 from .riot import ELITE_TIERS, KeyMark, RiotAuthError, RiotClient
 
@@ -180,7 +181,11 @@ def cmd_stats(args, db, data_dir):
 def cmd_challengers(args, db, data_dir):
     if args.running:                                # for scripts/refresh.vbs: exit code 3 while a list job is at work
         sys.exit(3 if challengers.running(data_dir) else 0)
-    challengers.refresh(data_dir, top=args.top, max_age_h=args.max_age_hours)
+    if args.max_age_hours is None:                  # the auto-refresh: one list per UTC day
+        if why := day.no_list(data_dir, time.time()):
+            print(f"challenger games: no list now, {why}")
+            return
+    challengers.refresh(data_dir, top=args.top, max_age_h=args.max_age_hours or 0)
 
 
 def cmd_debrief(args, db, data_dir):
@@ -240,7 +245,8 @@ def main(argv=None):
     st.add_argument("--max-age-hours", type=float, default=tactics.MAX_AGE_H)
     ch = sub.add_parser("challengers")
     ch.add_argument("--top", type=int, default=challengers.TOP, help="leaderboard places looked at")
-    ch.add_argument("--max-age-hours", type=float, default=challengers.MAX_AGE_H)
+    ch.add_argument("--max-age-hours", type=float,
+                    help="by hand: list again when the last one is older than this (default: once per UTC day)")
     ch.add_argument("--running", action="store_true", help="download nothing; exit code 3 while a list job is running")
     co = sub.add_parser("collect")
     co.add_argument("--riot", action="store_true", help="download the raw-game sample instead (Riot key)")

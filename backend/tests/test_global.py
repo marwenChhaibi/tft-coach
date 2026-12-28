@@ -161,6 +161,31 @@ class Job(unittest.TestCase):
         ask.assert_not_called()
         self.assertEqual({p: p.read_bytes() for p in Path(self.d).rglob("*") if p.is_file()}, before)
 
+    def test_once_a_day_after_the_list_and_the_recordings(self):
+        t, log = 1_798_502_400, Path(self.d) / "challengers" / "record.jsonl"        # 29 December 2026, 00:00 UTC
+        log.parent.mkdir()
+
+        def event(at, what_job, what, **more):
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"t": at, "run": at, "job": what_job, "what": what, **more}) + "\n")
+
+        def asked(at):
+            f = Fetch()
+            with mock.patch.object(gate, "closed", lambda *a: ""), mock.patch.object(job, "_fetch", lambda url, door: f(url)):
+                run(self.d, None, now=at)
+            return bool(f.urls)
+        self.assertFalse(asked(t + 600), "no list yet")
+        event(t + 700, "games", "finish", why="complete", pages=300)
+        self.assertFalse(asked(t + 1200), "no recordings yet")
+        event(t + 1300, "fights", "start")
+        self.assertTrue(asked(t + 3600))
+        self.assertFalse(asked(t + 15 * 3600), "nothing 12 hours later")
+        self.assertFalse(asked(t + 86400 - 1))
+        self.assertFalse(asked(t + 86400 + 60), "the next day starts with its list")
+        event(t + 86400 + 100, "games", "finish", why="complete", pages=300)
+        event(t + 86400 + 200, "fights", "start")
+        self.assertTrue(asked(t + 86400 + 300))
+
     def test_one_comp_may_fail_but_not_all(self):
         out = run(self.d, Fetch(fail=("2",)), now=1e6)
         self.assertIsNone(out["error"])

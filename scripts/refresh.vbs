@@ -50,7 +50,7 @@ cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-c
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\stats-last.log"" 2>&1""", 0, True
 
 ' L6 (network, mounts only the data folder): the list of top-ladder players' MetaTFT app recordings,
-' at most every 12 h; the rounds run below compares your games with them on challengers.html.
+' one list per UTC day, before every other MetaTFT job (tftcoach\day.py); the rounds run below compares your games with them on challengers.html.
 If Not daily Then
     cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach challengers"
     sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\challengers-last.log"" 2>&1""", 0, True
@@ -93,16 +93,16 @@ cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-c
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\assets-last.log"" 2>&1""", 0, True
 
 ' Everybody's games for the web app's Stats tab (network, mounts only the data folder): MetaTFT's comp
-' statistics into data\global\stats.json, at most every 12 h, one request a second. A failed run keeps
-' the last copy.
+' statistics into data\global\stats.json, once per UTC day, after the list and the recordings, so usually
+' in a later tick than theirs (tftcoach\day.py); one request a second. A failed run keeps the last copy.
 If Not daily Then
     cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.global_stats"
     sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\global-last.log"" 2>&1""", 0, True
 End If
 
 ' One database for analysis, data\collect\collect.db (network, mounts only the data folder): MetaTFT's
-' statistics by rank, tactics.tools' five rank files and TFT Academy's comp list, each at most every
-' 12 h, plus the files and games the steps above already downloaded. Waits, so MetaTFT never gets two
+' statistics by rank (once per UTC day, after the recordings), tactics.tools' five rank files and TFT
+' Academy's comp list (at most every 12 h), plus the files and games the steps above already downloaded. Waits, so MetaTFT never gets two
 ' jobs at once. With a Riot key, a small sample of raw games from other ranks and regions follows
 ' without waiting (at most every 12 h; it skips itself while another one runs).
 If Not daily Then

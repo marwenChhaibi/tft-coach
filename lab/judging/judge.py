@@ -1,7 +1,7 @@
 """Gate 2: one copy bot version against the 20 judging players, by KARIM's marks and with KARIM's own functions.
 
 judge.py rehearse VERSION               never reads a judging player: ten teaching players stand in, taught by the other twenty
-judge.py announce VERSION TRY COMMIT    writes down the fingerprints of everything a run reads
+judge.py announce VERSION TRY COMMIT BOT    writes down the fingerprints of everything a run reads
 judge.py run VERSION TRY                once; refuses a used try, a fourth try, and anything that is not what was announced
 judge.py replay VERSION TRY             only after a pass: the same bot and seed, fights by a model that never saw the 20 players
 
@@ -30,6 +30,7 @@ NOTES = [
     "that never saw the 20 players passes too.",
     "From version 2 on, a teaching game that ended within the hour of the judged one is left out of it.",
     "Version 2 was tuned with more than 25 settings on the teaching players, and its fight corrections were measured on them.",
+    "Version 3 was chosen with 20 more settings on the same teaching players. Its fight corrections come from whole boards and were kept for that reason: practice got worse with them.",
 ]
 
 
@@ -127,7 +128,7 @@ def job(a):
     else:
         with open(f"{DATA}/lab/encounters/table.json", encoding="utf-8") as f:
             cheap = {k for k, n in json.load(f).items() if n == "Cheaper Levels"}
-        sims = copybot.play(copybot.world(taught, price, eye, settings), more,
+        sims = copybot.play(copybot.world(taught, price, eye, settings, quick), more,
                             copybot.Teacher(taught, price, settings, cheap), quick, SEED)
     return who, [[{**{k: x.get(k) for k in ("r", "off", *WHAT)}, "fight": "won" in x} for x in s.log] for s in sims]
 
@@ -225,11 +226,12 @@ def paths(version, n):
     return f"{OUT}/announced-try{n}-version{version}.json", f"{OUT}/judged-try{n}.json", f"{OUT}/judged-try{n}-replay.json"
 
 
-def announce(version, n, commit):
+def announce(version, n, commit, bot):
+    """`commit`: the one this is announced and run from. `bot`: the one the version was frozen in."""
     note, done, _ = paths(version, n)
     if os.path.exists(done):
         raise ValueError("this try is used")
-    said = {"version": str(version), "try": int(n), "commit": commit, **fingerprints()}
+    said = {"version": str(version), "try": int(n), "commit": commit, "bot commit": bot, "plays": PLAYS, "seed": SEED, **fingerprints()}
     with open(note, "x", encoding="utf-8") as f:
         json.dump(said, f, indent=1)
     return said
@@ -257,9 +259,9 @@ def allowed(mode, version, n):
     return out
 
 
-def main(mode, version, n=None, commit=None):
+def main(mode, version, n=None, commit=None, bot=None):
     if mode == "announce":
-        print(json.dumps(announce(version, n, commit), indent=1))
+        print(json.dumps(announce(version, n, commit, bot), indent=1))
         return
     if mode not in ("rehearse", "run", "replay"):
         raise ValueError(mode)

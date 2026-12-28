@@ -23,7 +23,7 @@ def job(a):
     name,over,f=a
     G,o=load(); over=dict(over); over.update(edge=(.154,.188,.09)[f] if over.get('edge')=='fit' else over.get('edge',0)); play=set(o[f::3]); A=[g for g in G if g["player"] not in play]; B=[g for g in G if g["player"] in play]
     price=costs.load("/data"); table=s.trait_table(A); model=Explainer("/data").model
-    world=s.World(A,price,s.Eye(model,table),bool(over.get("ends"))); starts=[s.start_of(g,"2-1") for g in B]
+    world=s.World(A,price,s.Eye(model,table),bool(over.get("ends")),s.Quick(model,table) if over.get("hurt") else None); starts=[s.start_of(g,"2-1") for g in B]
     enc=json.load(open("/data/lab/encounters/table.json")); skip={k for k,v in enc.items() if v=="Cheaper Levels"}
     if over.get("plan"):
         s.Season=Old; past=s.Past(A,price,"2-1",s.kept(A)); plans=[p for x in starts for p in [past.plan(x)]*T]
@@ -37,7 +37,7 @@ def job(a):
                     if r: self.board_=list(r["me"])
         else: Truth=cb.CopyBot
         s.Season=Truth; t=cb.Teacher(A,price,{**cb.VERSIONS[1],**over},skip); plans=[{"teacher":t}]*(T*len(B))
-    sims=s.play(world,[x for x in starts for _ in range(T)],plans,s.Quick(model,table),1927)
+    sims=s.play(world,[x for x in starts for _ in range(T)],plans,s.Quick(model,table),over.get("seed",1927))
     real=[]
     for g in B:
         rs=[]

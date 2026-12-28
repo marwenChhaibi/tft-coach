@@ -90,8 +90,9 @@ class Switches(unittest.TestCase):
     """Any of the four decisions can be handed back to the copy bot."""
 
     def logs(self, player, *swap, version=2):
-        g, v = [{**x, "ended": n * 9999} for n, x in enumerate(games())], copybot.VERSIONS[version]
-        w = copybot.world(g, PRICE, season.Eye(model(), {}), v)
+        g, v = [{**x, "ended": n * 9999, "rounds": [{**r, "op": r["me"], "op_lvl": r["lvl"]} for r in x["rounds"]]}
+                for n, x in enumerate(games())], copybot.VERSIONS[version]
+        w = copybot.world(g, PRICE, season.Eye(model(), {}), v, lambda f: [(.5, None)] * len(f))
         t = copybot.Teacher(g, PRICE, v)
         starts = [{**start([[A, 1, []], [B, 1, []]]), "ended": -9999}] * 8
         return [x.log for x in season.play(w, starts, [{"teacher": t, "swap": swap}] * 8, lambda f: [(.5, None)] * len(f), 3, player)]
@@ -146,6 +147,23 @@ class Playing(unittest.TestCase):
         g = games()
         with self.assertRaises(ValueError):
             copybot.play(season.World(g, PRICE, season.Eye(model(), {})), [], teacher(g, ends=True), None, 1)
+        with self.assertRaises(ValueError):
+            copybot.play(season.World(g, PRICE, season.Eye(model(), {})), [], teacher(g, hurt=True), None, 1)
+        with self.assertRaises(ValueError):                             # rivals with health need a fight to lose it in
+            copybot.world(g, PRICE, season.Eye(model(), {}), {"hurt": True})
+
+    def test_the_money_choice_knows_how_far_the_best_cheap_unit_is(self):
+        dear = next(u for u, c in PRICE.items() if c > 3)
+        self.assertEqual(copybot.most_copies({A: 5, B: 2, dear: 8}, PRICE), 5)
+        self.assertEqual(copybot.most_copies({}, PRICE), 0)
+        for more, size in (({}, 5), ({"stay": 2}, 6)):
+            t, seen = teacher(games(), **more), []
+            t.money = lambda label, now, closed, rnd: seen.append(now) or {"buys": 0, "up": 0, "rolls": 0, "keep": 50, "spare": 0}
+            b = bot([[A, 2, []]], t)
+            b.shop_phase("3-2")
+            self.assertEqual(len(seen[0]), size)
+            if more:
+                self.assertEqual(seen[0][-1], 3)
 
     def test_level_is_bought_whole_or_not_at_all(self):
         b = bot([[A, 1, []]], lvl=5, xp=0, gold=50)
@@ -221,3 +239,9 @@ class Frozen(unittest.TestCase):
         self.assertEqual({k: v for k, v in copybot.VERSIONS[2].items() if copybot.VERSIONS[1].get(k) != v}, {
             "change": "fight chances corrected, looks 5 rounds ahead, no debt, no game of the same hour, rivals play their last round",
             "ahead": 5, "sure": .68, "edge": .148, "debt": False, "apart": True, "ends": True})
+
+    def test_version_3_does_not_change(self):
+        self.assertEqual({k: v for k, v in copybot.VERSIONS[3].items() if copybot.VERSIONS[2].get(k) != v}, {
+            "change": "fights decide the health lost, rivals carry health, knows how far its best cheap unit is from three stars, "
+                      "fight corrections from whole boards",
+            "hurt": True, "stay": 2, "sure": .91, "edge": .297})

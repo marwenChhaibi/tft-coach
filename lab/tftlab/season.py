@@ -21,6 +21,7 @@ lost in a defeat or None)]. A board is [[unit, stars, [items]]]. `Quick` is the 
 from __future__ import annotations
 
 import argparse
+import bisect
 import collections
 import json
 import math
@@ -37,6 +38,7 @@ ROUNDS = [f"{s}-{k}" for s in range(2, 9) for k in range(1, 8)]
 WANTED = .2              # points a unit of the plan gets on top when the player chooses whom to field
 GAIN = 0.0               # a unit outside the plan is bought when, with two stars, it would add more points than this
 WORST = 30               # more health than this in one defeat is a recording that ends the game, not a fight
+NEAREST = 30             # recorded defeats a loss of health is drawn from
 ENOUGH = 20              # real players a round needs before anything is read off it
 ALIKE = 10               # similar games a plan is made of
 ITEMS = .3               # what the same finished items count for, next to the same units, when games are compared
@@ -108,6 +110,7 @@ class Donor:
 
     def __init__(self, game, price, ends=False):
         self.id, self.board, self.level, self.extra, self.items, self.taken = game["id"], {}, {}, {}, {}, {}
+        self.health = {r["r"]: r["hp0"] for r in game["rounds"] if r["hp0"] is not None}
         before, streak = None, 0
         for r in game["rounds"]:
             if real_round(r["r"]) and known(r):
@@ -133,6 +136,10 @@ class Donor:
             self.fights[end["r"]], self.level[end["r"]] = list(end["me"]), end["lvl"]
             self.taken[end["r"]] = copies(end["me"] + end["bench"], price)
         self.last = max(self.fights, default="")
+
+    def at(self, label):
+        """The round whose board this player stands with at `label`: that one, or the last one recorded before it."""
+        return label if label in self.fights else max((k for k in self.fights if k < label), default=min(self.fights))
 
 
 def copies(units, price):
@@ -171,9 +178,11 @@ class Eye:
 class World:
     """Everything the simulated games draw from: donors, health lost, prices, the round labels."""
 
-    def __init__(self, games, price, eye, ends=False):
-        """`ends`: rivals also play the round they went out in."""
-        self.price, self.eye, self.ends = price, eye, bool(ends)
+    def __init__(self, games, price, eye, ends=False, hurt=None):
+        """`ends`: rivals also play the round they went out in. `hurt`: a quick fight. With it a defeat costs what recorded players
+        lost in defeats that looked as likely, and rivals carry health and go out when their own fights have used it up."""
+        self.price, self.eye, self.ends, self.hurt = price, eye, bool(ends), hurt
+        self.blows = blows(games, price, hurt) if hurt else {}
         self.donors = [d for d in (Donor(g, price, ends) for g in games) if len(d.board) >= 5]
         if len(self.donors) < 7:
             raise ValueError("a lobby needs seven rivals")
@@ -208,6 +217,34 @@ class World:
                 return rnd.choice(self.lost[str(s)])
         return 5
 
+    def blow(self, label, chance, rnd):
+        """Health lost in a defeat that had this chance to be a win: one of the NEAREST recorded defeats of the stage."""
+        for s in range(int(label[0]), 1, -1):
+            if str(s) in self.blows:
+                x, lost = self.blows[str(s)]
+                n = min(NEAREST, len(x))
+                mid = (bisect.bisect_left(x, chance) + bisect.bisect_right(x, chance)) // 2
+                i = max(0, min(len(x) - n, mid - n // 2))
+                return lost[rnd.randrange(i, i + n)]
+        return self.damage(label, rnd)
+
+
+def blows(games, price, fight):
+    """{stage: ([chance the fight gave the loser, rising], [health lost])} from recorded defeats, both boards whole: a
+    board with fewer units than its level is a gap in the recording, and the fight would take it for a weak one."""
+    asked, lost = [], []
+    for g in games:
+        for r in g["rounds"]:
+            if (r["kind"] == "PVP" and r["won"] == 0 and real_round(r["r"]) and known(r) and r["me"] and r["op"]
+                    and r["op_lvl"] and len(r["me"]) >= r["lvl"] and len(r["op"]) >= r["op_lvl"] and r["hp1"] is not None and r["hp1"] > 0
+                    and 0 < r["hp0"] - r["hp1"] <= WORST):
+                asked.append((r["r"], r["me"], r["op"], r["lvl"], r["op_lvl"]))
+                lost.append(r["hp0"] - r["hp1"])
+    by = collections.defaultdict(list)
+    for a, (chance, _), d in zip(asked, fight(asked) if asked else [], lost):
+        by[a[0][0]].append((chance, d))
+    return {k: tuple(zip(*sorted(v))) for k, v in by.items() if len(v) >= 2 * NEAREST}
+
 
 class Season:
     """One simulated game. plan = {"want": {unit: [stars, [items]]}, "level": {round: level}, "rolls": {round: rolls},
@@ -235,6 +272,53 @@ class Season:
         self.last_ = None, []
         self.log, self.place, self.rolls = [], None, r["rolls"]
         self.coming = self.label                                            # the round whose shop is open
+        self.due, self.met = None, None                                     # `World.hurt` only: the loss at stake, the rival met
+
+    # ---------- rivals with health (`World.hurt`) ----------
+
+    def gather(self):
+        """Every rival starts with the health its player had at this round."""
+        self.health = [d.health.get(d.at(self.label), self.hp) for d in self.rivals]
+
+    def alive(self):
+        return [n for n, h in enumerate(self.health) if h > 0]
+
+    def pairs(self):
+        """-> (the rival met or None, a copy only?, [(rival, rival, the second only a copy?)]). An odd one out meets a copy of
+        somebody else's board, and that somebody loses nothing."""
+        left = self.alive()
+        if not left:
+            return None, False, []
+        people = [None, *left]
+        self.rnd.shuffle(people)
+        pairs = [(people[n], people[n + 1], False) for n in range(0, len(people) - 1, 2)]
+        if len(people) % 2:
+            pairs.append((people[-1], self.rnd.choice(people[:-1] if people[-1] is None else [p for p in people[:-1] if p is not None]), True))
+        mine = next(p for p in pairs if None in p[:2])
+        return (mine[1] if mine[0] is None else mine[0]), mine[2], [p for p in pairs if p is not mine]
+
+    def fair(self, chance):
+        """The chance in a fight between two rivals."""
+        return chance
+
+    def rivals_fought(self, pairs, chances):
+        """Fights among rivals. Health before the round decides who of those who go out together is placed higher."""
+        self.before = list(self.health)
+        for (a, b, copy), chance in zip(pairs, chances):
+            if self.rnd.random() >= self.fair(chance):
+                self.health[a] -= self.w.blow(self.label, chance, self.rnd)
+            elif not copy:
+                self.health[b] -= self.w.blow(self.label, 1 - chance, self.rnd)
+
+    def gone(self, label):
+        """{unit: copies} in the hands of rivals still in, which the shop does not have."""
+        out = collections.Counter()
+        for n, d in enumerate(self.rivals):
+            if not self.w.hurt:
+                out.update(d.taken.get(label, {}))
+            elif self.health[n] > 0:
+                out.update(d.taken.get(d.at(label), {}))
+        return out
 
     # ---------- the shop ----------
 
@@ -345,9 +429,7 @@ class Season:
         self.gold = max(0, self.gold)
         self.level, self.xp = experience(self.level, self.xp, shop.FREE_XP)
         keep = self.plan.get("keep", {}).get(label, 0)
-        gone = collections.Counter()
-        for d in self.rivals:
-            gone.update(d.taken.get(label, {}))
+        gone = self.gone(label)
         self.one_shop(keep, gone)
         self.sell(label)
         aim = min(self.plan["level"].get(label, self.level), 10)
@@ -411,13 +493,17 @@ class Season:
 
     def after(self, chance, lost):
         """The fight is over. -> won"""
-        won = self.rnd.random() < chance
+        won, mine = self.rnd.random() < chance, self.hp
         self.streak = next_streak(self.streak, won)
         self.gold += shop.WIN * won
         self.log[-1].update(won=int(won), chance=chance, gold=self.gold)
         if not won:
-            self.hp -= self.w.damage(self.label, self.rnd) if lost is None else lost
-        if self.hp <= 0:
+            self.hp -= self.w.damage(self.label, self.rnd) if lost is None and self.due is None else self.due if lost is None else lost
+        elif self.met is not None:
+            self.health[self.met[0]] -= self.met[1]
+        if self.hp <= 0 and self.w.hurt:
+            self.place = 1 + sum(h > 0 or b > 0 and (b, self.rnd.random()) > (mine, .5) for h, b in zip(self.health, self.before))
+        elif self.hp <= 0:
             later = sum(d.last > self.label for d in self.rivals)
             same = sum(d.last == self.label for d in self.rivals)
             self.place = 1 + later + self.rnd.randint(0, same)
@@ -430,9 +516,13 @@ def play(world, starts, plans, fight, seed=19, player=None):
     by = collections.defaultdict(list)
     for s in all_:
         by[s.label].append(s)
+        if world.hurt:
+            s.gather()
     for n, label in enumerate(world.labels):
         now, asked = by.pop(label, []), []
-        for s in now:
+        if world.hurt:
+            hurt_round(world, label, now, fight, n + 1 == len(world.labels))
+        for s in now if not world.hurt else ():
             s.note()
             d = s.rival()
             if d is None:
@@ -449,6 +539,35 @@ def play(world, starts, plans, fight, seed=19, player=None):
             elif s.place is None:
                 s.place = 1
     return all_
+
+
+def hurt_round(world, label, now, fight, last):
+    """One round of `play` with rivals who carry health."""
+    mine, among = [], []
+    for s in now:
+        s.note()
+        met, copy, pairs = s.pairs()
+        if met is None:
+            s.place = 1
+        elif fought(label):
+            mine.append((s, met, copy))
+            among.append(pairs)
+    board = lambda s, n: (s.rivals[n].fights[s.rivals[n].at(label)], s.rivals[n].level[s.rivals[n].at(label)])
+    asked = []
+    for (s, met, _), pairs in zip(mine, among):
+        for a, b in ((s.board_, s.level), board(s, met)), *((board(s, x), board(s, y)) for x, y, _ in pairs):
+            asked.append((label, a[0], b[0], a[1], b[1]))
+    got = iter(fight(asked) if asked else [])
+    for (s, met, copy), pairs in zip(mine, among):
+        chance, lost = next(got)
+        s.rivals_fought(pairs, [next(got)[0] for _ in pairs])
+        s.due = world.blow(label, chance, s.rnd)
+        s.met = None if copy else (met, world.blow(label, 1 - chance, s.rnd))
+        s.after(chance, lost)
+        s.log[-1]["left"] = len(s.alive())
+    for s in now:
+        if last and s.place is None:
+            s.place = 1 + sum(h > s.hp for h in s.health)
 
 
 # ---------- a fast fight ----------

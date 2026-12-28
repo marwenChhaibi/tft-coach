@@ -22,6 +22,8 @@ from . import season, shop, stage1, strength
 # Money
 #   near   how many similar spots the money choice is drawn from
 #   scale  what counts as one step apart in level, gold, gold held in units, health and streak
+#   stay   how many copies count as one step apart in the most copies held of one unit that costs up to 3. Who goes for three stars
+#          of a cheap unit stays a level lower and rolls; without it the money choice does not know what the units are for
 #   more   roll up to this many times the copied number of rolls, as long as the copied gold is left
 #   late   from stage 4 it may roll at least this often on gold above the copied gold
 #   save   sell units off the board worth up to this much to end on the copied interest step
@@ -37,11 +39,14 @@ from . import season, shop, stage1, strength
 #   known  nothing is bought that none of the similar boards had; pairs: units already held are bought first
 # lobby: the seven rivals finished in seven different places
 # sure: the quick fight model's win chances are pulled towards one half by this much (1: as it says them). Measured, not tuned:
-#       the slope of real results against what it said, on the teaching players' fights
+#       the slope of real results against what it said, on the teaching players' fights. Opponents recorded one unit short were
+#       counted for version 2 (.68, .148). Version 3 has both from whole boards alone. The two belong together
 # edge: added to the log-odds of every fight. Rivals are recorded players' own boards, and those are stronger than the opponents
 #       the players really met. Measured, not tuned: real wins against what is said for the same real boards. It is right only for
 #       one simulated player against recorded rivals: where simulated players meet each other it must be 0
 # ends: rivals also play the round they went out in (`world` below)
+# hurt: a defeat costs what recorded players lost in defeats that looked as likely, and rivals carry health and go out when their own
+#       fights have used it up. Off: a random recorded loss, and rivals go out when their players did
 # debt: False: never roll with gold it does not have. Version 1 could go a few gold below 0 (37 of 458 trial games)
 # apart: a game that ended within the hour of the one played teaches nothing in it and sends no rival: it may be the same lobby
 VERSIONS = {
@@ -52,6 +57,8 @@ VERSIONS = {
 }
 VERSIONS[2] = {**VERSIONS[1], "change": "fight chances corrected, looks 5 rounds ahead, no debt, no game of the same hour, rivals play their last round",
                "ahead": 5, "sure": .68, "edge": .148, "debt": False, "apart": True, "ends": True}
+VERSIONS[3] = {**VERSIONS[2], "change": "fights decide the health lost, rivals carry health, knows how far its best cheap unit is from three stars, fight corrections from whole boards",
+               "hurt": True, "stay": 2, "sure": .91, "edge": .297}
 
 # The four decisions a later bot can take over. A switch ("swap" in the plan) hands one of them back to the copy bot, so that
 # what each one is worth can be measured: the methods named here are then the copy bot's own, whatever the later bot does.
@@ -61,6 +68,11 @@ PARTS = {
     "buying": ("wanted", "first", "clear", "spare", "reach"),
     "board": ("adds", "fielded", "board"),
 }
+
+
+def most_copies(own, price):
+    """The most copies held of one unit that costs up to 3."""
+    return max((n for u, n in own.items() if price.get(u, 9) <= 3), default=0)
 
 
 def step(level, xp):
@@ -73,7 +85,8 @@ class Teacher:
     """What the recorded games teach. `skip`: games whose money choices are not copied (levels cost less in them)."""
 
     def __init__(self, games, price, settings, skip=()):
-        self.price, self.set, self.scale = price, settings, np.array(settings["scale"])
+        self.price, self.set = price, settings
+        self.scale = np.array((*settings["scale"], *([settings["stay"]] if settings.get("stay") else [])))
         self.place = {g["id"]: g["place"] for g in games if g["place"]}
         self.ended = {g["id"]: g["ended"] for g in games}
         spots, boards = collections.defaultdict(list), collections.defaultdict(list)
@@ -108,7 +121,10 @@ class Teacher:
         gold = left + shop.ROLL * r["rolls"] + shop.XP_BUY * buys + season.value(r["me"] + r["bench"], self.price) - have
         on = {season.form(u[0]) for u in r["me"]}
         spare = season.value([u for u in r["bench"] if season.form(u[0]) not in on], self.price)
-        return (step(level, xp), gold, have, r["hp0"], streak), {"buys": buys, "up": max(0, r["lvl"] - level) if buys else 0, "rolls": r["rolls"], "keep": left, "spare": spare}
+        now = (step(level, xp), gold, have, r["hp0"], streak)
+        if self.set.get("stay"):
+            now += (most_copies(season.copies(before["me"] + before["bench"], self.price), self.price),)
+        return now, {"buys": buys, "up": max(0, r["lvl"] - level) if buys else 0, "rolls": r["rolls"], "keep": left, "spare": spare}
 
     def closed(self, start):
         """The games that may teach nothing in this one: itself and, with `apart`, whatever may be its lobby seen by another."""
@@ -263,10 +279,11 @@ class CopyBot(season.Season):
         self.gold = max(0, season.paid(self.gold, self.streak, label) + round(self.luck.extra.get(label, 0)))
         self.level, self.xp = season.experience(self.level, self.xp, shop.FREE_XP)
         held = sum(self.w.price[u] * n for u, n in self.own.items())
-        do = self.teach.money(label, (step(self.level, self.xp), self.gold, held, self.hp, self.streak), self.closed, self.rnd)
-        gone = collections.Counter()
-        for d in self.rivals:
-            gone.update(d.taken.get(label, {}))
+        now = (step(self.level, self.xp), self.gold, held, self.hp, self.streak)
+        if self.teach.set.get("stay"):
+            now += (most_copies(self.own, self.w.price),)
+        do = self.teach.money(label, now, self.closed, self.rnd)
+        gone = self.gone(label)
         self.look()
         self.most = do["spare"] * self.teach.set["hold"]
         buys = self.buys(do)
@@ -313,6 +330,11 @@ class CopyBot(season.Season):
             chance = 1 / (1 + math.exp(-sure * math.log(chance / (1 - chance)) - edge))
         return super().after(chance, lost)
 
+    def fair(self, chance):
+        """Between two recorded boards: pulled like any other fight, and no edge for either."""
+        sure = self.teach.set.get("sure", 1)
+        return 1 / (1 + (1 / chance - 1) ** sure) if 0 < chance < 1 else chance
+
     def off(self):
         """Gold in units with no copy on the board."""
         return self.off_board({u[0] for u in self.board_})
@@ -324,12 +346,14 @@ class CopyBot(season.Season):
                             on=len(self.board_), cost=sum(p[u[0]] for u in sold) / max(1, len(sold)))
 
 
-def world(games, price, eye, settings):
-    """The simulated world this version plays in."""
-    return season.World(games, price, eye, settings.get("ends", False))
+def world(games, price, eye, settings, fight=None):
+    """The simulated world this version plays in. `fight`: the quick fight, for a version whose rivals carry health (`hurt`)."""
+    if settings.get("hurt") and not fight:
+        raise ValueError("this version needs the quick fight to know what a defeat costs")
+    return season.World(games, price, eye, settings.get("ends", False), fight if settings.get("hurt") else None)
 
 
 def play(world, starts, teacher, fight, seed):
-    if world.ends != bool(teacher.set.get("ends")):
+    if world.ends != bool(teacher.set.get("ends")) or bool(world.hurt) != bool(teacher.set.get("hurt")):
         raise ValueError("this version plays in another world: make it with copybot.world")
     return season.play(world, starts, [{"teacher": teacher}] * len(starts), fight, seed, CopyBot)

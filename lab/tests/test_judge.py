@@ -139,10 +139,11 @@ class Tries(unittest.TestCase):
         (self.out / f"judged-try{n}.json").write_text(json.dumps({"answer": answer, "version": version}))
 
     def test_what_was_announced_may_run_once(self):
-        judge.announce("2", "1", "abc")
+        said = judge.announce("2", "1", "abc", "def")
+        self.assertEqual([said[k] for k in ("commit", "bot commit", "plays", "seed")], ["abc", "def", judge.PLAYS, judge.SEED])
         self.assertTrue(judge.allowed("run", "2", "1").endswith("judged-try1.json"))
         self.used(1)
-        for ask in (lambda: judge.allowed("run", "2", "1"), lambda: judge.announce("2", "1", "abc")):
+        for ask in (lambda: judge.allowed("run", "2", "1"), lambda: judge.announce("2", "1", "abc", "def")):
             with self.assertRaises(ValueError):
                 ask()
 
@@ -151,28 +152,28 @@ class Tries(unittest.TestCase):
             judge.allowed("run", "2", "1")
 
     def test_an_announcement_is_never_overwritten(self):
-        judge.announce("2", "1", "abc")
+        judge.announce("2", "1", "abc", "def")
         with self.assertRaises(FileExistsError):
-            judge.announce("2", "1", "def")
+            judge.announce("2", "1", "def", "def")
 
     def test_any_change_after_the_announcement_stops_the_run(self):
-        judge.announce("2", "1", "abc")
+        judge.announce("2", "1", "abc", "def")
         for key, value in (("code", {"season": "9"}), ("script", "9"), ("inputs", {"games": "9"})):
             with mock.patch.dict(self.now, {key: value}), self.assertRaisesRegex(ValueError, key):
                 judge.allowed("run", "2", "1")
 
     def test_tries_come_in_order_and_there_are_three(self):
-        judge.announce("3", "2", "abc")
+        judge.announce("3", "2", "abc", "def")
         with self.assertRaises(ValueError):
             judge.allowed("run", "3", "2")
         self.used(1)
         self.assertTrue(judge.allowed("run", "3", "2"))
         for n in ("0", "4"):
             with self.assertRaises(ValueError):
-                judge.announce("3", n, "abc")
+                judge.announce("3", n, "abc", "def")
 
     def test_only_a_pass_is_replayed(self):
-        judge.announce("2", "1", "abc")
+        judge.announce("2", "1", "abc", "def")
         with self.assertRaises(FileNotFoundError):
             judge.allowed("replay", "2", "1")
         self.used(1, "near")

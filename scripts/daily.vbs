@@ -1,8 +1,8 @@
 ' tft-coach daily download: runs `tftlab.daily run` in the tft-lab image, hidden, and stops it when a game starts.
-' Started by refresh.vbs without waiting: it takes about 15 minutes, and the scheduled task is cut off after 15.
+' Started by refresh.vbs without waiting: it can take over 15 minutes, and the scheduled task is cut off after 15.
 ' While it runs it writes to data\lab\daily-alive every 5 seconds. When a game starts it deletes that file, and the
 ' download makes no further request. refresh.vbs leaves its own MetaTFT steps out while the file is fresh.
-' Whether a download may start at all (once a day, the end date, the terms) is decided in lab\tftlab\daily.py.
+' Whether a download may start at all (once after each list, the end date, the terms) is decided in lab\tftlab\daily.py.
 Option Explicit
 Dim sh, fso, repo, docker, alive, cmd, n
 

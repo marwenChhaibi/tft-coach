@@ -111,7 +111,7 @@ an answer to see why; the score counts as you go. Details: `docs/changes/2026-12
 
 ### You vs challengers (L6)
 
-The `challengers` command (network, once per UTC day, run by the auto-refresh) walks the top 300
+The `challengers` command (network, twice per UTC day, run by the auto-refresh) walks the top 300
 of MetaTFT's global leaderboard and, for the players who record their games with the MetaTFT app,
 downloads up to 15 of their newest ranked games of the last 14 days, each once. It keeps only a
 per-round summary in `data/challengers/games.json`. `data/reports/challengers.html` puts your games
@@ -135,7 +135,7 @@ The menu has a switch at the top. Old addresses (`/stats`, `/prepare`, `/lobby`â
 "Everyone, by rank", "Best boards by level", "Champion builds" and "Components" show what wins for all players in
 the current set, not only for you. Units, items and traits by rank come from the collector below. The
 `global_stats` job (network, once per UTC day after the list and the recordings, run by the auto-refresh) reads MetaTFT's public comp
-statistics, one request a second, into `data/global/stats.json`. MetaTFT's comp totals do not cover all ranks and it does
+statistics into `data/global/stats.json`. MetaTFT's comp totals do not cover all ranks and it does
 not say which (Diamond and up since 25 December 2026): the API works it out and sends it as `scope`. Details:
 `docs/changes/2026-12-22-stats-tab.md`, `docs/changes/2026-12-22-stats-rank-view.md` and
 `docs/changes/2026-12-22-stats-units-items-traits-by-rank.md`.

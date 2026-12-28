@@ -50,7 +50,7 @@ cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-c
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\stats-last.log"" 2>&1""", 0, True
 
 ' L6 (network, mounts only the data folder): the list of top-ladder players' MetaTFT app recordings,
-' one list per UTC day, before every other MetaTFT job (tftcoach\day.py); the rounds run below compares your games with them on challengers.html.
+' two lists per UTC day (from 00:00 and 12:00), before every other MetaTFT job (tftcoach\day.py); the rounds run below compares your games with them on challengers.html.
 If Not daily Then
     cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach challengers"
     sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\challengers-last.log"" 2>&1""", 0, True
@@ -94,7 +94,7 @@ sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\assets-last.log"" 2>&1
 
 ' Everybody's games for the web app's Stats tab (network, mounts only the data folder): MetaTFT's comp
 ' statistics into data\global\stats.json, once per UTC day, after the list and the recordings, so usually
-' in a later tick than theirs (tftcoach\day.py); one request a second. A failed run keeps the last copy.
+' in a later tick than theirs (tftcoach\day.py); gate.py sets the speed. A failed run keeps the last copy.
 If Not daily Then
     cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach-api python -m jobs.global_stats"
     sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\global-last.log"" 2>&1""", 0, True
@@ -160,7 +160,7 @@ End If
 ' The lab: its image follows the last lab commit, and waiting heavy runs get their one door, idle.ps1. Not waited for.
 sh.Run "wscript.exe //B """ & repo & "\scripts\lab.vbs""", 0, False
 
-' Once a day until 5 January, then retries until 10 January: the recordings of the challenger games L6
+' After each list until 5 January, then retries until 10 January: the recordings of the challenger games L6
 ' listed, for the lab. Last, so no MetaTFT step above is still running; not waited for.
 If Not daily Then sh.Run "wscript.exe //B """ & repo & "\scripts\daily.vbs""", 0, False
 

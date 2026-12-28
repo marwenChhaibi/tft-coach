@@ -1,4 +1,4 @@
-"""One `fights fetch` a day, 26 December to 5 January, then only games known by then or on a fixed list. Ends on 10 January.
+"""One `fights fetch` after each list of games, 26 December to 5 January, then only games known by then or on a fixed list. Ends on 10 January.
 
     ... tftlab.daily go --who NAME --terms "what the terms page said, with its date"
     ... tftlab.daily run [--alive FILE]        (network; started by scripts/daily.vbs)
@@ -40,22 +40,25 @@ def closed(data_dir, now):
     if why := gate.closed(data_dir, now):
         return why
     events = challengers.read_record(data_dir)
-    if any(e["job"] == "fights" and e["what"] == "start" and e["run"] // DAY == now // DAY for e in events):
-        return "already ran today"
+    last = max((e["t"] for e in events if e["job"] == "fights" and e["what"] == "start"), default=0)
+    again = last // DAY == now // DAY
+    if again and not _list_ready(events, now, last):
+        return "no new list of games since the last download"
     if now - ((challengers.load(data_dir).get("_meta") or {}).get("running", 0)) < challengers.RUNNING_H * 3600:
         return "the challenger download is running"
     if day.last_count(now) and not day.listed(events, now):
         return "today's list, after 13:00 UTC, comes first"
-    if now % DAY < EVENING * 3600 and not _list_ready(events, now):
+    if not again and now % DAY < EVENING * 3600 and not _list_ready(events, now):
         return "waiting for today's list of games"
     return ""
 
 
-def _list_ready(events, now):
-    """Are today's games listed, by a list that started today, and their addresses looked up after that?"""
+def _list_ready(events, now, after=0):
+    """Are today's games listed, by a list that started today and ended later than `after`, and their addresses looked
+    up after that?"""
     ends = {j: [e for e in events if e["job"] == j and e["what"] == "finish" and e["why"] in ok]
             for j, ok in (("games", LISTED), ("boards", ("complete",)))}
-    today = [e["t"] for e in ends["games"] if e["run"] // DAY == now // DAY]
+    today = [e["t"] for e in ends["games"] if e["run"] // DAY == now // DAY and e["t"] > after]
     return bool(today) and any(e["t"] >= today[-1] for e in ends["boards"])
 
 
@@ -92,13 +95,13 @@ def _late(data_dir, events, log):
 
 
 def run(data_dir, stop=lambda: "", now=time.time, get=None, sleep=time.sleep, log=print):
-    """Today's download, if it may run. Returns the number of new games, or None if it did not start."""
+    """A download, if one may run. Returns the number of new games, or None if it did not start."""
     why = closed(data_dir, now()) or stop()
     if why:
         log(f"daily: not now, {why}")
         return None
-    get = get or challengers.through(data_dir, "fights", now)
-    waits = []
+    get = get or challengers.through(data_dir, "fights", now, stop)
+    waits = [0] if gate.limited_today(data_dir, "fights", now()) else []
 
     def halted(what):
         gate.stop(data_dir, what, now())

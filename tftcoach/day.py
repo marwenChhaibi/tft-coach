@@ -1,4 +1,7 @@
-"""When MetaTFT's list and statistics may be asked for: each once per UTC day, and in one order.
+"""When MetaTFT's list (twice per UTC day) and statistics (once) may be asked for, and in which order.
+
+The list runs once in each half of the day (from 00:00 and from 12:00 UTC), at least APART after the one before it: a
+player's page shows only the newest games, and with one list a day more of them were gone before we looked.
 
 The list of recorded games comes first, then the recordings (lab/tftlab/daily.py), then the statistics
 (collect's rank files and backend/jobs/global_stats.py). So if a day is cut short, it is the statistics
@@ -15,7 +18,9 @@ import time
 from . import challengers
 
 DAY = 86400
+HALF = DAY // 2
 EVENING = 20         # hour, UTC: from here on the statistics no longer wait for the list and the recordings
+APART = 6 * 3600     # seconds between the starts of two lists: a late morning list moves the midday one
 AGAIN = 3600         # seconds before a list that got no answer at all is tried again
 
 
@@ -36,15 +41,20 @@ def _lists(events, now):
 
 
 def listed(events, now):
-    """Did today's list run? One that was cut short counts: what it missed comes with tomorrow's."""
+    """Did today's list run? One that was cut short counts: what it missed comes with the next."""
     return any(e["why"] != "offline" for e in _lists(events, now))
 
 
 def no_list(data_dir, now):
     """Why the list of recorded games may not be asked for now, or ""."""
     events = challengers.read_record(data_dir)
-    if listed(events, now):
-        return "today's list is done"
+    if last_count(now):
+        done = listed(events, now)
+    else:
+        done = any(e["run"] >= now // HALF * HALF or now - e["run"] < APART for e in events
+                   if e["job"] == "games" and e["what"] == "finish" and e.get("pages") and e["why"] != "offline")
+    if done:
+        return "this half day's list is done"
     if last_count(now) and now <= challengers.LAST_COUNT:
         return f"today's only list starts after {time.strftime('%H:%M', time.gmtime(challengers.LAST_COUNT))} UTC"
     if any(now - e["t"] < AGAIN for e in _lists(events, now)):

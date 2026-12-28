@@ -70,7 +70,7 @@ def lab(d, now=NOW, **files):
 
 
 class SpacingTest(unittest.TestCase):
-    """Every request to MetaTFT starts at least 3 seconds after the one before it, retries included."""
+    """The list job leaves a pause between its requests, retries included. How many a minute is the gate's to say (test_gate.py)."""
 
     def run_job(self, site):
         """One run of the list job on a made-up time. Returns when each request started, and when the job ended."""
@@ -94,8 +94,8 @@ class SpacingTest(unittest.TestCase):
 
     def check(self, asked, end, n):
         self.assertEqual(len(asked), n)
-        self.assertGreaterEqual(asked[0] - NOW, 3)          # another job may have asked a moment ago
-        self.assertGreaterEqual(min(b - a for a, b in zip(asked, asked[1:] + [end])), 3)     # and one may follow
+        self.assertGreaterEqual(asked[0] - NOW, challengers.PAUSE)          # another job may have asked a moment ago
+        self.assertGreaterEqual(min(b - a for a, b in zip(asked, asked[1:] + [end])), challengers.PAUSE - 1e-6)     # and one may follow
 
     def test_ladder_and_players(self):
         asked, end = self.run_job(FakeSite())
@@ -267,6 +267,11 @@ class RefreshTest(unittest.TestCase):
             with self.assertRaises(challengers.RateLimited):
                 challengers._get("https://m/x.json", sleep=waits.append)
         self.assertEqual(waits, [7] * challengers.RETRIES)
+        err.headers["Retry-After"] = "0"
+        waits.clear()
+        with mock.patch("urllib.request.urlopen", side_effect=err), self.assertRaises(challengers.RateLimited):
+            challengers._get("https://m/x.json", sleep=waits.append)
+        self.assertGreaterEqual(min(waits), 3)
 
     def test_a_long_retry_after_stops_at_once(self):
         import io

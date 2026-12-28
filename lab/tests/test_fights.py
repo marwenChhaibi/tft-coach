@@ -62,18 +62,26 @@ class Fetch(unittest.TestCase):
         self.assertEqual(fights._read_raw(self.d, games[0]["id"]), recording())
         self.assertEqual(self.slept, [fights.PAUSE] * 3)
 
-    def by_hand(self, used=0, go=True, n=None):
-        """`fights fetch` as typed, with a fake MetaTFT and `used` requests already asked today."""
+    def by_hand(self, go=True, n=None, left=1000):
+        """`fights fetch` as typed, with a fake MetaTFT; after `left` answers another job is refused."""
         (self.d / "lab").mkdir(exist_ok=True)
         if go:
             gate.go_file(self.d).write_text(json.dumps({"at": NOW - 60}), encoding="utf-8")
-        gate.log_file(self.d, NOW).parent.mkdir(exist_ok=True)
-        gate.log_file(self.d, NOW).write_text("{}\n" * used, encoding="utf-8")
         (self.d / "challengers" / "boards.json").write_text(json.dumps(
             {"url": {f"g{i}": f"https://matches3.metatft.com/{i}.json" for i in range(20)}}), encoding="utf-8")
-        self.log = []
-        with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(json.dumps(recording()).encode())) as sent:
-            new = fights.by_hand(self.d, n, now=lambda: NOW, log=self.log.append, sleep=lambda s: None)
+        self.log, moment, sent_at = [], [NOW], []
+
+        def wait(s):
+            moment[0] += s
+
+        def site(*a, **k):
+            sent_at.append(moment[0])
+            if len(sent_at) == left:
+                gate.stop(self.d, "answer 403 to another", moment[0])
+            return io.BytesIO(json.dumps(recording()).encode())
+        with mock.patch("urllib.request.urlopen", side_effect=site) as sent, mock.patch("time.sleep", wait):
+            new = fights.by_hand(self.d, n, now=lambda: moment[0], log=self.log.append, sleep=wait)
+        self.assertTrue(all(b - a >= gate.GAP - 1e-6 for a, b in zip(sent_at, sent_at[1:])), "the gate's speed holds here too")
         return new, sent.call_count
 
     def test_started_by_hand_it_goes_through_the_gate(self):
@@ -83,14 +91,14 @@ class Fetch(unittest.TestCase):
         self.assertEqual(self.by_hand(n=2), (2, 2))
         self.assertEqual([json.loads(x)["job"] for x in gate.log_file(self.d, NOW).read_text().splitlines()], ["fights"] * 2)
 
-    def test_at_the_days_limit_it_stops_and_keeps_what_it_has(self):
-        self.assertEqual(self.by_hand(gate.LIMIT - 5), (5, 5))
+    def test_when_the_door_shuts_it_stops_and_keeps_what_it_has(self):
+        self.assertEqual(self.by_hand(left=5), (5, 5))
         self.assertEqual(len(fights.read_all(self.d, "challengers")), 5)
-        self.assertEqual(sum("the limit is 1000" in m for m in self.log), 1, self.log)
-        self.assertIn("the limit is 1000", self.why())
+        self.assertIn("waiting for a new go", self.why())
         self.assertEqual(self.record("failed"), [], "a game that was not asked for did not fail")
-        self.assertEqual(self.by_hand(gate.LIMIT), (None, 0))
-        self.assertEqual(self.by_hand(0), (15, 15), "the next day: the rest")
+        self.assertEqual(self.by_hand(go=False), (None, 0))
+        gate.stop_file(self.d).unlink()
+        self.assertEqual(self.by_hand(), (15, 15), "after a new go: the rest")
 
     def test_a_door_that_closes_between_two_looks_is_no_failure(self):
         def shut(u):

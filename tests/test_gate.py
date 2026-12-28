@@ -1,7 +1,10 @@
 """The one door to MetaTFT: when it is shut, what a refusal does, and what the request log says."""
+import email.utils
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -31,12 +34,18 @@ class GateTest(unittest.TestCase):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.d, self.now = Path(t.name), NOW
+        free = mock.patch.object(gate, "_free", return_value=1e12)
+        free.start()
+        self.addCleanup(free.stop)
+
+    def sleep(self, s):
+        self.now += s
 
     def lines(self):
         return [json.loads(x) for p in sorted((self.d / "requests").glob("*.jsonl")) for x in p.read_text().splitlines()]
 
     def ask(self, url, answer=None, job="games"):
-        door = gate.Gate(self.d, job, lambda: self.now)
+        door = gate.Gate(self.d, job, lambda: self.now, self.sleep)
         with mock.patch("urllib.request.urlopen", side_effect=answer or (lambda *a, **k: io.BytesIO(b"{}"))) as sent:
             try:
                 return challengers._get(url, sleep=lambda s: None, urlopen=door.open)
@@ -71,9 +80,9 @@ class GateTest(unittest.TestCase):
             self.ask(url)
         self.assertEqual([(x["job"], x["kind"], x["id"], x["code"]) for x in self.lines()],
                          [("games", "game", UID, 200), ("games", "ladder", None, 200), ("games", "player", None, 200), ("games", "stats", None, 200)])
-        text = next((self.d / "requests").glob("*")).read_text()
+        text = "".join(p.read_text() for p in (self.d / "requests").iterdir())
         self.assertNotIn("Somebody", text)
-        self.assertEqual([p.name for p in (self.d / "requests").iterdir()], [time.strftime("%Y-%m-%d.jsonl", time.gmtime(NOW))])
+        self.assertEqual([p.name for p in (self.d / "requests").glob("*.jsonl")], [time.strftime("%Y-%m-%d.jsonl", time.gmtime(NOW))])
 
     def test_each_try_counts(self):
         go(self.d)
@@ -100,32 +109,178 @@ class GateTest(unittest.TestCase):
         self.ask("https://notmetatft.com/x")
         self.assertEqual((self.sent, self.lines()), (1, []))
 
-    def fill(self, n, at=NOW):
-        gate.log_file(self.d, at).parent.mkdir(exist_ok=True)
-        gate.log_file(self.d, at).write_text('{"job": "x"}\n' * n)
+    def pace(self):
+        return json.loads(gate.pace_file(self.d).read_text())
 
-    def test_the_day_has_a_limit_for_all_jobs_together(self):
-        go(self.d)
-        self.fill(gate.LIMIT - 1)
-        self.ask(FILE)
-        self.assertEqual((self.sent, len(self.lines())), (1, gate.LIMIT))
-        for job in ("games", "fights", "global", "collect"):
-            with self.assertRaisesRegex(gate.Closed, "1000 requests today, the limit is 1000; it goes on tomorrow"):
-                self.ask(FILE, job=job)
-            self.assertEqual(self.sent, 0)
-        self.assertFalse(gate.stop_file(self.d).exists(), "no lasting stop")
-        self.now = (NOW // 86400 + 1) * 86400 - 1
-        self.assertIn("limit", gate.closed(self.d, self.now))
-        self.now += 1                            # midnight UTC
-        self.ask(FILE)
-        self.assertEqual(self.sent, 1)
+    def starts(self, n, job="games", took=0.0, answer=None):
+        """n requests in a row by one job; when each of them was sent."""
+        sent = []
 
-    def test_retries_count_too(self):
+        def site(*a, **k):
+            sent.append(self.now)
+            self.now += took
+            if answer:
+                raise answer
+            return io.BytesIO(b"{}")
+        door = gate.Gate(self.d, job, lambda: self.now, self.sleep)
+        with mock.patch("urllib.request.urlopen", side_effect=site):
+            for _ in range(n):
+                try:
+                    door.open(FILE)
+                except urllib.error.HTTPError:
+                    pass
+        return sent
+
+    def most(self, sent):
+        """The most requests in any 60 seconds."""
+        return max(sum(t <= x < t + 60 for x in sent) for t in sent)
+
+    def test_never_more_than_100_in_any_minute_also_around_midnight(self):
         go(self.d)
-        self.fill(gate.LIMIT - 2)
+        self.now = (NOW // 86400 + 1) * 86400 - 30          # half a minute before midnight UTC
+        with mock.patch.object(gate, "GAP", 0.0):
+            sent = self.starts(250, took=0.01)
+        self.assertEqual((len(sent), len(self.lines())), (250, 250), "a full minute waits, it does not end the run")
+        self.assertEqual(self.most(sent), 100)
+        self.assertEqual(len(list((self.d / "requests").glob("*.jsonl"))), 2)
+
+    def test_it_starts_around_60_a_minute(self):
+        go(self.d)
+        sent = self.starts(130, took=0.3)
+        self.assertGreaterEqual(min(b - a for a, b in zip(sent, sent[1:])), gate.GAP - 1e-6)
+        self.assertLessEqual(self.most(sent), 60)
+        self.assertGreater(self.most(sent), 50)
+
+    def test_the_place_is_taken_before_the_request_is_sent(self):
+        go(self.d)
+        seen = []
+        door = gate.Gate(self.d, "games", lambda: self.now, self.sleep)
+        with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: seen.append(len(self.pace()["starts"])) or io.BytesIO(b"{}")):
+            door.open(FILE)
+        self.assertEqual(seen, [1])
+
+    def test_two_jobs_at_once_share_the_limit(self):
+        """Two real processes in real time, with a small limit: 5 in 2 seconds."""
+        go(self.d, time.time() - 100)
+        code = f"""
+import io, json, sys, time, urllib.request
+from tftcoach import gate
+gate.LIMIT, gate.WINDOW, gate.GAP, gate.NEW_YEAR, gate.END = 5, 2.0, 0.0, 9e9, 9e9
+def site(*a, **k):
+    print(time.time(), flush=True)
+    return io.BytesIO(b"{{}}")
+urllib.request.urlopen = site
+door = gate.Gate(sys.argv[1], sys.argv[2])
+for _ in range(10):
+    door.open("{FILE}")
+"""
+        jobs = [subprocess.Popen([sys.executable, "-c", code, str(self.d), j], stdout=subprocess.PIPE, text=True) for j in ("games", "fights")]
+        sent = sorted(float(x) for j in jobs for x in j.communicate(timeout=60)[0].split())
+        self.assertEqual([j.returncode for j in jobs], [0, 0])
+        self.assertEqual((len(sent), len(self.lines())), (20, 20))
+        # 0.1 s: between taking the place and the moment the request leaves
+        self.assertLessEqual(max(sum(t <= x < t + 1.9 for x in sent) for t in sent), 5)
+        self.assertGreaterEqual(sent[-1] - sent[0], 5.8)
+
+    def test_too_many_requests_makes_every_job_slower_for_a_day(self):
+        go(self.d)
+        for gap in (2, 4, 8, 8):
+            self.starts(1, answer=error(429, {"Retry-After": "7"}))
+            told = self.now
+            a, b = self.starts(2, job="another")
+            self.assertGreaterEqual(a - told, 7, "nobody asks before the time the site gave")
+            self.assertAlmostEqual(b - a, gap * gate.GAP)
+        self.now += 86400
+        a, b = self.starts(2)
+        self.assertAlmostEqual(b - a, gate.GAP)
+
+    def test_without_a_time_from_the_site_a_minute(self):
+        go(self.d)
+        self.starts(1, answer=error(429))
+        told = self.now
+        self.assertGreaterEqual(self.starts(1)[0] - told, 60)
+
+    def test_a_long_time_to_stay_away_shuts_the_door(self):
+        go(self.d)
+        self.starts(1, answer=error(429, {"Retry-After": "7200"}))
+        self.assertIn("asked us to wait", gate.closed(self.d, self.now + 60))
         with self.assertRaises(gate.Closed):
-            self.ask(FILE, error(429))
-        self.assertEqual((self.sent, len(self.lines())), (2, gate.LIMIT))
+            self.starts(1)
+        self.assertEqual(gate.closed(self.d, self.now + 7201), "")
+        self.assertFalse(gate.stop_file(self.d).exists(), "no lasting stop")
+
+    def test_a_slow_site_gets_as_much_rest_as_it_took(self):
+        go(self.d)
+        sent = self.starts(3, took=5.0)
+        self.assertEqual([b - a for a, b in zip(sent, sent[1:])], [10.0, 10.0])
+
+    def test_the_door_is_looked_at_again_after_a_wait(self):
+        go(self.d)
+        self.starts(1)
+
+        def refused_meanwhile(s):
+            self.now += s
+            gate.stop(self.d, "answer 403 to another", self.now)
+        door = gate.Gate(self.d, "games", lambda: self.now, refused_meanwhile)
+        with mock.patch("urllib.request.urlopen") as sent, self.assertRaises(gate.Closed):
+            door.open(FILE)
+        self.assertEqual(sent.call_count, 0)
+
+    def test_a_game_that_starts_during_a_wait_ends_it(self):
+        go(self.d)
+        self.starts(1)
+        door = gate.Gate(self.d, "fights", lambda: self.now, self.sleep, lambda: "stopped for a game")
+        with mock.patch("urllib.request.urlopen") as sent, self.assertRaisesRegex(gate.Closed, "a game"):
+            door.open(FILE)
+        self.assertEqual(sent.call_count, 0)
+
+    def test_the_time_to_stay_away_can_be_a_date(self):
+        self.assertEqual(gate.told_to_wait({"Retry-After": email.utils.formatdate(NOW + 90, usegmt=True)}, NOW), 90)
+        self.assertEqual(gate.told_to_wait({"Retry-After": "30"}, NOW), 30)
+        for headers in (None, {}, {"Retry-After": "soon"}):
+            self.assertIsNone(gate.told_to_wait(headers, NOW))
+
+    def test_a_damaged_count_is_taken_as_a_full_minute(self):
+        go(self.d)
+        for text in ("{", "[]", '{"starts": 3}', '{"starts": ["x"]}', '{"starts": [], "gap": null}'):
+            with self.subTest(text):
+                gate.pace_file(self.d).parent.mkdir(exist_ok=True)
+                gate.pace_file(self.d).write_text(text)
+                before = self.now
+                a, b = self.starts(2)
+                self.assertGreaterEqual(a - before, 60)
+                self.assertAlmostEqual(b - a, gate.MAX_GAP, 7, "and what it said about the speed is lost: slowly")
+
+    def test_a_count_that_cannot_be_kept_shuts_the_door(self):
+        go(self.d)
+        gate.pace_file(self.d).mkdir(parents=True)
+        self.assertIn("can't be read", gate.closed(self.d, self.now))
+        with self.assertRaises(gate.Closed):
+            self.starts(1)
+        gate.pace_file(self.d).rmdir()
+        with mock.patch("os.replace", side_effect=OSError("disk full")), self.assertRaisesRegex(gate.Closed, "can't be written"):
+            self.starts(1)
+        self.assertEqual(self.lines(), [])
+
+    def test_a_time_that_was_set_back(self):
+        go(self.d)
+        self.now += 5000
+        self.starts(3)
+        self.now -= 5000
+        before = self.now
+        self.assertLessEqual(self.starts(1)[0] - before, 60, "no hour of waiting for times that never were")
+
+    def test_below_100_gb_free_nothing_is_downloaded(self):
+        go(self.d)
+        with mock.patch.object(gate, "_free", return_value=99.9e9):
+            self.assertIn("100 GB", gate.closed(self.d, self.now))
+            with self.assertRaises(gate.Closed):
+                self.starts(1)
+        with mock.patch.object(gate, "_free", side_effect=OSError("no disk")):
+            self.assertIn("disk", gate.closed(self.d, self.now))
+        with mock.patch.object(gate, "_free", return_value=100.1e9):
+            self.assertEqual(gate.closed(self.d, self.now), "")
+        self.assertGreater(gate._free(self.d), 0)
 
     def test_no_count_no_request(self):
         go(self.d)
@@ -146,7 +301,7 @@ class GateTest(unittest.TestCase):
             if mode in fails:
                 raise OSError("disk full")
             return real(file, mode, *a, **k)
-        door = gate.Gate(self.d, "games", lambda: NOW)
+        door = gate.Gate(self.d, "games", lambda: self.now, self.sleep)
         with mock.patch("builtins.open", full), mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"{}")) as sent:
             fails = ("ab",)
             with self.assertRaisesRegex(gate.Closed, "can't be written"):

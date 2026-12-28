@@ -26,7 +26,7 @@ Every container gets `--memory`: 2g for tests and scripts, 4g at most for a trai
 | `strength.py` | Board strength from fights: which board wins, and why |
 | `stage1.py` | Learns the fight explainer and the place model on older open games, judges both on later ones against marks fixed beforehand, and leaves a trace of every run in `data/lab/stage1/runs.jsonl` |
 | `stage1b.py` | Version 2 of the fight explainer: whole boards only, "not known" for the rest. `freeze`, `count`, `list`, then one `judge`, ever. Its pass marks and the number of fights to wait for stand at the top |
-| `daily.py` | One `fights fetch` a day from 26 December, ends by itself on 10 January 2027. Needs a written `go`; `status` says why it is off. All jobs together ask MetaTFT at most 1000 times a day (`tftcoach/gate.py`) |
+| `daily.py` | One `fights fetch` after each list of games (two a day) from 26 December, ends by itself on 10 January 2027. Needs a written `go`; `status` says why it is off. All jobs together ask MetaTFT at most 100 times a minute, for now about 60 (`tftcoach/gate.py`) |
 | `shop.py` | Shop and gold calculator: the chance to find the copies you want, rolling now, levelling first or saving. Knows nothing about fights |
 | `shop_check.py` | Compares `shop.py` with recorded open games. Run it again after a patch |
 | `comp.py` | Does a comp work? Asked of real games, with how sure it is, or "can't say yet". `ask` answers, `grade` shows how often its own ranges held |

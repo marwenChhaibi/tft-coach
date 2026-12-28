@@ -39,9 +39,10 @@ PER_PLAYER = 15      # newest recorded games taken per player
 WINDOW_DAYS = 14
 MAX_AGE_H = 12
 LAST_COUNT = 1799154000  # 5 January 2027, 13:00 UTC (the lab's samespot.LAST_COUNT): its last list must start after this
-PAUSE = 3.0          # seconds between the end of one request and the start of the next, as in the lab's daily download
+PAUSE = 0.5          # seconds between the end of one request and the start of the next; gate.py sets the speed
 RETRIES = 3          # tries after "too many requests" before the run stops
 RETRY_WAIT = 60      # seconds to wait then, when the site does not say
+LEAST_WAIT = 3       # and never less than this
 MAX_WAIT = 120       # a longer "come back in" ends the run instead of waiting
 LIMITED_RETRY_H = 1  # a run stopped by the rate limit is tried again after this long
 RUNNING_H = 2        # a run that started less than this long ago and has not finished is still running
@@ -71,16 +72,16 @@ def _get(url, sleep=time.sleep, urlopen=None):
         except urllib.error.HTTPError as exc:
             if exc.code != 429:
                 raise
-            told = exc.headers.get("Retry-After") if exc.headers else None
-            wait = max(int(told) if told and told.isdigit() else RETRY_WAIT, PAUSE)
+            told = gate.told_to_wait(exc.headers, time.time())
+            wait = max(RETRY_WAIT if told is None else told, LEAST_WAIT)
             if wait > MAX_WAIT or attempt == RETRIES:     # a long ban ends the run; never sit on it
                 raise RateLimited(url, wait) from exc
             sleep(wait)
 
 
-def through(data_dir, job, now=time.time):
-    """The `get` of a job: _get, through the gate."""
-    door = gate.Gate(data_dir, job, now)
+def through(data_dir, job, now=time.time, halt=lambda: ""):
+    """The `get` of a job: _get, through the gate. `halt` says why the job must end, asked after a wait at the gate."""
+    door = gate.Gate(data_dir, job, now, halt=halt)
     return lambda url, sleep=time.sleep: _get(url, sleep, door.open)
 
 

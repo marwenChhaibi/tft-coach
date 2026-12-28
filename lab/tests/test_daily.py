@@ -65,36 +65,33 @@ class Daily(unittest.TestCase):
         self.assertEqual(self.run_(), 10)
         self.assertEqual((len(self.asked), self.why()), (10, "complete"))
         self.assertEqual(self.slept, [fights.PAUSE] * 11)
-        self.assertGreaterEqual(fights.PAUSE, 3)
 
-    def test_once_a_day(self):
+    def test_once_after_each_list(self):
         self.run_()
         self.urls(12)
-        self.refuses(self.t + 3600, "already ran today")
-        self.listed(self.t + DAY - 600)
-        self.assertEqual(self.run_(self.t + DAY), 2)
+        self.refuses(self.t + 3600, "no new list")
+        self.refuses(utc(2026, 12, 26, 23), "no new list")          # not even in the evening
+        t = utc(2026, 12, 27) + 1800
+        self.listed(t - 600)
+        self.assertEqual(self.run_(t), 2)
+        self.urls(15)
+        self.refuses(t + 11 * 3600, "no new list")
+        self.event(t + NOON - 600, "games", "finish", why="complete")
+        self.refuses(t + NOON, "no new list")                       # their addresses are not looked up yet
+        self.event(t + NOON - 500, "boards", "finish", why="complete")
+        self.assertEqual(self.run_(t + NOON), 3)
+        self.refuses(t + NOON + 3600, "no new list")
 
-    def test_at_the_days_limit_the_rest_comes_tomorrow(self):
-        log = gate.log_file(self.d, self.t)
-        log.parent.mkdir()
-        log.write_text("{}\n" * (gate.LIMIT - 3), encoding="utf-8")
+    def test_a_list_that_began_before_the_last_download_ended_is_new_only_if_it_ended_after_its_start(self):
+        t = self.t
+        self.event(t, "fights", "start")
+        self.event(t + 900, "games", "finish", run=t - 60, why="complete")
+        self.event(t + 901, "boards", "finish", why="complete")
+        self.assertEqual(self.run_(t + 1000), 10)
 
-        def get(url, sleep):
-            with open(log, "a", encoding="utf-8") as f:
-                f.write("{}\n")
-            return recording()
-        self.get = get
-        self.assertEqual(self.run_(), 3)
-        self.assertIn("goes on tomorrow", self.why())
-        self.assertFalse(gate.stop_file(self.d).exists())
-        self.refuses(self.t + 60, "goes on tomorrow")
-        self.get = lambda u, sleep: recording()
-        self.listed(self.t + DAY - 600)
-        self.assertEqual((self.run_(self.t + DAY), self.why()), (7, "complete"))
-
-    def test_a_crashed_run_was_the_run_of_that_day(self):
+    def test_a_crashed_run_was_the_run_of_that_list(self):
         self.event(self.t - 60, "fights", "start")
-        self.refuses(self.t, "already ran today")
+        self.refuses(self.t, "no new list")
 
     def test_nothing_before_the_first_day_and_nothing_from_the_end_on(self):
         self.refuses(daily.START - 1, "starts on")
@@ -108,7 +105,7 @@ class Daily(unittest.TestCase):
         self.event(utc(2027, 1, 2), "boards", "game", id="g1", url="http://x/1")
         for i in range(10):
             self.event(utc(2027, 1, 2), "boards", "game", id=f"g{i}", url=f"http://x/{i}")
-        self.run_(daily.END - 8)
+        self.run_(daily.END - 2.5 * fights.PAUSE)
         self.assertEqual((len(self.asked), self.why()), (2, "ended on 10 January"))
 
     def test_after_5_january_only_games_known_by_then(self):
@@ -143,7 +140,7 @@ class Daily(unittest.TestCase):
         path = self.d / "lab" / "last-list.json"
         before = path.read_bytes()
         self.assertEqual(json.loads(before)["games"], ["g1", "g3", "g4"])
-        self.refuses(t + 60, "already ran today")
+        self.refuses(t + 60, "no new list")
         self.listed(t + DAY - 600)
         self.assertEqual(self.run_(t + DAY), 0)
         self.assertEqual((self.asked, path.read_bytes()), ([], before))
@@ -204,6 +201,15 @@ class Daily(unittest.TestCase):
         self.assertEqual(self.run_(), 0)
         self.assertEqual((self.slept.count(60), len(self.asked), self.why()), (1, 1, "rate limit"))
         self.assertTrue((self.d / "lab" / "daily-stopped.json").exists())
+
+    def test_a_wait_in_the_mornings_run_was_the_one_of_the_day(self):
+        log = gate.log_file(self.d, self.t)
+        log.parent.mkdir()
+        log.write_text(json.dumps({"t": self.t - 60, "job": "fights", "kind": "game", "code": 429}) + "\n", encoding="utf-8")
+        self.limited(1)
+        self.assertEqual(self.run_(), 0)
+        self.assertEqual((self.slept.count(60), self.why()), (0, "rate limit"))
+        self.assertTrue(gate.stop_file(self.d).exists())
 
     def test_the_second_one_counts_in_a_later_request_too(self):
         seen = []
@@ -307,7 +313,7 @@ class Daily(unittest.TestCase):
         self.event(t - 500, "boards", "finish", why="complete")
         self.refuses(t, "list of games")
 
-    def test_a_list_cut_at_200_games_counts_and_the_rest_comes_the_next_day(self):
+    def test_a_list_cut_at_200_games_counts_and_the_rest_comes_with_the_next(self):
         t = self.t + DAY
         self.event(t - 600, "games", "finish", why="200-game cap")
         self.refuses(t, "list of games")                  # their addresses are not looked up yet
@@ -316,9 +322,7 @@ class Daily(unittest.TestCase):
         self.urls(13)
         self.event(t + 3600, "games", "finish", why="complete")
         self.event(t + 3700, "boards", "finish", why="complete")
-        self.refuses(t + 7200, "already ran today")
-        self.listed(t + DAY - 600)
-        self.assertEqual(self.run_(t + DAY), 3)
+        self.assertEqual(self.run_(t + 7200), 3)
 
     def test_a_list_that_broke_off_is_still_waited_for(self):
         t = self.t + DAY

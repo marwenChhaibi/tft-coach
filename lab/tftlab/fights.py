@@ -35,7 +35,7 @@ from tftcoach import challengers, gate, metatft
 
 from . import costs, names
 
-PAUSE = 3.0          # slower than the other jobs (2 s): this one asks for many files in a row
+PAUSE = 0.5          # seconds after an answer; how many requests a minute is tftcoach/gate.py's to say
 SAVE_EVERY = 25
 REFUSED = (401, 403, 451)  # the site says no: stop, never work around it
 MAX_FAILS = 5        # failures in a row before the run stops

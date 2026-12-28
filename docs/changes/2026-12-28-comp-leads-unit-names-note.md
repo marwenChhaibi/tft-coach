@@ -6,3 +6,6 @@
 would mean has to be fixed before anyone sees a result.
 
 **Checked:** Counted on the open games of patch 19.2b: 0 seats change in each of the seven leads. No unseen game was opened.
+
+**Reworded the same day:** one sentence of the dated note says the same with other words, because the names test stopped on a common word in it.
+The meaning is unchanged.

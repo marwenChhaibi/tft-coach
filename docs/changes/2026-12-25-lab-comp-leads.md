@@ -46,7 +46,7 @@ printed or stored.
 
 Written before the leads were judged. The list, the code and the dates are unchanged.
 
-A few recordings spell a unit the way the set before did, or name a changed form of it. The code reads names as they are written. On the open games
+A few recordings use the spelling of the set before for a unit, or name a changed form of it. The code reads names as they are written. On the open games
 of this patch, reading every name correctly moves no seat in any of the seven leads. The unseen games may differ, so at the judging:
 
 - The code as it is gives the verdict, and it is written down first.

@@ -460,10 +460,11 @@ def by_hand(data_dir, max_new=None, now=time.time, log=print, **kw):
                  stop=lambda: gate.closed(data_dir, now()), **kw)
 
 
-def mine(data_dir, root, log=print):
+def mine(data_dir, root, log=print, only_new=False):
     """Your own ranked recordings from MetaTFT's local store, each game once (the fullest copy).
 
     MetaTFT may delete old recordings, so a game already in the lab file stays there when its source is gone.
+    only_new, for the daily job: a stored game changes only when a fuller copy turned up, and the price list stays as it is.
     """
     best, prices, who = {}, costs.counter(), names.Hasher(data_dir)
     for f in Path(root).rglob("*"):
@@ -480,7 +481,8 @@ def mine(data_dir, root, log=print):
         if c and (c["id"] not in best or len(c["rounds"]) > len(best[c["id"]]["rounds"])):
             best[c["id"]] = c
     for c in read_all(data_dir, "mine"):
-        best.setdefault(c["id"], c)
+        if c["id"] not in best or only_new and len(c["rounds"]) >= len(best[c["id"]]["rounds"]):
+            best[c["id"]] = c
     out = []
     for c in sorted(best.values(), key=lambda c: c["ended"]):
         if out and abs(c["ended"] - out[-1]["ended"]) < 300:      # saved twice under two ids
@@ -489,7 +491,7 @@ def mine(data_dir, root, log=print):
             continue
         out.append(c)
     write(data_dir, "mine", out)
-    if prices:
+    if prices and not only_new:
         costs.save(data_dir, prices)
     log(f"fights: {len(out)} of your games")
     return out

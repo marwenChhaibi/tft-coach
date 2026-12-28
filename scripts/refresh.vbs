@@ -139,9 +139,40 @@ cmd = """" & docker & """ run --rm --network none --cpus 1" & _
       " tft-coach rounds --if-changed"
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\refresh2-last.log"" 2>&1""", 0, True
 
+' The lab's second line of each stored game: own cells, shops and the encounter flag, and before it your new games
+' (lab\tftlab\line2.py; no network). After a download or a day, whichever comes first, so usually once a day.
+' A run that fails leaves no line2-done.txt and is tried again after an hour.
+' Not before 30 December: on the 29th the downloads are being measured.
+If Date >= DateSerial(2026, 12, 30) And fso.FolderExists(repo & "\data\lab") And fso.FolderExists(meta) And Not daily Then
+    If LinesDue(repo & "\data\lab\line2-done.txt", repo & "\data\lab\line2-last.log", repo & "\data\lab\challengers.jsonl.gz") Then
+        On Error Resume Next
+        fso.DeleteFile repo & "\data\lab\line2-done.txt", True
+        On Error GoTo 0
+        cmd = """" & docker & """ run --rm --pull never --network none --cpus 1 --memory 2g" & _
+              " -v """ & meta & ":/metatft:ro""" & _
+              " -v """ & repo & "\data:/data"" tft-lab python -m tftlab.line2 run"
+        If sh.Run("cmd.exe /s /c """ & cmd & " > """ & repo & "\data\lab\line2-last.log"" 2>&1""", 0, True) = 0 Then
+            fso.CreateTextFile(repo & "\data\lab\line2-done.txt", True).Close
+        End If
+    End If
+End If
+
 ' The lab: its image follows the last lab commit, and waiting heavy runs get their one door, idle.ps1. Not waited for.
 sh.Run "wscript.exe //B """ & repo & "\scripts\lab.vbs""", 0, False
 
 ' Once a day until 5 January, then retries until 10 January: the recordings of the challenger games L6
 ' listed, for the lab. Last, so no MetaTFT step above is still running; not waited for.
 If Not daily Then sh.Run "wscript.exe //B """ & repo & "\scripts\daily.vbs""", 0, False
+
+' No good run yet, or the last one is a day old or older than the last download. After a failure: once an hour.
+Function LinesDue(made, log, store)
+    LinesDue = True
+    If Not fso.FileExists(made) Then
+        If fso.FileExists(log) Then LinesDue = DateDiff("n", fso.GetFile(log).DateLastModified, Now) >= 60
+        Exit Function
+    End If
+    LinesDue = DateDiff("h", fso.GetFile(made).DateLastModified, Now) >= 24
+    If fso.FileExists(store) Then
+        If DateDiff("s", fso.GetFile(made).DateLastModified, fso.GetFile(store).DateLastModified) > 0 Then LinesDue = True
+    End If
+End Function

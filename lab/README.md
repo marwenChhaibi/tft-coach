@@ -14,6 +14,7 @@ Every container gets `--memory`: 2g for tests and scripts, 4g at most for a trai
 | Module | Job |
 |---|---|
 | `fights.py` | One line per recorded game with both boards of each fight. `fetch` downloads, slowly, and stops when told no. If nothing answers, it asks once more for a recording we already have: an answer means the failures count, silence means we were offline |
+| `line2.py` | A second line for every stored game, in a file of its own: the cell of each of your units, every shop with what was bought, and the encounter flag. `run` adds what is missing, your new games included, once a day from `scripts/refresh.vbs`, without network; `count` shows numbers. Read it through `line2.games`: open games only |
 | `names.py` | Player names become keyed hashes |
 | `patches.py` | The dated patch table, and the stamp: patch, period, or uncertain |
 | `stamps.py` | A stamp for every stored game, in `data/lab/stamps.db` |

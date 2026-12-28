@@ -65,5 +65,32 @@ class IdleRunner(unittest.TestCase):
         self.assertRegex(text, r"\$MOST_WORKING = 6 ")
 
 
+@unittest.skipUnless(SCRIPTS.exists(), "the repository is not mounted")
+class RankDownload(unittest.TestCase):
+    def setUp(self):
+        self.lines = (SCRIPTS / "refresh.vbs").read_text().splitlines()
+        self.at = [i for i, x in enumerate(self.lines) if "tftlab.ranks" in x and not x.lstrip().startswith("'")]
+
+    def test_the_refresh_starts_the_first_asking_only(self):
+        self.assertEqual(len(self.at), 1)
+        self.assertRegex(self.lines[self.at[0]], r'python -m tftlab\.ranks run"')
+        self.assertFalse([x for x in self.lines if "ranks again" in x])
+
+    def test_hidden_not_waited_for_and_with_limits(self):
+        i = self.at[0]
+        cmd = "\n".join(self.lines[i - 3:i + 1])
+        for x in "run --rm --pull never", "--cpus 1", "--memory 3g", "tft-lab":
+            self.assertIn(x, cmd)
+        self.assertNotIn("--name", cmd, "a dead container would keep the name and with it the download")
+        start = next(x for x in self.lines[i + 1:] if "sh.Run" in x)
+        self.assertTrue(start.endswith(", 0, False"), start)
+
+    def test_only_where_a_list_was_made_and_after_the_image_and_the_daily_job(self):
+        before = "\n".join(self.lines[:self.at[0]])
+        self.assertIn(r'fso.FolderExists(repo & "\data\ranks")', before)
+        self.assertIn(r"\scripts\lab.vbs", before)
+        self.assertIn(r"\scripts\daily.vbs", before.split("lab.vbs")[-1])
+
+
 if __name__ == "__main__":
     unittest.main()

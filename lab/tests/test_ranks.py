@@ -7,6 +7,8 @@ import json
 import os
 import random
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -622,6 +624,74 @@ class Again(Base):
         self.later()
         self.again()
         self.assertEqual(set(self.pages()), set().union(*self.due().values()) - {"krMA1"})
+
+
+class Alone(Base):
+    """One rank download at a time, whoever starts it, and none after the first asking is over."""
+
+    def other(self):
+        """Another process that has the lock, as another container would."""
+        p = subprocess.Popen([sys.executable, "-c", "import sys, time\nfrom tftlab import ranks\nwith ranks.alone(sys.argv[1]) as free:\n"
+                              "    print(free, flush=True)\n    time.sleep(60)", str(self.d)], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        self.assertEqual(p.stdout.readline().strip(), "True")
+        return p
+
+    def test_a_second_start_sees_the_first_and_leaves(self):
+        self.other()
+        self.assertIsNone(self.run_())
+        self.assertEqual(self.asked, [])
+        self.assertIn("another rank download is running", " ".join(self.log))
+        self.assertEqual(ranks.record(self.d), [], "it writes nothing either")
+
+    def test_a_dead_one_leaves_no_lock_behind(self):
+        p = self.other()
+        p.kill()
+        p.wait()
+        self.assertTrue((self.d / "ranks" / "run.lock").exists())
+        self.assertGreater(self.run_(), 0)
+
+    def test_the_lock_is_free_after_every_end(self):
+        self.run_(stop=lambda: "game open" if len(self.asked) > 60 else "")
+        self.assertGreater(self.run_(), 0)
+
+    def test_over_when_the_first_asking_has_ended(self):
+        self.assertEqual(ranks.over(self.d, self.t), "")
+        self.run_(stop=lambda: "game open" if len(self.asked) > 60 else "")
+        self.assertEqual(ranks.over(self.d, self.t), "", "a game is only a break")
+        self.run_()
+        self.assertIn("over", ranks.over(self.d, self.t))
+        self.assertIn("over", ranks.over(self.d, self.t + 5 * DAY))
+
+    def test_over_when_nobody_is_left(self):
+        self.recordings = 4
+        self.run_()
+        self.assertIn("nobody left", ranks.record(self.d)[-1]["why"])
+        self.assertIn("over", ranks.over(self.d, self.t))
+
+    def test_a_download_test_with_the_first_players_is_not_the_end(self):
+        self.run_(first=2)
+        self.assertEqual(ranks.over(self.d, self.t), "")
+
+    def test_an_hour_of_rest_after_failures(self):
+        ranks.make_list(self.d, self.get, now=lambda: self.t, sleep=lambda s: None)
+        for exc in OSError("no line"), KeyError("x"):
+            def get(url, sleep=None):
+                raise exc
+            self.get = get
+            with contextlib.suppress(KeyError):
+                self.run_()
+            self.assertIn("hour", ranks.over(self.d, self.t + 3000))
+            self.assertEqual(ranks.over(self.d, self.t + 3700), "")
+
+    def test_the_command_asks_first_whether_it_is_over(self):
+        for argv, why, runs in (["run"], "it is over", 0), (["run"], "", 1), (["again"], "it is over", 1):
+            with mock.patch.object(ranks, "over", return_value=why), mock.patch.object(ranks, "run") as run, \
+                    mock.patch("sys.argv", ["ranks", *argv, "--data", str(self.d)]), contextlib.redirect_stdout(io.StringIO()):
+                ranks.main()
+            self.assertEqual(run.call_count, runs, (argv, why))
 
 
 class Apart(Base):

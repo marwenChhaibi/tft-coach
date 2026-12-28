@@ -18,7 +18,8 @@ What it takes and why is on the page "TFT ranks, what they do differently" (repo
 Only counts are shown here. The games are open to nobody yet: lock.games does not know this store.
 
 Every day the Challenger list and its games come first (closed). It stops when a game starts, and goes on later from what it
-has: no page and no recording is asked for twice.
+has: no page and no recording is asked for twice. scripts/refresh.vbs starts `run` every 5 minutes: only one runs at a time
+(alone), and none is started again once the first asking has ended (over).
 
 The one exception is the second asking (section 9 of the page). If a pair is still short when the list is used up, every player
 asked before who had a recording but has fewer than USED games that count is asked once more: all ranks in one random order,
@@ -33,6 +34,8 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
+import fcntl
 import gzip
 import json
 import math
@@ -67,6 +70,7 @@ STATISTICS = 130               # requests of each hour left to the statistics of
 EARLY = 100                    # players asked: from here on the list is not read again
 LAST_HOUR = 82800              # from 23:00 UTC on: the next hours belong to the Challenger list and its games
 AGAIN_DAY = UNTIL // 86400     # the day on which the second asking may begin, after UNTIL
+REST = 3600                    # seconds without a new start after a run that ended with failures
 FRESH = 30                     # seconds that a look for a running game counts
 
 
@@ -149,6 +153,31 @@ def closed(data_dir, now):
     listed = max(e["t"] for e in events if e["job"] == "games" and e["what"] == "finish")
     if not any(e["job"] == "fights" and e["what"] == "finish" and e["why"] == "complete" and e["run"] >= listed for e in events):
         return "the Challenger games of today's list come first"
+    return ""
+
+
+@contextlib.contextmanager
+def alone(data_dir):
+    """Whether this is the only rank download. The lock belongs to the process, not to the file: it is free as soon as the
+    process or its container is gone, and the file that stays behind means nothing."""
+    p = _file(data_dir, "run.lock")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+
+
+def over(data_dir, now):
+    """Why the first asking is not started again, or "": it has ended, or its last run ended with failures less than an hour ago."""
+    ends = [e for e in record(data_dir) if e["what"] == "finish"]
+    if any(e["why"] == "complete" or e["why"].startswith("nobody left") for e in ends):
+        return "the first asking is over"
+    if ends and now - ends[-1]["t"] < REST and re.search(r"failures in a row|err(or|no)|^\w+$", ends[-1]["why"], re.I):
+        return f"the last run ended with failures ({ends[-1]['why'][:80]}): an hour of rest"
     return ""
 
 
@@ -588,7 +617,15 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
     if why := closed(data_dir, now()) or stop():
         log(f"ranks: not now, {why}")
         return None
-    order = None
+    with alone(data_dir) as free:
+        if not free:
+            log("ranks: not now, another rank download is running")
+            return None
+        return _run(data_dir, get, now, sleep, log, first, most, stop, again)
+
+
+def _run(data_dir, get, now, sleep, log, first, most, stop, again):
+    order, why = None, ""
     if again:
         order, why = _draw(data_dir, _State(data_dir), now()) if read_list(data_dir) else (None, "nobody was asked yet")
     elif _file(data_dir, "again.json").exists():
@@ -862,14 +899,20 @@ def main():
 
     def stop():
         return playing(a.data, time.time())
-    if a.what in ("run", "again"):
+    if a.what == "run" and (why := over(a.data, time.time())):
+        print(f"ranks: not now, {why}")
+    elif a.what in ("run", "again"):
         run(a.data, first=a.first, most=a.most, stop=stop, again=a.what == "again")
     elif a.what == "list":
         if why := closed(a.data, time.time()) or stop():
             print(f"ranks: not now, {why}")
             return
         ask = asker(a.data, challengers.through(a.data, "ranks", time.time, stop), time.time, time.sleep, stop, print)
-        got = make_list(a.data, lambda url, sleep: ask(url))
+        with alone(a.data) as free:
+            if not free:
+                print("ranks: not now, another rank download is running")
+                return
+            got = make_list(a.data, lambda url, sleep: ask(url))
         n = collections.Counter((p["server"], p["tier"]) for p in got["players"])
         for s in challengers.REGIONS:
             print(s, [n[s, t] for t in TIERS])

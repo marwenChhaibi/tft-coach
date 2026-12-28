@@ -67,7 +67,7 @@ def rules(data_dir):
 
 
 def trait_names(data_dir):
-    """Riot's own trait names by id: the app's name can differ (DA_OceanSong19 is "Ocean Song" here, "Beach Pop" in the game)."""
+    """Riot's own trait names by id: the app's name can differ (DA_OceanSong19 is "Beach Pop" in the game)."""
     try:
         cat = json.loads((Path(data_dir) / "assets" / "catalog.json").read_text(encoding="utf-8"))
         return {k: v.get("name") for k, v in cat["dd"]["trait"].items()}

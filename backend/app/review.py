@@ -66,6 +66,15 @@ def rules(data_dir):
     return out
 
 
+def trait_names(data_dir):
+    """Riot's own trait names by id: the app's name can differ (DA_OceanSong19 is "Ocean Song" here, "Beach Pop" in the game)."""
+    try:
+        cat = json.loads((Path(data_dir) / "assets" / "catalog.json").read_text(encoding="utf-8"))
+        return {k: v.get("name") for k, v in cat["dd"]["trait"].items()}
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
 def norm(name):
     return re.sub(r"[^a-z0-9+]", "", (name or "").lower())
 
@@ -151,6 +160,7 @@ class Game:
             if b:
                 self.boards.append((r["round"], *b))
         self.model = s.models.get(set_n)
+        self.official = trait_names(s.data_dir)
         self.since = since
 
     def has(self, unit, name):
@@ -168,7 +178,7 @@ class Game:
 
     def traits(self, units):
         on = self.model.active([{"id": u["id"], "items": u["items"]} for u in units]) if self.model else []
-        return {norm(self.names(t["id"])) for t in on}
+        return {norm(n) for t in on for n in (self.names(t["id"]), self.official.get(t["id"]))}
 
     def tally(self, test, boards=None):
         """(fights where it held, fights that could be judged). `test` gives None for "not clear"."""

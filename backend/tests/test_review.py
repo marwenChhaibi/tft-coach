@@ -89,6 +89,21 @@ class TestCells(unittest.TestCase):
         self.assertEqual(out, {"2-1": [{"unit": "DA_A19", "stars": 2, "loc": "A1", "items": ["X"]}]})
 
 
+class TestTraits(unittest.TestCase):
+    def test_a_trait_is_known_by_the_games_own_name_too(self):
+        g = review.Game.__new__(review.Game)
+        g.names = {"DA_Tide19": "Tide"}.get
+        g.model = type("M", (), {"active": lambda self, us: [{"id": "DA_Tide19"}]})()
+        with tempfile.TemporaryDirectory() as d:
+            g.official = review.trait_names(d)
+            self.assertEqual((g.official, g.traits([]) - {""}), ({}, {"tide"}))
+            (Path(d) / "assets").mkdir()
+            (Path(d) / "assets" / "catalog.json").write_text(
+                json.dumps({"dd": {"trait": {"DA_Tide19": {"name": "Sea Tune"}}}}), encoding="utf-8")
+            g.official = review.trait_names(d)
+        self.assertEqual(g.traits([]), {"tide", "seatune"})
+
+
 class TestReview(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

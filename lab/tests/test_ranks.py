@@ -442,6 +442,188 @@ class Run(Base):
         self.assertEqual(len(self.asked), fights.MAX_FAILS)
 
 
+class Again(Base):
+    """The second asking (page of 28 December, section 9): once, on 5 January, everybody with some recordings but too few games."""
+    LATER = utc(2027, 1, 5, 15)
+
+    def setUp(self):
+        super().setUp()
+        ranks.PAIRS = tuple((a, b, 20, 3) for a, b, _, _ in SMALL)          # more than the list can give
+        self.start = self.t
+        self.has = {k: (8, 3, 0, 4)[k % 4] for k in range(8)}               # recordings of the players of each cell on 28 December
+
+    def get(self, url, sleep=None):
+        if "lookup_by_riotid" in url:
+            self.asked.append(url)
+            who = url.split("/")[-2]
+            return {"app_matches": [{"uuid": f"{who}-{i}", "created_timestamp": self.ended(i) * 1000, "match_data_url": f"http://f/{who}/{i}"}
+                                    for i in range(self.has.get(who, self.has[int(who[-1])]))]}
+        r = super().get(url, sleep)
+        if url.startswith("http://f/"):
+            who, i = url.split("/")[3:]
+            r = dict(r, datetime=(self.ended(int(i)) + sum(map(ord, who)) % 600) * 1000,
+                     summoner_tier=self.names_tier.get((who, int(i)), self.tier(who)))
+        return r
+
+    def ended(self, i):
+        """The first eight were over on 28 December, the others came later."""
+        return self.start - 3600 * (12 - i) if i < 8 else utc(2027, 1, 3) + 3600 * i
+
+    def later(self, t=None):
+        self.t = t or self.LATER
+        (self.d / "lab" / "daily-go.json").write_text(json.dumps({"at": self.t - DAY, "who": "a", "terms": "b"}), encoding="utf-8")
+        self.day_done(self.t - 1800)
+        self.asked = []
+
+    def again(self, **kw):
+        return self.run_(again=True, **kw)
+
+    def due(self):
+        """{rank: who of the first asking has 3 or 4 recordings}; a rank with fewer players on the other side is not asked to its end."""
+        out = {t: set() for t in ranks.TIERS}
+        for e in ranks.record(self.d):
+            if e["what"] == "asked" and int(e["id"][-1]) % 2:
+                out[e["tier"]].add(e["id"].replace("-" + e["tier"] + "-", e["tier"][:2]))
+        return out
+
+    def pages(self):
+        return [u.split("/")[-2] for u in self.asked if "lookup" in u]
+
+    def test_only_begun_on_5_january(self):
+        self.run_()
+        for t in (utc(2026, 12, 30, 12), utc(2027, 1, 6, 12)):
+            self.later(t)
+            self.assertIsNone(self.again())
+            self.assertIn("5 January", self.log[-1])
+            self.assertEqual(self.asked, [])
+        self.assertFalse((self.d / "ranks" / "again.json").exists())
+
+    def test_only_when_the_list_is_used_up_and_a_pair_is_short(self):
+        self.run_(first=2)
+        self.later()
+        self.assertIsNone(self.again())
+        self.assertIn("first asking", self.log[-1])
+        ranks.PAIRS = SMALL
+        self.run_()
+        self.asked = []
+        self.assertIsNone(self.again())
+        self.assertIn("every pair", self.log[-1])
+        self.assertEqual(self.asked, [])
+
+    def test_everybody_with_some_recordings_but_too_few_games_once(self):
+        self.run_()
+        self.later()
+        self.has[3] = self.has[7] = 8
+        self.again()
+        got = self.pages()
+        self.assertEqual({int(w[-1]) for w in got}, {1, 3, 5, 7})
+        self.assertEqual(sorted(got), sorted(set().union(*self.due().values())))
+        self.assertEqual({w[-3:-1] for w in got[:20]}, {t[:2] for t in ranks.TIERS}, "one draw over all ranks")
+        self.again()
+        self.assertEqual(len(self.pages()), len(got), "nobody a third time")
+
+    def test_the_draw_is_written_before_the_first_request_and_runs_to_its_end(self):
+        self.run_()
+        ranks.PAIRS = tuple((a, b, 9, 3) for a, b, _, _ in SMALL)           # reached before that
+        self.later()
+        self.has[1] = self.has[3] = self.has[5] = self.has[7] = 8
+        real, order = self.get, []
+
+        def get(url, sleep=None):
+            order[:] = json.loads((self.d / "ranks" / "again.json").read_text(encoding="utf-8"))["order"]
+            return real(url, sleep)
+        self.get = get
+        self.again()
+        name = {p["id"]: p["riot_id"].partition("#")[0] for p in ranks.read_list(self.d)["players"]}
+        self.assertEqual(self.pages(), [name[i] for i in order])
+        self.assertNotEqual(order, sorted(order))
+        self.assertEqual([p["players"] for p in ranks.count(self.d)["pairs"]], [9, 9, 9])
+
+    def test_no_recording_twice_and_the_games_of_before_still_count(self):
+        self.has[1] = 6                                                     # the two oldest of them name another rank
+        self.names_tier = {(f"{s}{t[:2]}1", i): "PLATINUM I" for s in ("kr", "euw1", "na1", "jp1") for t in ranks.TIERS for i in (0, 1)}
+        self.run_()
+        before = set(self.files())
+        self.assertTrue(any(u.split("/")[3][-1] == "1" for u in before))
+        self.later()
+        self.has[1] = 9                                                     # one new game after 28 December
+        self.again()
+        self.assertTrue(self.files())
+        self.assertFalse(before & set(self.files()))
+        self.assertEqual(ranks.count(self.d)["ranks"][M]["second asking"]["players"], sum(w[-1] == "1" for w in self.due()[M]), "four games of before and new ones")
+
+    def test_an_old_game_of_another_rank_does_not_stop_the_new_ones(self):
+        self.has[1] = 8
+        self.names_tier = {(f"{s}MA1", i): "DIAMOND I" for s in ("kr", "euw1", "na1", "jp1") for i in range(8)}
+        self.run_()
+        who = sorted({u.split("/")[3] for u in self.files() if "MA1/" in u})
+        self.assertEqual(sum("MA1/" in u for u in self.files()), len(who), "one file told it")
+        self.later()
+        self.has[1] = 14
+        self.again()
+        self.assertTrue(who)
+        for w in who:
+            self.assertEqual(sorted(int(u.split("/")[4]) for u in self.files() if f"/{w}/" in u), list(range(8, 14)))
+            self.assertIn(w.replace("MA", "-MASTER-"), ranks.usable(self.d)[0])
+
+    def test_a_break_goes_on_where_it_was_also_on_the_next_day(self):
+        self.run_()
+        self.later()
+        self.has[3] = self.has[7] = 8
+        self.again(stop=lambda: "game open" if len(self.asked) > 20 else "")
+        first = list(self.asked)
+        self.assertLess(len(first), 23)
+        self.later(utc(2027, 1, 6, 12))
+        self.again()
+        self.assertFalse(set(first) & set(self.asked))
+        for t, r in ranks.count(self.d)["ranks"].items():
+            who = self.due()[t]
+            self.assertEqual(r["second asking"], {"asked": len(who), "players": sum(w[-1] in "37" for w in who)}, "nobody left in the middle")
+
+    def test_the_count_says_who_came_in_by_it_and_counts_nobody_twice(self):
+        self.run_()
+        a = ranks.count(self.d)
+        self.assertNotIn("second", " ".join(ranks.say(a)))
+        self.later()
+        self.has[3] = self.has[7] = 8
+        self.again()
+        c = ranks.count(self.d)
+        for t in ranks.TIERS:
+            x, y = a["ranks"][t], c["ranks"][t]
+            self.assertEqual(x["asked"], y["asked"])
+            self.assertEqual(y["second asking"]["players"], y["players"] - x["players"])
+            self.assertEqual(y["players"] + sum(sum(v.values()) for v in c["lost"][t].values()), y["asked"])
+            self.assertEqual(y["enough recordings"], x["enough recordings"] + y["second asking"]["players"])
+        r = c["ranks"][D]
+        self.assertGreater(r["second asking"]["players"], 0)
+        self.assertIn(f"Diamond: {r['second asking']['players']} of the {r['players']} players that count came in through the second asking "
+                      f"({r['second asking']['asked']} asked again)", ranks.say(c))
+
+    def test_no_first_asking_after_it(self):
+        self.run_()
+        self.later()
+        self.again(most=3)
+        self.asked = []
+        self.assertIsNone(self.run_())
+        self.assertIn("second asking", self.log[-1])
+        self.assertEqual(self.asked, [])
+
+    def test_the_plan_says_how_much_it_would_ask(self):
+        self.run_()
+        n = len(self.asked)
+        p = ranks.plan(self.d)["second asking"]
+        n_due = {t: len(w) for t, w in self.due().items()}
+        self.assertEqual(p, {"players": n_due, "requests": sum(n_due.values()) * (1 + ranks.TAKE)})
+        self.assertEqual(len(self.asked), n)
+
+    def test_a_player_of_the_challenger_store_is_not_asked(self):
+        self.run_()
+        fights.write(self.d, "challengers", [{"id": "z", "player": ranks.Quiet(self.d)("krMA1")}])
+        self.later()
+        self.again()
+        self.assertEqual(set(self.pages()), set().union(*self.due().values()) - {"krMA1"})
+
+
 class Apart(Base):
     def test_the_frozen_files_stay_as_they_are(self):
         before = {p: p.read_bytes() for p in self.d.rglob("*") if p.is_file()}

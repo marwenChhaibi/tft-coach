@@ -3,6 +3,7 @@
     ... tftlab.ranks plan  [--data /data]               (who is on the list and how many requests are still needed; no network)
     ... tftlab.ranks list                               (network: the ladder lists, once)
     ... tftlab.ranks run   [--first 20] [--most N]      (network: recordings until every pair has its players)
+    ... tftlab.ranks again [--most N]                   (network: the second asking, once, begun on 5 January)
     ... tftlab.ranks count                              (counts only)
     ... tftlab.ranks files                              (the same games without names, as the judging script reads them)
 
@@ -19,7 +20,11 @@ Only counts are shown here. The games are open to nobody yet: lock.games does no
 Every day the Challenger list and its games come first (closed). It stops when a game starts, and goes on later from what it
 has: no page and no recording is asked for twice.
 
-Files: ranks/seed.json, ranks/list.json (names, like the Challenger list), ranks/record.jsonl (no names),
+The one exception is the second asking (section 9 of the page). If a pair is still short when the list is used up, every player
+asked before who had a recording but has fewer than USED games that count is asked once more: all ranks in one random order,
+to the end. After it nobody new is asked.
+
+Files: ranks/seed.json, ranks/again.json (who is asked again, in which order), ranks/list.json (names, like the Challenger list), ranks/record.jsonl (no names),
 raw/ranks/<id>.json.gz (as served, with names), lab/ranks.jsonl.gz (hashed names, also those of the lobby), and from `files`, all without names, ranks/players.json,
 ranks/games.jsonl.gz and ranks/raw/<id>.json.gz. It writes
 nothing else. In particular the lasting record of the Challenger store never hears of it.
@@ -61,6 +66,7 @@ DAILY = 60                     # seconds that a sign of the daily download count
 STATISTICS = 130               # requests of each hour left to the statistics of the day until they are here (they need about 105)
 EARLY = 100                    # players asked: from here on the list is not read again
 LAST_HOUR = 82800              # from 23:00 UTC on: the next hours belong to the Challenger list and its games
+AGAIN_DAY = UNTIL // 86400     # the day on which the second asking may begin, after UNTIL
 FRESH = 30                     # seconds that a look for a running game counts
 
 
@@ -360,6 +366,11 @@ def _asked(data_dir, events=None):
             for e in (record(data_dir) if events is None else events) if e["what"] == "asked"]
 
 
+def _again(events):
+    """The pages of the second asking: {player: its line in the record}."""
+    return {e["id"]: e for e in events if e["what"] == "again"}
+
+
 def _row(raw, uid, player, who):
     """One lab line of a recording, or None when it is of no use here."""
     if not isinstance(raw, dict) or fights.private(raw):
@@ -422,7 +433,9 @@ LOST = ("no longer on the list", "too few recordings", "another rank", "other") 
 def count(data_dir):
     rows, taken = _rows(data_dir), _taken(data_dir)
     games, left = _usable(rows, taken)
-    asked = _asked(data_dir)
+    events = record(data_dir)
+    again = _again(events)
+    asked = [{**e, "games": max(e["games"], again[e["id"]]["games"])} if e["id"] in again else e for e in _asked(data_dir, events)]
     full = _full(games)
     n = quotas(full, dict.fromkeys(full, 1), full)
     pairs = [{"ranks": [a, b], "wanted": want, "floor": floor, "players": sum(k for (q, _), k in n.items() if q == p),
@@ -435,6 +448,9 @@ def count(data_dir):
                     "players": sum(k for (_, x), k in full.items() if x == t),
                     "games": sum(len(v) for v in games.values() if v[0]["tier"] == t and len(v) >= USED),
                     "servers": {s: k for (s, x), k in sorted(full.items()) if x == t}}
+        if again:                                # nobody of them counted before it
+            twice = [e["id"] for e in mine if e["id"] in again]
+            ranks[t]["second asking"] = {"asked": len(twice), "players": sum(len(games.get(i, ())) >= USED for i in twice)}
     moved = {g["who"] for g in rows if _why_not(g) == "file names another rank"}
     lost = {t: collections.defaultdict(collections.Counter) for t in TIERS}
     for e in asked:
@@ -460,6 +476,10 @@ def say(c):
     for t, r in c["ranks"].items():
         out.append(f"{t.title()}: asked {r['asked']}, any recording {r['recorded']}, {USED} or more {r['enough recordings']}, "
                    f"players that count {r['players']} with {r['games']} games")
+    for t, r in c["ranks"].items():
+        if x := r.get("second asking"):
+            out.append(f"{t.title()}: {x['players']} of the {r['players']} players that count came in through the second asking "
+                       f"({x['asked']} asked again)")
     for t, v in c["lost"].items():
         for why in LOST:
             if any(why in k for k in v.values()):
@@ -482,6 +502,7 @@ class _State:
         listed = read_list(data_dir)
         self.seed, self.players = listed["seed"], {p["id"]: p for p in listed["players"]}
         self.asked = {e["id"]: e for e in _asked(data_dir, self.events)}
+        self.again = _again(self.events)
         self.queue = collections.defaultdict(list)
         for p in listed["players"]:
             if p["id"] not in self.asked:
@@ -500,6 +521,19 @@ class _State:
         done = all(sum(k for (q, _), k in here.items() if q == p) >= x[2] for p, x in enumerate(PAIRS))
         self.quota = here if done else quotas(avail, self.share, self.found)
         self.missing = {c: k - self.found[c] for c, k in need(self.quota).items() if k > self.found[c] and self.queue[c]}
+
+    def short(self):
+        """The pairs that are under their goal with the players here."""
+        n = quotas(self.found, self.share, self.found)
+        return [f"{a.title()}-{b.title()}" for i, (a, b, want, _) in enumerate(PAIRS) if sum(k for (q, _), k in n.items() if q == i) < want]
+
+    def qualify(self):
+        """Who belongs to the second asking, in its random order: asked, with a recording then, and still too few games that count."""
+        full = {i for i, v in _usable(self.rows, self.taken)[0].items() if len(v) >= USED}
+        ids = sorted(i for i, e in self.asked.items() if e["games"] and i in self.players and i not in full
+                     and not {self.who(x) for x in (self.players[i]["riot_id"], self.players[i]["riot_id"].partition("#")[0])} & self.taken)
+        random.Random(f"{self.seed} second asking").shuffle(ids)
+        return ids
 
     def next(self, first):
         """The next player to ask, or None: a random cell, one that needs more questions more often."""
@@ -522,18 +556,44 @@ def plan(data_dir):
     """What a run would still ask for, without asking: {"requests", "pairs", "cells"}."""
     s = _State(data_dir)
     cells = {c: [k, math.ceil(k / s.share[c])] for c, k in sorted(s.missing.items())}
+    again, here = s.qualify(), collections.Counter(g["who"] for g in s.rows if not _why_not(g, s.taken))
+    tiers = collections.Counter(s.players[i]["tier"] for i in again)
     return {"requests": sum(ask + k * TAKE for k, ask in cells.values()),
             "pages": sum(ask for _, ask in cells.values()), "recordings": sum(k * TAKE for k, _ in cells.values()),
             "pairs": [{"ranks": [a, b], "wanted": want, "floor": floor, "players": sum(k for (q, _), k in s.quota.items() if q == p),
                        "servers": {x: k for (q, x), k in sorted(s.quota.items()) if q == p}}
                       for p, (a, b, want, floor) in enumerate(PAIRS)],
-            "cells": {f"{a} {b}": v for (a, b), v in cells.items()}}
+            "cells": {f"{a} {b}": v for (a, b), v in cells.items()},
+            "second asking": {"players": {t: tiers[t] for t in TIERS}, "requests": sum(1 + max(TAKE - here[i], 0) for i in again)}}
 
 
-def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=None, most=None, stop=lambda: ""):
+def _draw(data_dir, s, now):
+    """(who is asked again, "") in the order written down once, before the first request, or (None, why it may not begin)."""
+    p = _file(data_dir, "again.json")
+    if not p.exists():
+        if now < UNTIL or now // 86400 != AGAIN_DAY:
+            return None, "the second asking begins on 5 January after 13:00 UTC or not at all"
+        if s.missing:
+            return None, "the first asking is not over"
+        if not (short := s.short()):
+            return None, "every pair has its players"
+        _save(p, {"seed": s.seed, "at": now, "short": short, "order": s.qualify()})
+    return _load(p)["order"], ""
+
+
+def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=None, most=None, stop=lambda: "", again=False):
     """Ask until every pair has its players, or until `first` players of each rank were asked, or `most` requests were sent.
+    With `again` it is the second asking instead: everybody who qualifies once more, to the end.
     Returns the number of new recordings, or None when it did not start."""
     if why := closed(data_dir, now()) or stop():
+        log(f"ranks: not now, {why}")
+        return None
+    order = None
+    if again:
+        order, why = _draw(data_dir, _State(data_dir), now()) if read_list(data_dir) else (None, "nobody was asked yet")
+    elif _file(data_dir, "again.json").exists():
+        why = "the second asking has begun: nobody new is asked after it"
+    if why:
         log(f"ranks: not now, {why}")
         return None
     sent = [0]
@@ -578,7 +638,12 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
         nonlocal new, fails
         good = [g for g in s.rows if g["who"] == p["id"] and not _why_not(g, s.taken)]
         n, files = len(good), files[:TRIES]
-        old = any(g["who"] == p["id"] and _older_too(g, p) for g in s.rows)
+        if again:                                # some are here already; games newer than one of an older rank may still count
+            n = sum(g["id"] not in twice for g in good)
+            older = {g["id"] for g in s.rows if g["who"] == p["id"] and _older_too(g, p)}
+            files = files[:next((i for i, (uid, _) in enumerate(files) if uid in older), len(files))]
+            files = [x for x in files if x[0] not in s.seen]
+        old = not again and any(g["who"] == p["id"] and _older_too(g, p) for g in s.rows)
         for i, (uid, url) in enumerate(files):
             if n >= TAKE or n + len(files) - i < USED or old:
                 break
@@ -608,7 +673,7 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
             new += 1
             n += not _why_not(row, s.taken)
             old = _older_too(row, p)
-        note("done", id=p["id"], good=n)
+        note("done again" if again else "done", id=p["id"], good=n)
         return n >= USED
 
     def page(p):
@@ -629,9 +694,9 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
                         and re.fullmatch(r"[\w-]+", str(m.get("uuid")))), reverse=True)
         e = {"id": p["id"], "server": p["server"], "tier": p["tier"], "games": len(files), "listed": p["read"],
              "page": _tier((prof.get("ranked") or {}).get("rating_text")),
-             "files": [[uid, url] for _, uid, url in files[:TRIES]] if len(files) >= USED else []}
-        note("asked", **e)
-        s.asked[p["id"]] = e
+             "files": [[uid, url] for _, uid, url in files[:TRIES]] if len(files) >= USED or again else []}
+        note("again" if again else "asked", **e)
+        (s.again if again else s.asked)[p["id"]] = e
         return e["files"]
 
     why, s = "complete", None
@@ -646,17 +711,21 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
             if e["what"] == "got" and e["id"] not in here and e["who"] in s.players:
                 with gzip.open(raw_path(data_dir, e["id"]), "rt", encoding="utf-8") as f:
                     s.rows.append(_row(json.load(f), e["id"], s.players[e["who"]], s.who))
-        done = {e["id"] for e in s.events if e["what"] == "done"}
-        for e in list(s.asked.values()):         # and a player it was in the middle of
+        if again:                                # recordings whose lobby is here from another player as well
+            kept = {g["id"] for v in _usable(s.rows, s.taken, len(s.rows))[0].values() for g in v}
+            twice = {g["id"] for g in s.rows if not _why_not(g, s.taken)} - kept
+        done = {e["id"] for e in s.events if e["what"] == ("done again" if again else "done")}
+        for e in list((s.again if again else s.asked).values()):         # and a player it was in the middle of
             if e["files"] and e["id"] not in done and e["id"] in s.players:
                 may()
                 take(s.players[e["id"]], e["files"])
         s.recount()
         since = 0
+        left = [s.players[i] for i in order or () if i not in s.again]
         while True:
-            p = s.next(first)
+            p = (left.pop(0) if left else None) if again else s.next(first)
             if p is None:
-                if not since or first:
+                if not since or first or again:
                     break
                 s.recount()                      # by the full count: is it really enough?
                 since = 0
@@ -679,10 +748,12 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
                 fights.write(data_dir, "ranks", s.rows)
                 s.recount()
                 since = 0
-                log(f"ranks: {len(s.asked)} players asked, {sum(s.found.values())} count, {len(s.rows)} recordings, {sent[0]} requests")
+                log(f"ranks: {len(s.again if again else s.asked)} players asked{' again' * again}, {sum(s.found.values())} count, {len(s.rows)} recordings, {sent[0]} requests")
         short = [f"{a.title()}-{b.title()}" for i, (a, b, want, _) in enumerate(PAIRS)
                  if sum(k for (q, _), k in s.quota.items() if q == i) < want]
-        if short and not first:
+        if again:
+            why = "the second asking is done" if len(s.again) == len(order) else "a page failed, once more for the rest"
+        elif short and not first:
             why = "nobody left to ask for " + ", ".join(short)
         elif first:
             why = f"the first {first} players of each rank"
@@ -783,7 +854,7 @@ def files(data_dir):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=("list", "plan", "run", "count", "files"))
+    ap.add_argument("what", choices=("list", "plan", "run", "again", "count", "files"))
     ap.add_argument("--data", default="/data")
     ap.add_argument("--first", type=int)
     ap.add_argument("--most", type=int)
@@ -791,8 +862,8 @@ def main():
 
     def stop():
         return playing(a.data, time.time())
-    if a.what == "run":
-        run(a.data, first=a.first, most=a.most, stop=stop)
+    if a.what in ("run", "again"):
+        run(a.data, first=a.first, most=a.most, stop=stop, again=a.what == "again")
     elif a.what == "list":
         if why := closed(a.data, time.time()) or stop():
             print(f"ranks: not now, {why}")
@@ -811,6 +882,9 @@ def main():
         for c, (k, ask) in p["cells"].items():
             print(f"  {c}: {k} players, about {ask} to ask")
         print(f"requests still needed: about {p['requests']} ({p['pages']} player pages, {p['recordings']} recordings)")
+        x = p["second asking"]
+        print(f"a second asking now: {sum(x['players'].values())} players ("
+              + ", ".join(f"{t.title()} {k}" for t, k in x["players"].items()) + f"), at most about {x['requests']} requests")
     elif a.what == "files":
         print(files(a.data))
     else:

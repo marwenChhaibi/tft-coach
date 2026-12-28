@@ -41,3 +41,17 @@ without names. If A and B are the same lobby, and B and C are, all three are. Na
 printed or stored.
 
 **Why:** the code counts by player and by game, never by lobby. Two recordings of one lobby then count as separate, so the error can come out too small.
+
+## Note of 28 December 2026: unit names
+
+Written before the leads were judged. The list, the code and the dates are unchanged.
+
+A few recordings spell a unit the way the set before did, or name a changed form of it. The code reads names as they are written. On the open games
+of this patch, reading every name correctly moves no seat in any of the seven leads. The unseen games may differ, so at the judging:
+
+- The code as it is gives the verdict, and it is written down first.
+- The same code then runs once more on the same games with the names read correctly. The number of seats that change is printed beside the verdict.
+- If a lead holds in one reading and not in the other, "this hangs on unit names" is written beside it, and it is not told as confirmed. The second
+  reading can never turn a lead that does not hold into one that does.
+- If the second reading meets a name it does not know, no lead is told as confirmed until that name is settled, without looking at places.
+- If 2 in 100 seats or more change, the lead session is told, even when no verdict changes.

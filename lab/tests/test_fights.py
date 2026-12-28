@@ -1,3 +1,4 @@
+import io
 import json
 import tempfile
 import unittest
@@ -5,7 +6,7 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from tftcoach import challengers, metatft
+from tftcoach import challengers, gate, metatft
 from tftlab import fights, names
 
 NOW = 1798000000.0
@@ -60,6 +61,42 @@ class Fetch(unittest.TestCase):
         self.assertTrue(games[0]["rounds"][5]["me"] and games[0]["rounds"][5]["op"])
         self.assertEqual(fights._read_raw(self.d, games[0]["id"]), recording())
         self.assertEqual(self.slept, [fights.PAUSE] * 3)
+
+    def by_hand(self, used=0, go=True, n=None):
+        """`fights fetch` as typed, with a fake MetaTFT and `used` requests already asked today."""
+        (self.d / "lab").mkdir(exist_ok=True)
+        if go:
+            gate.go_file(self.d).write_text(json.dumps({"at": NOW - 60}), encoding="utf-8")
+        gate.log_file(self.d, NOW).parent.mkdir(exist_ok=True)
+        gate.log_file(self.d, NOW).write_text("{}\n" * used, encoding="utf-8")
+        (self.d / "challengers" / "boards.json").write_text(json.dumps(
+            {"url": {f"g{i}": f"https://matches3.metatft.com/{i}.json" for i in range(20)}}), encoding="utf-8")
+        self.log = []
+        with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(json.dumps(recording()).encode())) as sent:
+            new = fights.by_hand(self.d, n, now=lambda: NOW, log=self.log.append, sleep=lambda s: None)
+        return new, sent.call_count
+
+    def test_started_by_hand_it_goes_through_the_gate(self):
+        self.assertEqual(self.by_hand(go=False), (None, 0))
+        self.assertIn("nobody has written down", self.log[-1])
+        self.assertEqual(self.record("start"), [], "a run that may not ask is no run")
+        self.assertEqual(self.by_hand(n=2), (2, 2))
+        self.assertEqual([json.loads(x)["job"] for x in gate.log_file(self.d, NOW).read_text().splitlines()], ["fights"] * 2)
+
+    def test_at_the_days_limit_it_stops_and_keeps_what_it_has(self):
+        self.assertEqual(self.by_hand(gate.LIMIT - 5), (5, 5))
+        self.assertEqual(len(fights.read_all(self.d, "challengers")), 5)
+        self.assertEqual(sum("the limit is 1000" in m for m in self.log), 1, self.log)
+        self.assertIn("the limit is 1000", self.why())
+        self.assertEqual(self.record("failed"), [], "a game that was not asked for did not fail")
+        self.assertEqual(self.by_hand(gate.LIMIT), (None, 0))
+        self.assertEqual(self.by_hand(0), (15, 15), "the next day: the rest")
+
+    def test_a_door_that_closes_between_two_looks_is_no_failure(self):
+        def shut(u):
+            raise gate.Closed("shut")
+        self.fetch(shut)
+        self.assertEqual((len(self.asked), self.why(), self.record("failed")), (1, "stopped", []))
 
     def test_a_second_run_asks_only_for_the_rest(self):
         self.fetch(lambda u: recording(), 5)

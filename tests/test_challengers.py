@@ -191,13 +191,13 @@ class RefreshTest(unittest.TestCase):
                     self.calls.append(url)
                     raise self.exc
                 return super().__call__(url)
-        for exc in (urllib.error.HTTPError("u", 403, "no", None, None), gate.Closed("shut")):
+        for exc, why in ((urllib.error.HTTPError("u", 403, "no", None, None), "refused"), (gate.Closed("shut"), "stopped")):
             for where, asked in (("leaderboard", 1), ("/KR/Pro", 2)):
                 with self.subTest(f"{exc} {where}"), tempfile.TemporaryDirectory() as d:
                     site = No(where, exc)
                     challengers.refresh(d, now=NOW, get=site, log=lambda m: None, pause=0, top=100)
                     self.assertEqual(len(site.calls), asked)
-                    self.assertEqual(self.rec(d, "finish")[-1]["why"], "refused")
+                    self.assertEqual(self.rec(d, "finish")[-1]["why"], why)
 
     def test_a_ladder_that_says_no_is_left_alone_for_an_hour(self):
         def limited(url):

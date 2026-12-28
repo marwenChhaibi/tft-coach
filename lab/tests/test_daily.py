@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from tests.test_fights import recording, refused
-from tftcoach import challengers
+from tftcoach import challengers, gate
 from tftlab import daily, fights, samespot
 from tftlab.patches import utc
 
@@ -73,6 +73,24 @@ class Daily(unittest.TestCase):
         self.refuses(self.t + 3600, "already ran today")
         self.listed(self.t + DAY - 600)
         self.assertEqual(self.run_(self.t + DAY), 2)
+
+    def test_at_the_days_limit_the_rest_comes_tomorrow(self):
+        log = gate.log_file(self.d, self.t)
+        log.parent.mkdir()
+        log.write_text("{}\n" * (gate.LIMIT - 3), encoding="utf-8")
+
+        def get(url, sleep):
+            with open(log, "a", encoding="utf-8") as f:
+                f.write("{}\n")
+            return recording()
+        self.get = get
+        self.assertEqual(self.run_(), 3)
+        self.assertIn("goes on tomorrow", self.why())
+        self.assertFalse(gate.stop_file(self.d).exists())
+        self.refuses(self.t + 60, "goes on tomorrow")
+        self.get = lambda u, sleep: recording()
+        self.listed(self.t + DAY - 600)
+        self.assertEqual((self.run_(self.t + DAY), self.why()), (7, "complete"))
 
     def test_a_crashed_run_was_the_run_of_that_day(self):
         self.event(self.t - 60, "fights", "start")

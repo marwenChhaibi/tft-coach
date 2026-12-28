@@ -31,7 +31,7 @@ import random
 import time
 from pathlib import Path
 
-from tftcoach import challengers, metatft
+from tftcoach import challengers, gate, metatft
 
 from . import costs, names
 
@@ -320,6 +320,9 @@ def _control(data_dir, rec, get, urls, events, log):
         rec.ask(get, urls[uid])
     except Halted:
         return "stopped"
+    except gate.Closed as exc:
+        log(f"fights: {exc}")
+        return "stopped"
     except challengers.RateLimited as exc:
         log(f"fights: MetaTFT rate limit ({exc.wait} s); stopping")
         return "rate limit"
@@ -387,6 +390,10 @@ def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.
                 except Halted:
                     why = why if again else stop() or "stopped"
                     break
+                except gate.Closed as exc:          # the door closed between two looks; this game was not asked for
+                    log(f"fights: {exc}")
+                    why = why if again else stop() or "stopped"
+                    break
                 except challengers.RateLimited as exc:
                     log(f"fights: MetaTFT rate limit ({exc.wait} s); stopping")
                     why = why if again else "rate limit"
@@ -444,6 +451,15 @@ def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.
     return new
 
 
+def by_hand(data_dir, max_new=None, now=time.time, log=print, **kw):
+    """`fetch` as started by hand: through the same gate as every other job. Returns the number added, or None."""
+    if why := gate.closed(data_dir, now()):
+        log(f"fights: MetaTFT is not asked, {why}")
+        return None
+    return fetch(data_dir, max_new, get=challengers.through(data_dir, "fights", now), now=now, log=log,
+                 stop=lambda: gate.closed(data_dir, now()), **kw)
+
+
 def mine(data_dir, root, log=print):
     """Your own ranked recordings from MetaTFT's local store, each game once (the fullest copy).
 
@@ -487,7 +503,7 @@ def main():
     ap.add_argument("--max", type=int)
     a = ap.parse_args()
     if a.what == "fetch":
-        fetch(a.data, a.max)
+        by_hand(a.data, a.max)
     elif a.what == "mine":
         mine(a.data, a.metatft)
     elif a.what == "hash":

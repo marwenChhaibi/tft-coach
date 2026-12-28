@@ -100,10 +100,63 @@ class GateTest(unittest.TestCase):
         self.ask("https://notmetatft.com/x")
         self.assertEqual((self.sent, self.lines()), (1, []))
 
-    def test_a_log_that_cannot_be_written_breaks_nothing(self):
+    def fill(self, n, at=NOW):
+        gate.log_file(self.d, at).parent.mkdir(exist_ok=True)
+        gate.log_file(self.d, at).write_text('{"job": "x"}\n' * n)
+
+    def test_the_day_has_a_limit_for_all_jobs_together(self):
+        go(self.d)
+        self.fill(gate.LIMIT - 1)
+        self.ask(FILE)
+        self.assertEqual((self.sent, len(self.lines())), (1, gate.LIMIT))
+        for job in ("games", "fights", "global", "collect"):
+            with self.assertRaisesRegex(gate.Closed, "1000 requests today, the limit is 1000; it goes on tomorrow"):
+                self.ask(FILE, job=job)
+            self.assertEqual(self.sent, 0)
+        self.assertFalse(gate.stop_file(self.d).exists(), "no lasting stop")
+        self.now = (NOW // 86400 + 1) * 86400 - 1
+        self.assertIn("limit", gate.closed(self.d, self.now))
+        self.now += 1                            # midnight UTC
+        self.ask(FILE)
+        self.assertEqual(self.sent, 1)
+
+    def test_retries_count_too(self):
+        go(self.d)
+        self.fill(gate.LIMIT - 2)
+        with self.assertRaises(gate.Closed):
+            self.ask(FILE, error(429))
+        self.assertEqual((self.sent, len(self.lines())), (2, gate.LIMIT))
+
+    def test_no_count_no_request(self):
         go(self.d)
         (self.d / "requests").write_text("a file, not a folder")
-        self.assertEqual(self.ask(FILE), {})
+        self.assertIn("can't be read", gate.closed(self.d, NOW))
+        with self.assertRaises(gate.Closed):
+            self.ask(FILE)
+        self.assertEqual(self.sent, 0)
+        (self.d / "requests").unlink()
+        gate.log_file(self.d, NOW).mkdir(parents=True)          # there, but not readable as a file
+        self.assertIn("can't be read", gate.closed(self.d, NOW))
+
+    def test_a_log_that_cannot_be_written(self):
+        go(self.d)
+        real = open
+
+        def full(file, mode="r", *a, **k):
+            if mode in fails:
+                raise OSError("disk full")
+            return real(file, mode, *a, **k)
+        door = gate.Gate(self.d, "games", lambda: NOW)
+        with mock.patch("builtins.open", full), mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"{}")) as sent:
+            fails = ("ab",)
+            with self.assertRaisesRegex(gate.Closed, "can't be written"):
+                door.open(FILE)
+            self.assertEqual(sent.call_count, 0)
+            fails = ("a",)                       # it fails only after the answer came: that one is kept, no other is asked
+            self.assertIsNotNone(door.open(FILE))
+            with self.assertRaisesRegex(gate.Closed, "could not be written down"):
+                door.open(FILE)
+            self.assertEqual(sent.call_count, 1)
 
 
 class CollectTest(unittest.TestCase):

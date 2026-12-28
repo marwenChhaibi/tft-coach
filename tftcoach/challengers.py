@@ -5,7 +5,7 @@ the same round-by-round recording it keeps for you (level, gold, HP, rolls, boar
 serves it on public URLs its own site uses: the global leaderboard, each player's profile (with an
 `app_matches` list) and one JSON file per recorded game (about 0.5 MB). The list job (`refresh`) walks the
 top of the leaderboard and writes down each player's newest games of the last WINDOW_DAYS, at most every
-MAX_AGE_H hours. It downloads no game file: the lab's daily download (lab/tftlab/daily.py) fetches each one once,
+MAX_AGE_H hours (the auto-refresh goes by the day instead, see day.py). It downloads no game file: the lab's daily download (lab/tftlab/daily.py) fetches each one once,
 into data/raw/challengers/. `fill` then reads those files here, without network, with the same parser as your own
 MetaTFT games, and keeps only a small per-round summary in data/challengers/games.json.
 
@@ -362,7 +362,7 @@ def refresh(data_dir, now=None, get=None, log=print, top=TOP, per_player=PER_PLA
             rec.add("got", id=uid, ended=g.get("ended_at") or None)
     since_ms = (now - WINDOW_DAYS * 86400) * 1000
     new, players, recording, pages, lost, unnamed = 0, 0, 0, 0, 0, 0
-    empty, refused = False, False
+    empty, refused = False, ""
     try:
         board = []
         time.sleep(pause)                    # another MetaTFT job may have ended a moment ago
@@ -375,7 +375,7 @@ def refresh(data_dir, now=None, get=None, log=print, top=TOP, per_player=PER_PLA
             board += page
     except Exception as exc:                 # offline, site change: never break the reports
         log(f"MetaTFT leaderboard download failed ({exc}); keeping {len(games)} cached games")
-        rec.finish("rate limit" if isinstance(exc, RateLimited) else "refused" if gate.over(exc) else "no ladder")
+        rec.finish("rate limit" if isinstance(exc, RateLimited) else "stopped" if isinstance(exc, gate.Closed) else "refused" if gate.over(exc) else "no ladder")
         if rec.answered:                     # the site is there but said no: not again before an hour, or as long as it asks
             wait = max(LIMITED_RETRY_H * 3600, getattr(exc, "wait", 0))
             store = dict(store, _meta={"fetched_at": now - max_age_h * 3600 + wait})
@@ -399,7 +399,7 @@ def refresh(data_dir, now=None, get=None, log=print, top=TOP, per_player=PER_PLA
             except Exception as exc:
                 if gate.over(exc):
                     log(f"challenger games: stopped, {exc}")
-                    refused = True
+                    refused = "stopped" if isinstance(exc, gate.Closed) else "refused"
                     break
                 lost += 1
                 log(f"  {p.get('riot_id')}: profile failed ({exc})")
@@ -425,7 +425,7 @@ def refresh(data_dir, now=None, get=None, log=print, top=TOP, per_player=PER_PLA
     except RateLimited as exc:
         limited = max(LIMITED_RETRY_H * 3600, exc.wait)
     # failed player pages may hide games nobody knows of: up to 1 in 20 is let through
-    why = ("rate limit" if limited else "refused" if refused else "offline" if not rec.answered else "empty ladder page" if empty else
+    why = ("rate limit" if limited else refused if refused else "offline" if not rec.answered else "empty ladder page" if empty else
            "player pages failed" if lost * 20 > pages else "complete")
     rec.finish(why, pages=pages, failed_pages=lost, unnamed=unnamed, new=new, waiting=len(waiting))
     games, waiting, skip = _kept({"games": games, "waiting": waiting, "skip": skip}, now)
@@ -601,7 +601,7 @@ def render(c, name=None):
     e = html.escape
     if not c["top4"]:
         body = ("<h1>You vs challengers</h1><p class='sub'>No challenger recordings downloaded yet. The "
-                "auto-refresh fetches them (at most every 12 h); by hand: <code>docker run --rm -v "
+                "auto-refresh fetches them (once a day); by hand: <code>docker run --rm -v "
                 "&lt;repo&gt;/data:/data tft-coach challengers</code>.</p>")
         return report._page("TFT coach – you vs challengers", body)
     when = dt.datetime.fromtimestamp(c["fetched_at"] or 0).strftime("%d %b %H:%M")

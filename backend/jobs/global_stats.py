@@ -33,6 +33,7 @@ from tftcoach import day, gate
 API = "https://api-hc.metatft.com/tft-comps-api/"
 CDRAGON = "https://raw.communitydragon.org/latest/cdragon/tft/en_us.json"
 RETRY = 3600
+REQUESTS = 90        # places this must find free in the hour (it needs about 71): with fewer it comes back at the next tick
 PAUSE = 1.0
 EXTRA = ("trends", "final_levels", "unit_stats")      # saved as they come in details.json, for tftcoach.collect
 MAX_MISSING = 0.1                   # share of comps whose detail may fail before the run counts as failed
@@ -172,7 +173,7 @@ def run(data_dir, fetch=None, sleep=time.sleep, now=None, log=print, force=False
             + ("the last try failed a moment ago" if old.get("error") else "today's are done"))
         return old
     if fetch is None:
-        if shut := gate.closed(data_dir, now) or ("" if force else day.no_statistics(data_dir, now)):
+        if shut := gate.closed(data_dir, now) or ("" if force else day.no_statistics(data_dir, now) or gate.no_room(data_dir, now, REQUESTS)):
             log(f"global stats: MetaTFT is not asked, {shut}; keeping the last copy")
             return old
         door = gate.Gate(data_dir, "global")

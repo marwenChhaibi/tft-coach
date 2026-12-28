@@ -9,6 +9,7 @@ import random
 import re
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests.test_fights import recording, refused
@@ -113,6 +114,68 @@ class Listing(Base):
         self.assertEqual(ranks.make_list(self.d, self.get, now=lambda: self.t, sleep=lambda s: None)["players"], a["players"])
 
 
+class Fresh(Base):
+    """A new list right before the big download: one list for everybody, also for the players asked before."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_(first=2)
+        self.before = ranks.read_list(self.d)
+        self.first = [e for e in ranks.record(self.d) if e["what"] == "asked"]
+        self.assertTrue(self.first and fights.read_all(self.d, "ranks"))
+        self.move = {}
+        ladder = self.ladder
+        self.ladder = lambda server: [dict(r, rating=self.move.get(r["player_id"], r["rating"])) for r in ladder(server)
+                                      if self.move.get(r["player_id"]) != "gone"]
+
+    def renew(self):
+        self.t += 7200
+        return ranks.make_list(self.d, self.get, now=lambda: self.t, sleep=lambda s: None)
+
+    def test_the_old_list_is_kept_and_the_seed_stays(self):
+        got = self.renew()
+        kept = [json.loads(p.read_text(encoding="utf-8")) for p in (self.d / "ranks").glob("list-*.json")]
+        self.assertEqual(kept, [self.before])
+        self.assertEqual(got["seed"], self.before["seed"])
+        self.assertEqual([p["id"] for p in got["players"]], [p["id"] for p in self.before["players"]], "nobody moved: the same order")
+        self.assertTrue(all(p["read"] == self.t for p in got["players"]))
+
+    def test_players_asked_before_get_the_new_rank_everywhere(self):
+        e = next(e for e in self.first if e["tier"] == M)
+        self.move[e["id"]] = f"{G} I 700 LP"
+        n = ranks.count(self.d)["ranks"]
+        self.renew()
+        c = ranks.count(self.d)
+        self.assertEqual((c["ranks"][G]["asked"], c["ranks"][M]["asked"]), (n[G]["asked"] + 1, n[M]["asked"] - 1))
+        self.assertEqual({g["tier"] for g in ranks._State(self.d).rows if g["who"] == e["id"]}, {G})
+        self.assertEqual(c["left_out"]["file names another rank"], len([g for g in fights.read_all(self.d, "ranks") if g["who"] == e["id"]]))
+        ranks.files(self.d)
+        seen = json.loads((self.d / "ranks" / "players.json").read_text(encoding="utf-8")).values()
+        self.assertEqual({p["read"] for p in seen}, {self.t})
+
+    def test_a_player_who_left_the_list_no_longer_counts(self):
+        e = self.first[0]
+        self.move[e["id"]] = "gone"
+        self.renew()
+        c = ranks.count(self.d)
+        self.assertGreater(c["left_out"]["player is no longer on the list"], 0)
+        self.assertEqual(c["lost"][e["tier"]][e["server"]], {"no longer on the list": 1})
+        self.run_()
+        self.assertEqual({g["who"] for g in fights.read_all(self.d, "ranks") if g["tier"] is None}, {e["id"]})
+
+    def test_nothing_is_asked_twice_after_it(self):
+        self.renew()
+        self.run_()
+        pages = [u for u in self.asked if "lookup_by_riotid" in u]
+        self.assertEqual(len(pages), len(set(pages)))
+        self.assertEqual(len(self.files()), len(set(self.files())))
+
+    def test_not_once_the_big_download_has_begun(self):
+        with mock.patch.object(ranks, "EARLY", len(self.first)), self.assertRaisesRegex(ValueError, "already"):
+            self.renew()
+        self.assertEqual(ranks.read_list(self.d), self.before)
+
+
 class May(Base):
     def test_the_challenger_list_and_games_come_first(self):
         self.assertEqual(ranks.closed(self.d, self.t), "")
@@ -159,22 +222,31 @@ class May(Base):
 class Slow(Base):
     """On 28 December the site asked for an hour of silence after 1,423 requests in an hour, at 60 a minute."""
 
-    def sent(self, *when):
+    def sent(self, *when, job="fights"):
         for t in when:
             f = gate.log_file(self.d, t)
             f.parent.mkdir(parents=True, exist_ok=True)
             with open(f, "a", encoding="utf-8") as out:
-                out.write(json.dumps({"t": t, "job": "fights", "kind": "game", "id": None, "code": 200}) + "\n")
+                out.write(json.dumps({"t": t, "job": job, "kind": "game", "id": None, "code": 200}) + "\n")
 
     def test_an_hour_holds_so_many_requests_of_all_jobs_together(self):
         now = utc(2026, 12, 28) + 1800
         self.sent(now - 3000, now - 2000, now - 10, now - 3700)          # over midnight, in two files
-        self.assertEqual(ranks.pause(self.d, now, most=4), 0)
-        self.assertEqual(ranks.pause(self.d, now, most=3), 600)          # until the oldest of the three is an hour old
-        self.assertEqual(ranks.pause(self.d, now, most=2), 1600)
+        self.assertEqual(gate.hour_wait(self.d, now, 4), 0)
+        self.assertEqual(gate.hour_wait(self.d, now, 3), 600)            # until the oldest of the three is an hour old
+        self.assertEqual(gate.hour_wait(self.d, now, 2), 1600)
+
+    def test_it_leaves_room_until_the_statistics_of_the_day_are_here(self):
+        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.HOURLY - ranks.STATISTICS)
+        self.sent(self.t - 1200, job="global")
+        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.HOURLY - ranks.STATISTICS)
+        self.sent(self.t - 500, job="collect")
+        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.HOURLY - ranks.STATISTICS, "it may still be at work")
+        self.assertEqual(ranks.most_an_hour(self.d, self.t + 300), gate.HOURLY)
+        self.assertEqual(ranks.most_an_hour(self.d, self.t + DAY), gate.HOURLY - ranks.STATISTICS, "each day again")
 
     def test_the_run_waits_and_then_goes_on(self):
-        self.sent(*[self.t - 1800] * ranks.HOURLY)
+        self.sent(*[self.t - 1800] * gate.HOURLY)
         slept = []
 
         def sleep(s):
@@ -186,7 +258,7 @@ class Slow(Base):
         self.assertTrue(self.asked)
 
     def test_a_game_ends_the_wait(self):
-        self.sent(*[self.t - 1800] * ranks.HOURLY)
+        self.sent(*[self.t - 1800] * gate.HOURLY)
         slept = []
         self.log = []
         ranks.run(self.d, get=self.get, now=lambda: self.t, sleep=slept.append, log=self.log.append,

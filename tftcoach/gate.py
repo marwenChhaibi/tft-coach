@@ -11,8 +11,10 @@ t, job, kind (ladder, player, game, stats), id (of a game file) and code (null: 
 Other sites pass straight through and are not logged.
 
 The brake, for all jobs together, is data/requests/pace.json: when the last requests were sent. At most LIMIT requests
-in any WINDOW seconds, and never two within GAP seconds. A job takes its place there, under a lock, before it sends, so
-two jobs at once can't pass the limit. When there is no place the job waits; it does not stop.
+in any WINDOW seconds, never two within GAP seconds, and at most HOURLY requests in any HOUR. A job takes its place there,
+under a lock, before it sends, so two jobs at once can't pass the limit. When there is no place the job waits; it does not
+stop. For the hour the request logs are counted too, and the higher count holds: so a restart, a lost pace file or a
+program with an older gate can't hide requests that were made.
 We get slower by ourselves: after "too many requests" nobody asks before the time the site gave (a minute if it gave
 none), and for a day the gap is doubled each time, up to MAX_GAP; after a slow answer the site gets as much rest as it
 took. The door is closed when the site asks for more than MAX_WAIT seconds, when the log or the pace file can't be read
@@ -38,6 +40,9 @@ REREAD = NEW_YEAR - 86400      # from 1 January on, the terms must have been rea
 END = NEW_YEAR + 9 * 86400     # 10 January 2027: nothing after this moment
 LIMIT, WINDOW = 100, 60.0      # at most this many requests in any so many seconds, all jobs together
 GAP = 1.0                      # seconds between the starts of two requests: about 60 a minute
+HOURLY, HOUR = 500, 3600.0     # and at most this many in any hour. On 28 December the site answered "too many requests,
+#                                come back in an hour" after 1,423 in an hour; 927 in an hour had been fine the night before
+STEP = 30                      # seconds: a longer wait looks in between whether a game started or the door was closed
 MAX_GAP = 8.0                  # the longest gap that "too many requests" leads to
 SLOW_S = 86400                 # seconds that a longer gap lasts after the last "too many requests"
 RETRY_WAIT = 60                # seconds to stay away when the site does not say how long
@@ -112,17 +117,53 @@ def _pace(data_dir, now):
 
 def _keep(data_dir, pace, now):
     new = pace_file(data_dir).with_name("pace.new")
-    new.write_text(json.dumps({**pace, "starts": pace["starts"][-LIMIT:], "at": now}), encoding="utf-8")
+    new.write_text(json.dumps({**pace, "starts": pace["starts"][-max(LIMIT, HOURLY):], "at": now}), encoding="utf-8")
     os.replace(new, pace_file(data_dir))
 
 
-def _next(pace):
+def _logged(data_dir, now):
+    """When the requests of the last hour were answered, by the logs of all jobs, oldest first."""
+    times = []
+    for f in {log_file(data_dir, now - HOUR), log_file(data_dir, now)}:
+        try:
+            lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        except FileNotFoundError:
+            continue
+        found = (re.match(r'\{"t": ([\d.]+)', x) for x in lines)
+        times += [float(m[1]) for m in found if m and now - HOUR < float(m[1]) <= now]
+    return sorted(times)
+
+
+def _hour_over(times, most):
+    """The moment from which the hour before it holds fewer than `most` of these."""
+    return times[-most] + HOUR if len(times) >= most else 0.0
+
+
+def hour_wait(data_dir, now, most=None):
+    """Seconds until the last hour holds fewer than `most` requests of all jobs together (HOURLY when not said)."""
+    most = HOURLY if most is None else most
+    with _locked(data_dir, write=False):
+        starts = _pace(data_dir, now)["starts"]
+    return max(0.0, max(_hour_over(starts, most), _hour_over(_logged(data_dir, now), most)) - now)
+
+
+def no_room(data_dir, now, want):
+    """Why a job of `want` requests should come back later instead of waiting at the door, or ""."""
+    try:
+        wait = hour_wait(data_dir, now, HOURLY - want + 1)
+    except OSError as exc:
+        return f"the last hour can't be counted ({type(exc).__name__})"
+    return f"the last hour has no room for {want} more requests" if wait > 0 else ""
+
+
+def _next(pace, logged=()):
     """The earliest moment for another request."""
     starts, times = pace["starts"], [pace["until"]]
     if starts:
         times.append(starts[-1] + max(GAP, pace["gap"]))
     if len(starts) >= LIMIT:
         times.append(starts[-LIMIT] + WINDOW)
+    times += [_hour_over(starts, HOURLY), _hour_over(logged, HOURLY)]
     return max(times)
 
 
@@ -250,7 +291,7 @@ class Gate:
                 with _locked(self.data_dir):
                     now = self.now()
                     pace = _pace(self.data_dir, now)
-                    wait = _next(pace) - now
+                    wait = _next(pace, _logged(self.data_dir, now)) - now
                     if wait <= 0:
                         pace["starts"].append(now)
                         self.sent = now
@@ -258,9 +299,9 @@ class Gate:
                     if wait <= 0:
                         return
             except OSError as exc:
-                raise Closed(f"MetaTFT is not asked: the pace file can't be written ({type(exc).__name__})") from exc
-            if wait <= MAX_WAIT:
-                self.sleep(max(wait, 1e-6))
+                raise Closed(f"MetaTFT is not asked: the pace file can't be written or the last hour not counted ({type(exc).__name__})") from exc
+            if pace["until"] - now <= MAX_WAIT:
+                self.sleep(min(max(wait, 1e-6), STEP))
             if why := closed(self.data_dir, self.now()) or self.halt():
                 raise Closed(f"MetaTFT is not asked: {why}")
             self._can_log()                      # it may be another day by now

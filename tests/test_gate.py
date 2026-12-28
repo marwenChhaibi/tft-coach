@@ -144,6 +144,120 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.most(sent), 100)
         self.assertEqual(len(list((self.d / "requests").glob("*.jsonl"))), 2)
 
+    def hour(self, sent):
+        """The most requests in any 60 minutes."""
+        return max(sum(t <= x < t + 3600 for x in sent) for t in sent)
+
+    def logged(self, times, job="fights"):
+        """Requests that another program sent: only the log knows them."""
+        for t in times:
+            f = gate.log_file(self.d, t)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with open(f, "a", encoding="utf-8") as out:
+                out.write(json.dumps({"t": t, "job": job, "kind": "game", "id": None, "code": 200}) + "\n")
+
+    def test_never_more_than_500_in_any_hour_also_around_midnight(self):
+        go(self.d)
+        self.now = (NOW // 86400 + 1) * 86400 - 300
+        sent = self.starts(1100, took=0.1)
+        self.assertEqual((len(sent), len(self.lines())), (1100, 1100), "a full hour waits, it does not end the run")
+        self.assertEqual(self.hour(sent), 500)
+
+    def test_the_hour_counts_all_jobs_together(self):
+        go(self.d)
+        sent = self.starts(300, job="ranks") + self.starts(300, job="games")
+        self.assertEqual(self.hour(sent), 500)
+
+    def test_requests_from_before_a_restart_still_count(self):
+        """A new program finds only the files. The old gate kept 100 starts, so the log has to know the rest."""
+        go(self.d)
+        first = self.starts(500, job="ranks")
+        old = self.pace()
+        for starts in (old["starts"], old["starts"][-100:]):
+            gate.pace_file(self.d).write_text(json.dumps({**old, "starts": starts}))
+            before = self.now
+            next_ = self.starts(1)[0]
+            self.assertGreaterEqual(next_ - first[0], 3600)
+            self.now = before
+            self.lines_back(500)
+
+    def lines_back(self, n):
+        f = gate.log_file(self.d, NOW)
+        f.write_text("".join(f.read_text().splitlines(True)[:n]))
+
+    def test_the_log_counts_when_the_pace_file_is_gone_or_damaged(self):
+        go(self.d)
+        midnight = (NOW // 86400 + 1) * 86400
+        for text in (None, "{"):
+            with self.subTest(text):
+                self.now = midnight + 600
+                for f in (self.d / "requests").glob("*"):
+                    f.unlink()
+                self.logged([midnight - 1000 + 3 * i for i in range(500)])      # two days, two files
+                if text:
+                    gate.pace_file(self.d).write_text(text)
+                self.assertGreaterEqual(self.starts(1)[0], midnight - 1000 + 3600)
+
+    def test_a_place_taken_but_not_yet_logged_counts(self):
+        """The program ended between taking its place and the answer."""
+        go(self.d)
+        first = self.starts(500)
+        self.lines_back(490)
+        self.assertGreaterEqual(self.starts(1)[0] - first[0], 3600)
+
+    def test_a_long_wait_looks_for_a_game_and_the_door_in_between(self):
+        go(self.d)
+        self.starts(500)
+        for halt, door in ((lambda: "game open" if len(slept) > 2 else "", False), (lambda: "", True)):
+            slept = []
+
+            def sleep(s):
+                slept.append(s)
+                self.now += s
+                if door and len(slept) > 2:
+                    gate.stop(self.d, "answer 403 to another", self.now)
+            before = self.now
+            g = gate.Gate(self.d, "ranks", lambda: self.now, sleep, halt)
+            with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(b"{}")) as sent, self.assertRaises(gate.Closed):
+                g.open(FILE)
+            self.assertEqual(sent.call_count, 0)
+            self.assertLessEqual(max(slept), 30)
+            self.assertLess(self.now - before, 150)
+
+    def test_a_job_can_ask_whether_the_hour_has_room_for_it(self):
+        go(self.d)
+        self.starts(460)
+        self.assertEqual(gate.no_room(self.d, self.now, 40), "")
+        self.assertIn("no room", gate.no_room(self.d, self.now, 41))
+        self.assertEqual(gate.no_room(self.d, self.now + 3600, 500), "")
+        self.assertEqual(gate.hour_wait(self.d, self.now), 0)
+        self.assertGreater(gate.hour_wait(self.d, self.now, 400), 3000)
+
+    def test_two_jobs_at_once_and_a_restart_share_the_hour(self):
+        """Three real processes in real time, with an hour of 4 seconds and 8 requests: the first ends, then two at once."""
+        go(self.d, time.time() - 100)
+        code = f"""
+import io, json, sys, time, urllib.request
+from tftcoach import gate
+gate.HOURLY, gate.HOUR, gate.GAP, gate.NEW_YEAR, gate.END = 8, 4.0, 0.0, 9e9, 9e9
+def site(*a, **k):
+    print(time.time(), flush=True)
+    return io.BytesIO(b"{{}}")
+urllib.request.urlopen = site
+door = gate.Gate(sys.argv[1], sys.argv[2])
+for _ in range(int(sys.argv[3])):
+    door.open("{FILE}")
+"""
+        def job(name, n):
+            return subprocess.Popen([sys.executable, "-c", code, str(self.d), name, str(n)], stdout=subprocess.PIPE, text=True)
+        out = job("ranks", 6).communicate(timeout=60)[0]
+        both = [job("ranks", 7), job("games", 7)]
+        out += "".join(j.communicate(timeout=60)[0] for j in both)
+        self.assertEqual([j.returncode for j in both], [0, 0])
+        sent = sorted(map(float, out.split()))
+        self.assertEqual((len(sent), len(self.lines())), (20, 20))
+        self.assertLessEqual(max(sum(t <= x < t + 3.8 for x in sent) for t in sent), 8)
+
     def test_it_starts_around_60_a_minute(self):
         go(self.d)
         sent = self.starts(130, took=0.3)
@@ -327,6 +441,23 @@ class CollectTest(unittest.TestCase):
             self.assertFalse([u for u in asked if gate.is_metatft(u)])
             self.assertTrue(asked, "the other sites are still asked")
             self.assertTrue(any("MetaTFT by rank: not asked" in m for m in logs))
+
+    def test_metatft_comes_back_later_when_the_hour_has_no_room(self):
+        """It would wait at the door for up to an hour, and the refresh of the PC with it."""
+        asked, logs = [], []
+
+        def urlopen(req, timeout=None):
+            asked.append(req if isinstance(req, str) else req.full_url)
+            raise OSError("offline")
+        with tempfile.TemporaryDirectory() as d, mock.patch("urllib.request.urlopen", urlopen), \
+                mock.patch.object(gate, "_free", return_value=1e12), mock.patch.object(collect.day, "no_statistics", return_value=""):
+            go(Path(d))
+            f = gate.log_file(d, NOW)
+            f.parent.mkdir()
+            f.write_text("".join(json.dumps({"t": NOW - 60, "job": "ranks"}) + "\n" for _ in range(470)))
+            collect.run(d, now=NOW, sleep=lambda s: None, log=logs.append, get_tactics=lambda *a, **k: None)
+        self.assertFalse([u for u in asked if gate.is_metatft(u)])
+        self.assertTrue(any("no room" in m for m in logs))
 
     def test_a_comp_the_site_lists_twice_is_kept_once(self):
         def group(n):

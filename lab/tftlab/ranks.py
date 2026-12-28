@@ -58,7 +58,8 @@ LIST = "https://api.metatft.com/tft-leaderboard/v2/{server}?offset={offset}&limi
 AGAIN = 100                    # players asked between two full counts
 PRIOR = 8                      # players that the guess of a share weighs as much as
 DAILY = 60                     # seconds that a sign of the daily download counts
-HOURLY = 500                   # requests in any hour, of all jobs together, before this one waits (see pause)
+STATISTICS = 130               # requests of each hour left to the statistics of the day until they are here (they need about 105)
+EARLY = 100                    # players asked: from here on the list is not read again
 LAST_HOUR = 82800              # from 23:00 UTC on: the next hours belong to the Challenger list and its games
 FRESH = 30                     # seconds that a look for a running game counts
 
@@ -163,22 +164,17 @@ def playing(data_dir, now, sleep=time.sleep):
     return "no fresh look for a running game"
 
 
-def pause(data_dir, now, most=None):
-    """Seconds until the last hour holds fewer than `most` requests of all jobs together.
-
-    On 28 December 2026 the site answered "too many requests, come back in an hour" after 1,423 requests in an hour, at 60 a
-    minute. The night before, 927 in an hour were fine. Where the limit lies is not known, so we stay well below both.
-    """
-    times = []
-    for f in {gate.log_file(data_dir, now - 3600), gate.log_file(data_dir, now)}:
-        try:
-            lines = f.read_text(encoding="utf-8").splitlines()
-        except FileNotFoundError:
-            continue
-        found = (re.match(r'\{"t": ([\d.]+)', x) for x in lines)
-        times += [float(m[1]) for m in found if m and float(m[1]) > now - 3600]
-    most = HOURLY if most is None else most
-    return sorted(times)[-most] + 3600 - now if len(times) >= most else 0
+def most_an_hour(data_dir, now):
+    """How many requests the last hour may hold before this job waits. The gate stops every job at gate.HOURLY; this one leaves
+    room for the statistics (tftcoach.collect, backend/jobs/global_stats.py) until both have ended today."""
+    last = {}
+    try:
+        for x in gate.log_file(data_dir, now).read_text(encoding="utf-8", errors="replace").splitlines():
+            if m := re.match(r'\{"t": ([\d.]+), "job": "(collect|global)"', x):
+                last[m[2]] = float(m[1])
+    except FileNotFoundError:
+        pass
+    return gate.HOURLY - (0 if len(last) == 2 and max(last.values()) < now - 600 else STATISTICS)
 
 
 def asker(data_dir, get, now, sleep, stop, log):
@@ -200,7 +196,7 @@ def asker(data_dir, get, now, sleep, stop, log):
         while True:
             if why := stop():
                 raise fights.Halted(why)
-            if (left := pause(data_dir, now())) <= 0:
+            if (left := gate.hour_wait(data_dir, now(), most_an_hour(data_dir, now()))) <= 0:
                 break
             sleep(min(60, left + .01))
         try:
@@ -228,8 +224,14 @@ def _taken(data_dir):
 
 
 def make_list(data_dir, get, now=time.time, sleep=time.sleep):
-    """Read the ladder of every server and keep who may be asked, in random order. get(url, sleep=)."""
+    """Read the ladder of every server and keep who may be asked, in random order. get(url, sleep=).
+
+    A list read again takes the place of the one before for everybody, also for players asked already (_rows, _asked).
+    The one before stays as list-<when it was read>.json."""
     seed = _load(_file(data_dir, "seed.json"))
+    old = read_list(data_dir)
+    if old and sum(e["what"] == "asked" for e in record(data_dir)) >= EARLY:
+        raise ValueError("the big download has already begun: its players keep the rank of the list in use")
     if not seed:                                 # before the first request, so nobody can choose it by what it gives
         seed = {"seed": random.SystemRandom().randrange(10 ** 9), "at": now()}
         _save(_file(data_dir, "seed.json"), seed)
@@ -264,6 +266,8 @@ def make_list(data_dir, get, now=time.time, sleep=time.sleep):
         random.Random(f"{seed['seed']} {server} {tier}").shuffle(group)
         players += group
     out = {"seed": seed["seed"], "at": now(), "left_out": dict(left), "players": players}
+    if old:
+        _save(_file(data_dir, time.strftime("list-%Y-%m-%dT%H%M%S.json", time.gmtime(old["at"]))), old)
     _save(_file(data_dir, "list.json"), out)
     return out
 
@@ -338,6 +342,24 @@ def _tier(word):
     return word[0].upper() if word else "UNKNOWN"
 
 
+def _listed(data_dir):
+    return {p["id"]: p for p in (read_list(data_dir) or {"players": []})["players"]}
+
+
+def _rows(data_dir):
+    """The recordings here, each with the rank its player has on the list in use (None: no longer on it)."""
+    on = _listed(data_dir)
+    return [{**g, "server": on[g["who"]]["server"], "tier": on[g["who"]]["tier"]} if g["who"] in on else {**g, "tier": None}
+            for g in fights.read_all(data_dir, "ranks")]
+
+
+def _asked(data_dir, events=None):
+    """The players asked, each with the rank on the list in use; who is no longer on it keeps the one of then."""
+    on = _listed(data_dir)
+    return [{**e, "on": e["id"] in on, **({k: on[e["id"]][k] for k in ("server", "tier")} if e["id"] in on else {})}
+            for e in (record(data_dir) if events is None else events) if e["what"] == "asked"]
+
+
 def _row(raw, uid, player, who):
     """One lab line of a recording, or None when it is of no use here."""
     if not isinstance(raw, dict) or fights.private(raw):
@@ -348,6 +370,8 @@ def _row(raw, uid, player, who):
 
 
 def _why_not(g, taken=()):
+    if g["tier"] is None:
+        return "player is no longer on the list"
     named = _tier(g["named"])
     stamp = patches.stamp(g["set"], g["ended"])
     if g["player"] in taken:
@@ -384,7 +408,7 @@ def _usable(rows, taken, want=USED):
 
 def usable(data_dir, want=USED):
     """({player: the newest `want` games that count}, {why a game was left out: how many}). For counts, not for a look."""
-    return _usable(fights.read_all(data_dir, "ranks"), _taken(data_dir), want)
+    return _usable(_rows(data_dir), _taken(data_dir), want)
 
 
 def _full(games):
@@ -392,13 +416,13 @@ def _full(games):
     return collections.Counter((v[0]["server"], v[0]["tier"]) for v in games.values() if len(v) >= USED)
 
 
-LOST = ("too few recordings", "another rank", "other")       # why an asked player does not count
+LOST = ("no longer on the list", "too few recordings", "another rank", "other")       # why an asked player does not count
 
 
 def count(data_dir):
-    rows, taken = fights.read_all(data_dir, "ranks"), _taken(data_dir)
+    rows, taken = _rows(data_dir), _taken(data_dir)
     games, left = _usable(rows, taken)
-    asked = [e for e in record(data_dir) if e["what"] == "asked"]
+    asked = _asked(data_dir)
     full = _full(games)
     n = quotas(full, dict.fromkeys(full, 1), full)
     pairs = [{"ranks": [a, b], "wanted": want, "floor": floor, "players": sum(k for (q, _), k in n.items() if q == p),
@@ -415,7 +439,7 @@ def count(data_dir):
     lost = {t: collections.defaultdict(collections.Counter) for t in TIERS}
     for e in asked:
         if len(games.get(e["id"], ())) < USED:
-            lost[e["tier"]][e["server"]]["too few recordings" if e["games"] < USED else
+            lost[e["tier"]][e["server"]]["no longer on the list" if not e["on"] else "too few recordings" if e["games"] < USED else
                                          "another rank" if e["id"] in moved else "other"] += 1
     lost = {t: {s: dict(k) for s, k in sorted(v.items())} for t, v in lost.items()}
     differ = {}
@@ -453,11 +477,11 @@ class _State:
     """Who was asked, who is next, and how many are still missing."""
 
     def __init__(self, data_dir):
-        self.d, self.rows, self.events = data_dir, fights.read_all(data_dir, "ranks"), record(data_dir)
+        self.d, self.rows, self.events = data_dir, _rows(data_dir), record(data_dir)
         self.taken, self.who, self.guess = _taken(data_dir), Quiet(data_dir), _guess(data_dir)
         listed = read_list(data_dir)
         self.seed, self.players = listed["seed"], {p["id"]: p for p in listed["players"]}
-        self.asked = {e["id"]: e for e in self.events if e["what"] == "asked"}
+        self.asked = {e["id"]: e for e in _asked(data_dir, self.events)}
         self.queue = collections.defaultdict(list)
         for p in listed["players"]:
             if p["id"] not in self.asked:

@@ -21,7 +21,7 @@
 - **Why it sells:** 85% of the gold sold goes because the bench is over its limit. The buying rule does not look at that limit.
 
 **The fix tried and left out:** no buy outside the plan when the unit would be sold at once for want of bench room. The rule for keeping it was written before the run (two unused draws, 6 plays,
-two starts, two plans). Buying fell to 122 to 124 gold, the plan was owned a little more often (58% at 5-1 from similar games, before 56 to 57%), and level, health and board value stayed
+two starts, two plans). Buying fell to at most 124 gold, the plan was owned a little more often (58% at 5-1 from similar games, before 56 to 57%), and level, health and board value stayed
 the same. But gold at 5-7 missed its judged limit in two of eight comparisons (12.2 and 12.4 below real players, limit 12.2), and without the fix in none. So it is out.
 
 **Limits:** without the fix that gap is 11.8 on both draws, so it was already close: from 5-6 on the simulated player holds less gold than real ones, with or without the fix. That is not

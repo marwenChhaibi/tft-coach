@@ -34,10 +34,10 @@ For n = 1 To 1440                                ' two hours at most
 Next
 fso.DeleteFile alive, True
 
-' The games as in idle.ps1. The game runs as TFTClient.exe, with TFTClient-Win64-Shipping.exe beside it.
+' The games by name as in idle.ps1 ($GAMES). The game runs as TFTClient.exe, with TFTClient-Win64-Shipping.exe beside it.
 Function Playing()
     Dim procs
     Set procs = GetObject("winmgmts:\\.\root\cimv2").ExecQuery( _
-        "select ProcessId from Win32_Process where Name = 'League of Legends.exe' or Name like 'TFTClient%'")
+        "select ProcessId from Win32_Process where Name = 'League of Legends.exe' or Name like 'TFTClient%' or Name = 'Wow.exe' or Name = 'WowT.exe' or Name = 'WowB.exe' or Name = 'WowClassic.exe' or Name = 'hoi4.exe'")
     Playing = procs.Count > 0
 End Function

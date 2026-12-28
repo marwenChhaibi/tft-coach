@@ -15,7 +15,7 @@ Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 
 Set procs = GetObject("winmgmts:\\.\root\cimv2").ExecQuery( _
-    "select ProcessId from Win32_Process where Name = 'League of Legends.exe' or Name like 'TFTClient%'")   ' as in idle.ps1
+    "select ProcessId from Win32_Process where Name = 'League of Legends.exe' or Name like 'TFTClient%' or Name = 'Wow.exe' or Name = 'WowT.exe' or Name = 'WowB.exe' or Name = 'WowClassic.exe' or Name = 'hoi4.exe'")   ' as in idle.ps1
 If WScript.Arguments.Named.Exists("look") Then WScript.Quit Abs(procs.Count > 0)   ' only looks: exit code 1 in a game, else 0
 repo = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
 sh.Run "wscript.exe //B //Nologo """ & repo & "\scripts\game-look.vbs""", 0, False   ' tells the web app every 10 seconds if a game is open; one at a time

@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 
 SCRIPTS = Path("/repo/scripts")
-RUNNING = "League of Legends.exe", "TFTClient.exe", "TFTClient-Win64-Shipping.exe"
-NOT_A_GAME = "Riot Client.exe", "RiotClientServices.exe", "LeagueClient.exe", "LeagueClientUx.exe", "wscript.exe"
+RUNNING = "League of Legends.exe", "TFTClient.exe", "TFTClient-Win64-Shipping.exe", "Wow.exe"
+NOT_A_GAME = "Riot Client.exe", "RiotClientServices.exe", "LeagueClient.exe", "LeagueClientUx.exe", "wscript.exe", "WowUp.exe"
 
 
 def seen(script, program):
@@ -31,10 +31,10 @@ class Playing(unittest.TestCase):
 
     def test_same_names_as_the_idle_runner(self):
         line = re.search(r"^\$GAMES = (.+)$", (SCRIPTS / "idle.ps1").read_text(), re.M).group(1)
-        riot = [n for n in re.findall(r"'([^']+)'", line) if re.match("League|TFTClient", n)]
-        self.assertEqual(len(riot), 2)
+        games = re.findall(r"'([^']+)'", line)
+        self.assertLessEqual({"League of Legends", "TFTClient", "Wow"}, set(games))
         for script in "daily.vbs", "refresh.vbs", "game-look.vbs":
-            for name in riot:
+            for name in games:
                 self.assertTrue(seen(script, name + ".exe"), f"{script}: {name}")
 
 

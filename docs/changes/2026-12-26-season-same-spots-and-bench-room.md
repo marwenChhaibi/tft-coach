@@ -22,7 +22,7 @@ What is left of the gap at 5-7, from 5-2 on: 8.6 gold more on rolls and 3.0 less
 |---|---|---|
 | Rolls at most what the recorded player rolled | gold at 5-7 from 4 too low to 21 to 38 too high | no, a diagnosis only: it knows the future |
 | Rolls and gold of a real player in a like spot (other games) | gold at 5-7 from 10 to 14 too low to 18 to 26 too high, places .25 to .30 worse | no |
-| No buying without bench room, second and last try | buying by 5-1 from 201 to 205 down to 122 to 125 gold; no limit missed; plan owned at 5-1 57.4%, before 56.0 and 56.6% | yes |
+| No buying without bench room, second and last try | buying by 5-1 from 201 to 205 down to at most 125 gold; no limit missed; plan owned at 5-1 57.4%, before 56.0 and 56.6% | yes |
 
 So the extra rolls are a sign, not the cause: without them the gold piles up. Too little goes into units and experience.
 The finished code gives exactly the numbers of the tested version. All 356 lab tests pass, three of them new, with made-up games.

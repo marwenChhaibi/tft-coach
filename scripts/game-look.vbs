@@ -31,7 +31,7 @@ Function Look()
     count = -1
     On Error Resume Next
     count = GetObject("winmgmts:\\.\root\cimv2").ExecQuery( _
-        "select ProcessId from Win32_Process where Name = 'League of Legends.exe' or Name like 'TFTClient%'").Count
+        "select ProcessId from Win32_Process where Name = 'League of Legends.exe' or Name like 'TFTClient%' or Name = 'Wow.exe' or Name = 'WowT.exe' or Name = 'WowB.exe' or Name = 'WowClassic.exe' or Name = 'hoi4.exe'").Count
     If Err.Number <> 0 Then Exit Function
     If count > 0 Then Look = "yes"
     If count = 0 Then Look = "no"

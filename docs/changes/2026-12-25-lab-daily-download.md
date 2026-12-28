@@ -19,5 +19,5 @@ network: one run ended normally, one stopped when a game was simulated, and no c
 
 **Limits:**
 - Not yet run against the real site when this was written.
-- No recording seen so far (122 checked) has a field that says private, so the names of that field are a guess.
+- No recording checked so far has a field that says private, so the names of that field are a guess.
 - If the PC is off for a day, that day has no run. The next one asks for the games still missing.

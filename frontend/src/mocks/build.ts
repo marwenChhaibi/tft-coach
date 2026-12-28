@@ -551,7 +551,7 @@ const REVIEW: GameReviewPage = {
   lines: [
     { kind: "augment", name: "Sample augment", at: "2-1", rule: "Sample rule one.", asks: "Two units in front.",
       question: "Were there exactly two units in row 1?", label: "Arithmetic", checked: "Cannot", did: "Exactly two units in row 1 in 7 of 17 fights.", seen: true },
-    { kind: "augment", name: "Sample unwritten", at: "3-2", rule: null, asks: null, question: null, label: null, checked: null, did: "No rule written.", seen: false },
+    { kind: "augment", name: "Sample unwritten", at: "3-2", rule: null, asks: null, question: null, label: null, checked: null, did: "No rule for this yet.", seen: false },
     { kind: "encounter", name: "Sample encounter", at: null, rule: "Sample rule two.", asks: null,
       question: "Did you use the reroll?", label: "Opinion", checked: "Cannot", did: "Only you know.", seen: false },
     { kind: "placement", name: "Sample unit", at: null, rule: "Sample rule three.", asks: "Empty hexes around it.",

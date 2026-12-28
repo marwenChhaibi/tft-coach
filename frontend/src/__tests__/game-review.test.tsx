@@ -17,7 +17,10 @@ describe("the rule, and what you did", () => {
     const line = screen.getByText("Sample augment").closest("li")!;
     expect(within(line).getByText(/7 of 17 fights/)).toBeInTheDocument();
     expect(within(line).getByText("Arithmetic · not checked in games")).toBeInTheDocument();
-    expect(screen.getByText("No rule written.")).toBeInTheDocument();
+    const none = screen.getByText("No rule for this yet.");
+    expect(none.previousElementSibling).toHaveTextContent("Rule");
+    expect(screen.getByText("Not noted at 4-2.")).toBeInTheDocument();
+    expect(screen.getByText("A unit or item without a line on this card has no rule for this yet.")).toBeInTheDocument();
     expect(screen.getByText(/Not yet seen on a real game/)).toBeInTheDocument();
     expect(screen.queryByText(/The rules are for patch/)).toBeNull();
   });
@@ -27,6 +30,11 @@ describe("the rule, and what you did", () => {
     expect(screen.getAllByText(/Not noted for this game/)).toHaveLength(2);
     expect(screen.getByText(/positions are not in this recording/)).toBeInTheDocument();
     expect(screen.getByText(/a patch that is not certain/)).toBeInTheDocument();
+  });
+
+  it("never leaves positioning empty as if nothing were wrong", () => {
+    render(<GameReviewView r={{ ...page(), lines: [], cells: true }} />);
+    expect(screen.getByText(/^No rule for this yet/)).toBeInTheDocument();
   });
 
   it("is on the page of a recorded game", async () => {

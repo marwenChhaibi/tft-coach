@@ -157,9 +157,9 @@ class TestReview(unittest.TestCase):
 
     def test_what_is_not_known_is_said(self):
         out = self.lines("Golden Finale", {"2-1": "Never Written", "3-2": "Pyramid Scheme, Level 4", "4-2": "Odd One"})
-        self.assertEqual(out["augment", "Never Written"]["did"], "No rule written.")
+        self.assertEqual(out["augment", "Never Written"]["did"], "No rule for this yet.")
         self.assertIsNone(out["augment", "Never Written"]["rule"])
-        self.assertEqual(out["encounter", "Golden Finale"]["did"], "No rule written.")
+        self.assertEqual(out["encounter", "Golden Finale"]["did"], "No rule for this yet.")
         self.assertEqual(out["augment", "Pyramid Scheme, Level 4"]["did"], "Only you know.")
         self.assertEqual(out["augment", "Odd One"]["did"], "Not worked out by the app.")
         self.assertFalse(any(x["seen"] for x in out.values()))

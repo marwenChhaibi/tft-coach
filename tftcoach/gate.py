@@ -3,7 +3,8 @@
 Before every request it looks whether we may ask at all (`closed`), and afterwards it writes the request down. One
 switch works for all jobs, the switch of the lab's daily download:
   data/lab/daily-go.json       a person read the terms and wrote down what they say (`tftlab.daily go`)
-  data/lab/daily-stopped.json  MetaTFT refused (401, 403, 451): nobody asks again until a newer go
+  data/lab/daily-stopped.json  MetaTFT refused (401, 403, 451) or said "too many requests" (429): nobody asks
+                               again until a newer go
 The go must be newer than REREAD from 1 January on, and nothing is asked from END on.
 
 The log is data/requests/YYYY-MM-DD.jsonl (UTC days), one line per request sent, also for the ones that failed:
@@ -16,7 +17,7 @@ under a lock, before it sends, so two jobs at once can't pass the limit. When th
 stop. For the hour the request logs are counted too, and the higher count holds: so a restart, a lost pace file or a
 program with an older gate can't hide requests that were made.
 We get slower by ourselves: after "too many requests" nobody asks before the time the site gave (a minute if it gave
-none), and for a day the gap is doubled each time, up to MAX_GAP; after a slow answer the site gets as much rest as it
+none), also not with a newer go, and for a day the gap is doubled each time, up to MAX_GAP; after a slow answer the site gets as much rest as it
 took. The door is closed when the site asks for more than MAX_WAIT seconds, when the log or the pace file can't be read
 or written (nobody can count then), and when the disk has less than FREE bytes left.
 """
@@ -275,7 +276,7 @@ class Gate:
             answer = urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as exc:
             self._log(url, exc.code, exc.headers)
-            if exc.code in REFUSED:
+            if exc.code in REFUSED or exc.code == 429:
                 stop(self.data_dir, f"answer {exc.code} to {self.job}", self.now())
             raise
         except Exception:

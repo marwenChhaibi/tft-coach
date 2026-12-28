@@ -86,12 +86,23 @@ class GateTest(unittest.TestCase):
 
     def test_each_try_counts(self):
         go(self.d)
-        with self.assertRaises(challengers.RateLimited):
-            self.ask(FILE, error(429))
-        self.assertEqual([x["code"] for x in self.lines()], [429] * (1 + challengers.RETRIES))
         with self.assertRaises(OSError):
             self.ask(FILE, OSError("offline"))
-        self.assertIsNone(self.lines()[-1]["code"])
+        with self.assertRaises(gate.Closed):
+            self.ask(FILE, error(429))
+        self.assertEqual([x["code"] for x in self.lines()], [None, 429], "no second try after too many requests")
+
+    def test_too_many_requests_shuts_the_door_for_every_job(self):
+        """Also on a new day: we don't look for the site's limit by trying again."""
+        go(self.d)
+        self.starts(1, answer=error(429, {"Retry-After": "0"}))
+        for later in (60, 86400, 2 * 86400):
+            self.assertIn("waiting for a new go", gate.closed(self.d, self.now + later))
+        with self.assertRaises(gate.Closed):
+            self.starts(1, job="another")
+        self.again()
+        self.starts(1, job="another")
+        self.assertEqual(len(self.lines()), 2)
 
     def test_a_refusal_shuts_the_door_for_every_job(self):
         for code in gate.REFUSED:
@@ -111,6 +122,11 @@ class GateTest(unittest.TestCase):
 
     def pace(self):
         return json.loads(gate.pace_file(self.d).read_text())
+
+    def again(self):
+        """Somebody writes a new go."""
+        self.now += .001
+        go(self.d, self.now)
 
     def starts(self, n, job="games", took=0.0, answer=None):
         """n requests in a row by one job; when each of them was sent."""
@@ -301,6 +317,7 @@ for _ in range(10):
         for gap in (2, 4, 8, 8):
             self.starts(1, answer=error(429, {"Retry-After": "7"}))
             told = self.now
+            self.again()
             a, b = self.starts(2, job="another")
             self.assertGreaterEqual(a - told, 7, "nobody asks before the time the site gave")
             self.assertAlmostEqual(b - a, gap * gate.GAP)
@@ -312,16 +329,17 @@ for _ in range(10):
         go(self.d)
         self.starts(1, answer=error(429))
         told = self.now
+        self.again()
         self.assertGreaterEqual(self.starts(1)[0] - told, 60)
 
     def test_a_long_time_to_stay_away_shuts_the_door(self):
         go(self.d)
         self.starts(1, answer=error(429, {"Retry-After": "7200"}))
+        self.again()
         self.assertIn("asked us to wait", gate.closed(self.d, self.now + 60))
         with self.assertRaises(gate.Closed):
             self.starts(1)
         self.assertEqual(gate.closed(self.d, self.now + 7201), "")
-        self.assertFalse(gate.stop_file(self.d).exists(), "no lasting stop")
 
     def test_a_slow_site_gets_as_much_rest_as_it_took(self):
         go(self.d)

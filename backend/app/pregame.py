@@ -14,6 +14,7 @@ from . import periods
 FILE = "pregame.md"
 TOPICS = ("Augments", "Positioning", "Encounters")      # what the page must say it handles, or that it does not
 SILENT = "The page says nothing about this."
+OURS = "Our source"                                     # a column for the team: the writer says it is not for the screen
 
 
 def view(data_dir, now=None):
@@ -24,11 +25,28 @@ def view(data_dir, now=None):
         written = path.stat().st_mtime
     except OSError:
         return None
-    out = parse(text)
+    out = for_screen(parse(plain(text)))
     today = periods.at(periods.SET, time.time() if now is None else now)
     out["written_at"] = written
     out["old_patch"] = bool(today["why"]) or out["patch"] != today["period"]
     return out
+
+
+def plain(text):
+    """No file name on the screen: `Some report.md` is shown as Some report, and a script as what it is."""
+    text = re.sub(r"`([^`\n]+)\.md`", r"\1", text)
+    return re.sub(r"`[^`\n]+\.py`", "our calculator", text)
+
+
+def for_screen(page):
+    """Leaves out the team's own references: that column, and the paragraph that explains it."""
+    for blocks in [page["intro"], *(s["blocks"] for s in page["sections"])]:
+        blocks[:] = [b for b in blocks if f"*{OURS}*" not in b.get("text", "")]
+        for b in blocks:
+            if OURS in b.get("columns", ()):
+                i = b["columns"].index(OURS)
+                b["columns"], b["rows"] = b["columns"][:i] + b["columns"][i + 1:], [r[:i] + r[i + 1:] for r in b["rows"]]
+    return page
 
 
 def parse(text):

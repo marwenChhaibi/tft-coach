@@ -88,6 +88,21 @@ class TestPregame(unittest.TestCase):
         self.write(PAGE.replace("19.2b", "19.1"))
         self.assertTrue(pregame.view(self.data, DEC28)["old_patch"])
 
+    def test_no_file_name_reaches_the_screen(self):
+        self.write(PAGE + "\nSee `Some report.md` too.\n")
+        shown = str(pregame.view(self.data, DEC28))
+        self.assertNotRegex(shown, r"\.(md|py)\b")
+        self.assertIn("See Some report too.", shown)
+        self.assertIn("our calculator", shown)
+
+    def test_the_column_for_the_team_stays_out(self):
+        self.write("# P\n\npatch 19.2b\n\n**Sources.** *Our source* is ours.\n\n## 1. Short form\n\n"
+                   "| Line | Label | Source | Our source |\n|---|---|---|---|\n| a | Opinion | Our plan | Notes 1A |\n")
+        p = pregame.view(self.data, DEC28)
+        self.assertEqual(p["intro"], [{"text": "patch 19.2b"}])
+        self.assertEqual(p["sections"][0]["blocks"][0]["columns"], ["Line", "Label", "Source"])
+        self.assertEqual(p["sections"][0]["blocks"][0]["rows"], [["a", "Opinion", "Our plan"]])
+
     def test_the_address(self):
         self.assertEqual(self.client().get("/api/pregame").status_code, 404)
         self.write()

@@ -166,8 +166,8 @@ describe("meta screen", () => {
     expect(within(table).getAllByRole("row")[1].textContent).toContain(best.unit.name);
   });
 
-  it("profile links Try next to that comp's card on the Meta screen", async () => {
-    renderAt("/");
+  it("the old advice links Try next to that comp's card on the Meta screen", async () => {
+    renderAt("/improve/old?tab=home");
     const link = await screen.findByRole("link", { name: /See the comp/ }, { timeout: 5000 });
     const want = tryNext(normalizeMeta(meta("19")).comps)!;
     expect(screen.getByRole("heading", { name: want.name })).toBeInTheDocument();

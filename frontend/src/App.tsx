@@ -10,7 +10,7 @@ import { ProfilePage } from "./pages/Profile";
 import { GamesPage } from "./pages/Games";
 import { GamePage } from "./pages/Game";
 import { MinePage } from "./pages/Mine";
-import { ImprovePage } from "./pages/Improve";
+import { ImprovePage, OldPages } from "./pages/Improve";
 import { MetaPage } from "./pages/Meta";
 import { MetaUnitsPage } from "./pages/MetaUnits";
 import { MetaBoardsPage } from "./pages/MetaBoards";
@@ -20,10 +20,10 @@ type Side = "you" | "meta";
 /** Two sides: your own games, and what everybody plays. Each page answers one question. */
 const NAV: Record<Side, { to: string; label: string; hint: string; end?: boolean }[]> = {
   you: [
-    { to: "/", label: "Home", hint: "Where you stand, what to work on", end: true },
+    { to: "/", label: "Home", hint: "Where you stand, your two habits", end: true },
     { to: "/games", label: "Games", hint: "Every game and your trends" },
     { to: "/mine", label: "My comps & units", hint: "What works for you" },
-    { to: "/improve", label: "Improve", hint: "Strategy, plan, habits, quiz" },
+    { to: "/improve", label: "Improve", hint: "The one page before you queue" },
   ],
   meta: [
     { to: "/meta", label: "Comps", hint: "What to play now", end: true },
@@ -119,6 +119,7 @@ export default function App() {
               <Route path="/games/:id" element={<GamePage />} />
               <Route path="/mine" element={<MinePage />} />
               <Route path="/improve" element={<ImprovePage />} />
+              <Route path="/improve/old" element={<OldPages />} />
               <Route path="/meta" element={<MetaPage />} />
               <Route path="/meta/units" element={<MetaUnitsPage />} />
               <Route path="/meta/boards" element={<MetaBoardsPage />} />
@@ -128,8 +129,8 @@ export default function App() {
               <Route path="/units" element={<Moved to="/mine" tab="units" />} />
               <Route path="/items" element={<Moved to="/mine" tab="items" />} />
               <Route path="/comps" element={<Moved to="/mine" tab={(t) => t ?? "comps"} />} />
-              <Route path="/challengers" element={<Moved to="/improve" tab="challengers" />} />
-              <Route path="/prepare" element={<Moved to="/improve" tab={(t) => t ?? "plan"} />} />
+              <Route path="/challengers" element={<Moved to="/improve/old" tab="challengers" />} />
+              <Route path="/prepare" element={<Moved to="/improve/old" tab={(t) => t ?? "plan"} />} />
               <Route path="/lobby" element={<Moved to="/meta/lobby" />} />
               <Route path="/stats" element={<MovedStats />} />
               <Route path="*" element={<Banner kind="warning">No such page.</Banner>} />

@@ -8,37 +8,45 @@ import { Async, Banner, Card, ChartCard, Empty, Tabs, TraitChips, UnitAvatar } f
 import { fmtPct, fmtPlace } from "../format";
 import { useSet } from "../state/set";
 
-/** What the other 7 players in his games played: what is open, what is crowded, and who beats him. */
+/** What the other 7 players in your games played, and who beats you: counts only. The advice is among the old pages. */
 export function LobbyPage() {
-  const { path, label } = useSet();
-  const raw = useApi<Record<string, unknown>>(path("/api/lobby"));
-  const lobby = useMemo(() => (raw.data ? normalizeLobby(raw.data) : undefined), [raw.data]);
+  const { label } = useSet();
   return (
     <div className="page">
       <div className="page-head">
         <h1>Your lobbies</h1>
-        <p className="sub">{label}: what the other 7 players in your games played, and how to use it.</p>
+        <p className="sub">{label}: what the other 7 players in your games played.</p>
       </div>
-      {raw.error instanceof NotFound ? <Banner kind="info">No lobby data yet. It appears once the backend has read the other players' boards.</Banner>
-        : <Async state={{ ...raw, data: lobby }}>{(l) => <LobbyView lobby={l} />}</Async>}
+      <LobbyData />
     </div>
   );
 }
 
-export function LobbyView({ lobby }: { lobby: Lobby }) {
+/** Old page: which comps to pick or leave, and the rule about contested carries. */
+export const LobbyAdvice = () => <LobbyData advice />;
+
+function LobbyData({ advice }: { advice?: boolean }) {
+  const { path } = useSet();
+  const raw = useApi<Record<string, unknown>>(path("/api/lobby"));
+  const lobby = useMemo(() => (raw.data ? normalizeLobby(raw.data) : undefined), [raw.data]);
+  if (raw.error instanceof NotFound) return <Banner kind="info">No lobby data yet. It appears once the backend has read the other players' boards.</Banner>;
+  return <Async state={{ ...raw, data: lobby }}>{(l) => <LobbyView lobby={l} advice={advice} />}</Async>;
+}
+
+export function LobbyView({ lobby, advice }: { lobby: Lobby; advice?: boolean }) {
   if (!lobby.games || !lobby.comps.length) return <Card><Empty>No lobby data for this set yet.</Empty></Card>;
   return (
     <>
       <p className="muted small">From {lobby.games} of your games, {lobby.others} other players.</p>
-      <div className="grid-2">
+      {advice && <div className="grid-2">
         <CompList title="Open in your lobbies" sub="Strong at high rank, few of the other players in your lobbies on it" comps={lobby.open}
           empty={lobby.comps.some((c) => c.challenger_avg_place != null) ? "Nothing stands out as open yet." : "No challenger or Diamond+ numbers for this set yet, so nothing can be called open."} />
         <CompList title="Crowded in your lobbies" sub="The carries the other players in your lobbies play most" comps={lobby.crowded}
           empty="Nothing stands out as crowded yet." />
-      </div>
-      <Contest lobby={lobby} />
-      <BeatenByCard rows={lobby.beaten_by} all={lobby.beaten_all} />
-      <OpenMap comps={lobby.comps} />
+      </div>}
+      <Contest lobby={lobby} advice={advice} />
+      {!advice && <BeatenByCard rows={lobby.beaten_by} all={lobby.beaten_all} />}
+      {advice && <OpenMap comps={lobby.comps} />}
     </>
   );
 }
@@ -73,7 +81,7 @@ const bucket = (n: number) => (n >= 2 ? "2+ others" : n === 1 ? "1 other" : "No 
 const BUCKET_KEYS: [string, number][] = [["0", 0], ["1", 1], ["2+", 2]];
 const stageLabel = (s: string) => (s === "end" ? "Final board" : `At ${s}`);
 
-function Contest({ lobby }: { lobby: Lobby }) {
+function Contest({ lobby, advice }: { lobby: Lobby; advice?: boolean }) {
   const [stage, setStage] = useState(lobby.contest_stage ?? "end");
   const picked = lobby.contest_stages.find((s) => s.stage === stage)?.rows ?? lobby.contest;
   const rows = picked.filter((r) => r.games > 0 || r.baseline_avg_place != null);
@@ -108,7 +116,7 @@ function Contest({ lobby }: { lobby: Lobby }) {
             { label: "Lobby baseline", value: fmtPlace(r.baseline_avg_place) },
           ],
         }))} />
-      {lobby.rule ? <p className="lobby-rule"><strong>Rule:</strong> {lobby.rule}</p>
+      {!advice ? null : lobby.rule ? <p className="lobby-rule"><strong>Rule:</strong> {lobby.rule}</p>
         : lobby.rule_counts?.[stage] ? <p className="lobby-rule muted"><strong>No rule yet:</strong> it needs 5 of your games in each group. {stage === "end" ? "On final boards" : `At ${stage}`}, your games: {BUCKET_KEYS.map(([k, n]) => `${lobby.rule_counts![stage][k] ?? 0} with ${bucket(n).toLowerCase()}`).join(", ")}.</p> : null}
     </ChartCard>
   );

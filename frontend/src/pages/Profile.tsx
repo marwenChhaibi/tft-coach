@@ -1,6 +1,4 @@
-import { useMemo } from "react";
 import { useApi } from "../api/client";
-import { normalizeMeta, tryNext } from "../api/meta";
 import type { Advice, CompStat, GameRow, MetaComp, Profile, Rank, UnitStat } from "../api/types";
 import { AfterGameBlock } from "../components/AfterGame";
 import { TwoHabitsBlock } from "../components/TwoHabits";
@@ -9,26 +7,22 @@ import { fmtDateTime, fmtPct, fmtPlace, fmtPlaces, rankName } from "../format";
 import { QLink, useSet } from "../state/set";
 import { RecentGames, SummaryTiles } from "./Summary";
 
-/** Home: where you stand, your last games, and the one thing to work on. Everything else is one click away. */
+/** Home: where you stand, your last games, the two habits, and the one page to read. Everything else is one click away. */
 export function ProfilePage() {
   const { path } = useSet();
   const p = useApi<Profile>(path("/api/profile"));
   const games = useApi<GameRow[]>(path("/api/games", { limit: 5 }));
-  // The meta is optional here: without it (or before the API serves it) the "Try next" card is left out.
-  const m = useApi<Record<string, unknown>>(path("/api/meta"));
-  const next = useMemo(() => (m.data ? tryNext(normalizeMeta(m.data).comps) : null), [m.data]);
   return (
     <div className="page">
       <Async state={p}>{(x) => (
-        <ProfileView p={x} next={next} habits={<><TwoHabitsBlock /><AfterGameBlock /></>}
+        <ProfileView p={x} habits={<><TwoHabitsBlock /><AfterGameBlock /></>}
           recent={<Async state={games}>{(g) => <RecentGames games={g} />}</Async>} />
       )}</Async>
     </div>
   );
 }
 
-export function ProfileView({ p, recent, habits, next }: { p: Profile; recent?: React.ReactNode; habits?: React.ReactNode; next?: MetaComp | null }) {
-  const [first, ...rest] = p.advice;
+export function ProfileView({ p, recent, habits }: { p: Profile; recent?: React.ReactNode; habits?: React.ReactNode }) {
   return (
     <>
       <Identity p={p} />
@@ -37,23 +31,32 @@ export function ProfileView({ p, recent, habits, next }: { p: Profile; recent?: 
         <Card title="Last games" actions={<QLink className="more-link" to="/games">All games →</QLink>}>{recent}</Card>
         <div className="stack-cards">
           {habits}
-          <Card title="Work on this" actions={<QLink className="more-link" to="/improve?tab=plan">Your plan →</QLink>}>
-            {first ? (
-              <>
-                <ol className="advice-list"><AdviceItem a={first} n={1} /></ol>
-                {rest.length > 0 && (
-                  <details className="fold">
-                    <summary>{rest.length} more {rest.length === 1 ? "thing" : "things"} that cost you places</summary>
-                    <ol className="advice-list" start={2}>{rest.map((a, i) => <AdviceItem key={a.title} a={a} n={i + 2} />)}</ol>
-                  </details>
-                )}
-              </>
-            ) : <Empty>No costly habit found in your games yet.</Empty>}
+          <Card title="Before you queue" sub="One page: the two habits, gold and health, augments, positioning, encounters">
+            <QLink className="more-link" to="/improve">Read it →</QLink>
           </Card>
-          {next && <TryNext c={next} />}
         </div>
       </div>
     </>
+  );
+}
+
+/** Was on Home until 28 December; now among the old pages. */
+export function WorkOnThis({ advice }: { advice: Advice[] }) {
+  const [first, ...rest] = advice;
+  return (
+    <Card title="Work on this" actions={<QLink className="more-link" to="/improve/old?tab=plan">Your plan →</QLink>}>
+      {first ? (
+        <>
+          <ol className="advice-list"><AdviceItem a={first} n={1} /></ol>
+          {rest.length > 0 && (
+            <details className="fold">
+              <summary>{rest.length} more {rest.length === 1 ? "thing" : "things"} that cost you places</summary>
+              <ol className="advice-list" start={2}>{rest.map((a, i) => <AdviceItem key={a.title} a={a} n={i + 2} />)}</ol>
+            </details>
+          )}
+        </>
+      ) : <Empty>No costly habit found in your games yet.</Empty>}
+    </Card>
   );
 }
 
@@ -151,7 +154,7 @@ function Picks({ title, sub, tone, comps, units }: {
 }
 
 /** The best meta comp you have played least: a pointer to its card on the Meta side. */
-function TryNext({ c }: { c: MetaComp }) {
+export function TryNext({ c }: { c: MetaComp }) {
   const to = `/meta?tab=comps&comp=${encodeURIComponent(c.key)}`;
   const n = c.yours?.games ?? 0;
   return (

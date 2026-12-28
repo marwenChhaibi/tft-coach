@@ -130,6 +130,15 @@ export interface TwoHabits {
   patch_not_confirmed: number;
 }
 
+/** /api/pregame: the page to read before a game. `labelled` false = neither the table nor the line above it gives a label. */
+export type PregameBlock = { text: string } | { columns: string[]; rows: string[][]; labelled: boolean };
+export interface PregamePage {
+  title: string; patch: string | null; old_patch: boolean; written_at: number;
+  intro: PregameBlock[];
+  sections: { title: string; blocks: PregameBlock[] }[];
+  handled: { topic: string; says: string }[];
+}
+
 /** /api/after-game: what was noted by hand after each finished ranked game. All null = skipped. */
 export interface AfterGameAnswer { encounter: string | null; augments: Record<string, string | null> }
 export interface AfterGameRow { match_id: string; ended_at: string | null; placement: number | null; answer: AfterGameAnswer | null }

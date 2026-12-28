@@ -121,7 +121,7 @@ const Units = ({ list }: { list: Named[] }) => (
   </>
 );
 
-export function StrategyTab() {
+export function OldStrategyTab() {
   const { path } = useSet();
   const t = useApi<Tempo>(path("/api/tempo")).data;
   const virtuosos = (useApi<GameRow[]>(path("/api/games")).data ?? [])
@@ -144,7 +144,7 @@ export function StrategyTab() {
             {late && <StatTile label="Level 7 bought late" value={fmtPlace(late.place_with)} sub={`average place, ${late.hit} games`} />}
             {late && <StatTile label="Other games" value={fmtPlace(late.place_without)} sub={`average place, ${late.games - late.hit} games`} />}
           </div>
-          <p><QLink className="more-link" to="/improve?tab=tempo">All your levels and gold →</QLink></p>
+          <p><QLink className="more-link" to="/improve/old?tab=tempo">All your levels and gold →</QLink></p>
         </>
       )}
       <h2 className="section">What to play</h2>

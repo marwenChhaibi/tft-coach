@@ -23,20 +23,25 @@ function renderAt(url: string) {
 beforeEach(() => resetMode("mock"));
 
 describe("app on sample data", () => {
-  it("lands on Home for the newest set: where you stand, last games, one thing to work on", async () => {
+  it("lands on Home for the newest set: where you stand, last games, a link to the one page", async () => {
     renderAt("/");
     expect(await screen.findByText("49", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText(/Sample data/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Home" })).toHaveClass("on");
     expect(screen.getByText("Gold II")).toBeInTheDocument();
-    expect(screen.getByText("Work on this")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Read it/ })).toHaveAttribute("href", expect.stringMatching(/^\/improve/));
+    const last = screen.getByRole("heading", { name: "Last games" }).closest(".card") as HTMLElement;
+    expect((await within(last).findAllByRole("listitem")).length).toBeLessThanOrEqual(5);
+  });
+
+  it("the old advice cards still work among the old pages", async () => {
+    renderAt("/improve/old?tab=home");
+    expect(await screen.findByRole("heading", { name: "Work on this" }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getAllByText(/costs ~0.62 places/)).toHaveLength(1);
     // only the costliest habit is open, the others wait behind a labelled fold
     const fold = screen.getByText(/more things? that cost you places/).closest("details")!;
     expect(fold.open).toBe(false);
     expect(fold).not.toHaveTextContent(/costs ~0.62 places/);
-    const last = screen.getByRole("heading", { name: "Last games" }).closest(".card") as HTMLElement;
-    expect((await within(last).findAllByRole("listitem")).length).toBeLessThanOrEqual(5);
   });
 
   it("a comp in What works is not repeated in What costs you", async () => {
@@ -68,9 +73,10 @@ describe("app on sample data", () => {
       ["/items", "/mine?tab=items"],
       ["/comps", "/mine?tab=comps"],
       ["/comps?tab=traits&set=18", "/mine?tab=traits&set=18"],
-      ["/challengers", "/improve?tab=challengers"],
-      ["/prepare", "/improve?tab=plan"],
-      ["/prepare?tab=quiz", "/improve?tab=quiz"],
+      ["/challengers", "/improve/old?tab=challengers"],
+      ["/prepare", "/improve/old?tab=plan"],
+      ["/prepare?tab=quiz", "/improve/old?tab=quiz"],
+      ["/improve?tab=habits", "/improve/old?tab=habits"],
       ["/lobby?set=19", "/meta/lobby?set=19"],
       ["/stats", "/meta/boards?tab=levels"],
       ["/stats?level=9", "/meta/boards?level=9&tab=levels"],
@@ -120,8 +126,9 @@ describe("app on sample data", () => {
       ["/challengers", "Where you fall behind"],
       ["/prepare", "Three things for the next game"],
       ["/prepare?tab=habits", "Your habits"],
-      ["/improve", "Draven / Kai'Sa reroll"],
-      ["/improve?tab=strategy", "Virtuosos Jhin, level 8 then 9"],
+      ["/improve", "Sample line one"],
+      ["/improve/old", "Draven / Kai'Sa reroll"],
+      ["/improve/old?tab=strategy", "Virtuosos Jhin, level 8 then 9"],
       ["/improve?tab=tempo", "Rules for the next game"],
     ] as const) {
       const { unmount } = renderAt(url);

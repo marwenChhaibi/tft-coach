@@ -1,38 +1,76 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useApi } from "../api/client";
-import type { Habit, Habits, Plan, QuizQuestion } from "../api/types";
+import { normalizeMeta, tryNext } from "../api/meta";
+import type { Habit, Habits, Plan, Profile, QuizQuestion } from "../api/types";
 import { LineChart } from "../charts/LineChart";
 import { Legend, PlaceDots } from "../charts/RowCharts";
 import { Async, Card, ChartCard, DataTable, Empty, Page, Tabs, UnitName } from "../components/ui";
 import { fmtDay, fmtPct, fmtPlace } from "../format";
-import { useTab } from "../state/routes";
+import { Moved, useTab } from "../state/routes";
 import { QLink, useSet } from "../state/set";
 import { ChallengersTab } from "./Challengers";
-import { StrategyTab } from "./Strategy";
+import { LobbyAdvice } from "./Lobby";
+import { Pregame } from "./Pregame";
+import { TryNext, WorkOnThis } from "./Profile";
+import { OldStrategyTab } from "./Strategy";
 import { TempoTab } from "./Tempo";
 
-type Tab = "strategy" | "plan" | "tempo" | "habits" | "challengers" | "quiz";
+type Tab = "strategy" | "home" | "plan" | "tempo" | "habits" | "challengers" | "lobby" | "quiz";
 const TABS: { value: Tab; label: string }[] = [
-  { value: "strategy", label: "Strategy" },
+  { value: "strategy", label: "Strategy of 24 Dec" },
+  { value: "home", label: "Work on this" },
   { value: "plan", label: "Plan" },
   { value: "tempo", label: "Levels & gold" },
   { value: "habits", label: "All habits" },
   { value: "challengers", label: "You vs challengers" },
+  { value: "lobby", label: "Lobby advice" },
   { value: "quiz", label: "Quiz" },
 ];
 
+/** One page. An address with a tab from before 28 December opens that tab among the old pages. */
 export function ImprovePage() {
+  const [params] = useSearchParams();
+  const old = params.get("tab");
+  if (old && old !== "strategy" && TABS.some((t) => t.value === old)) return <Moved to="/improve/old" tab={old} />;
+  return (
+    <Page title="Strategy" sub="Read it before you queue, never during a game.">
+      <Pregame />
+      <p><QLink className="more-link" to="/improve/old">Old pages, untested, replaced 28 Dec →</QLink></p>
+    </Page>
+  );
+}
+
+/** Everything the one page replaced. Kept as it was, so nothing is lost. */
+export function OldPages() {
   const { tab, choose } = useTab(TABS);
   return (
-    <Page title="Improve" sub="Read before you queue: what costs you places, and what to do about it.">
+    <Page title="Old pages" sub="Untested, replaced 28 Dec. They can disagree with the page to read before a game.">
+      <p><QLink className="more-link" to="/improve">← The page to read before a game</QLink></p>
       <Tabs label="Section" value={tab} onChange={choose} options={TABS} />
-      {tab === "strategy" && <StrategyTab />}
+      {tab === "strategy" && <OldStrategyTab />}
+      {tab === "home" && <HomeTab />}
       {tab === "plan" && <PlanTab />}
       {tab === "tempo" && <TempoTab />}
       {tab === "habits" && <HabitsTab />}
       {tab === "challengers" && <ChallengersTab />}
+      {tab === "lobby" && <LobbyAdvice />}
       {tab === "quiz" && <QuizTab />}
     </Page>
+  );
+}
+
+/** The two advice cards that were on Home. */
+function HomeTab() {
+  const { path } = useSet();
+  const p = useApi<Profile>(path("/api/profile"));
+  const m = useApi<Record<string, unknown>>(path("/api/meta"));
+  const next = useMemo(() => (m.data ? tryNext(normalizeMeta(m.data).comps) : null), [m.data]);
+  return (
+    <>
+      <Async state={p}>{(x) => <WorkOnThis advice={x.advice} />}</Async>
+      {next && <TryNext c={next} />}
+    </>
   );
 }
 

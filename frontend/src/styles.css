@@ -119,6 +119,14 @@ select {
 }
 .right { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 
+.pregame { display: flex; flex-direction: column; gap: 14px; }
+.pregame p, .handled dd { margin: 0; }
+.pregame code { font-size: 12px; }
+.pregame .table td { vertical-align: top; }
+.handled { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.handled dt { font-weight: 650; }
+.handled dd { color: var(--ink-2); }
+
 /* --- shell --------------------------------------------------------------------------------------- */
 
 .shell { min-height: 100vh; }

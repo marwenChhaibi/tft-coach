@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 
 from tftcoach.plan import _rule as plan_rule
 
-from . import after_game, card, two_habits
+from . import after_game, card, pregame, two_habits
 from .icons import asset_path
 from .state import Holder, Paths, set_label
 
@@ -227,6 +227,13 @@ def create_app(holder: Holder | None = None, watch=True, notes=None):
         if answer is None:
             raise HTTPException(404, f"no finished ranked game {match_id}")
         return {"answer": answer}
+
+    @app.get("/api/pregame")
+    def pregame_(request: Request):
+        page = pregame.view(st(request).data_dir) if after_game.local(request.headers.get("host")) else None
+        if page is None:
+            raise HTTPException(404, "no pre-game page here")
+        return page
 
     @app.get("/api/tempo")
     def tempo_(request: Request, set: str | None = Query(None)):

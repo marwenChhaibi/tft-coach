@@ -134,7 +134,7 @@ describe("backend lobby shape (tftcoach/lobby.py)", () => {
     expect(l.rule).toBeNull();
     expect(l.rule_counts).toEqual(counts);
     expect(l.contest_stage).toBe("end");
-    wrap(<LobbyView lobby={l} />);
+    wrap(<><LobbyView lobby={l} advice /><LobbyView lobby={l} /></>);
     expect(screen.getByText(/On final boards, your games: 6 with no one else, 4 with 1 other, 0 with 2\+ others/)).toBeInTheDocument();
     expect(screen.getByText("Every board above yours")).toBeInTheDocument();
   });
@@ -162,7 +162,7 @@ describe("backend lobby shape (tftcoach/lobby.py)", () => {
 describe("lobby screen", () => {
   it("shows the cards, the contest chart with its rule, and a labelled scatter with a table", () => {
     const l = normalizeLobby(lobby("19"));
-    wrap(<LobbyView lobby={l} />);
+    wrap(<><LobbyView lobby={l} advice /><LobbyView lobby={l} /></>);
     expect(screen.getByText("Open in your lobbies")).toBeInTheDocument();
     expect(screen.getByText("Crowded in your lobbies")).toBeInTheDocument();
     if (l.rule) expect(screen.getByText(l.rule)).toBeInTheDocument();
@@ -185,8 +185,12 @@ describe("lobby screen", () => {
   });
 
   it("is in the nav and loads from the mock", async () => {
-    renderAt("/lobby");
+    const old = renderAt("/improve/old?tab=lobby");
     expect(await screen.findByText("Open in your lobbies", {}, { timeout: 5000 })).toBeInTheDocument();
+    old.unmount();
+    renderAt("/lobby");
+    expect(await screen.findByText("Who beats you", {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByText("Open in your lobbies")).toBeNull();
     expect(screen.getByRole("link", { name: "Your lobbies" })).toBeInTheDocument();
   });
 

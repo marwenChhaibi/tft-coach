@@ -5,7 +5,7 @@ import type {
   AfterGame, Advice, BoardUnit, Challengers, CompStat, Finding, GameDetail, GameRow, GameTempo, ItemStat,
   MetaUnit, NamedStat, Profile, Ref, Round, RoundAvg,
   SetInfo, Summary,
-  Tempo, Trait, TwoHabits, UnitStat,
+  Tempo, Trait, PregamePage, TwoHabits, UnitStat,
 } from "../api/types";
 import { RAW_GAMES } from "./raw";
 import { AUGMENTS, ITEMS, SET18_UNITS, SET19_UNITS, type PoolUnit } from "./pools";
@@ -218,6 +218,17 @@ const GAME_TEMPO: GameTempo = {
   checks: [{ key: "level8", hp: 20, rounds: ["4-2", "4-3"], title: "4-2: level 8 was affordable",
     detail: "You fought at level 7 with 50 gold left; level 8 cost 32. You got there at 4-5, and lost 20 HP before that.",
     better: "Buy XP to level 8 at 4-2; that leaves 18 gold. Then roll until your carry and tank are 2-star." }],
+};
+
+/** Made up: shows the shape of the page, gives no advice. */
+const PREGAME: PregamePage = {
+  title: "Sample page", patch: "19.2b", old_patch: false, written_at: 1798241400,
+  intro: [{ text: "Sample text. The real page is read from a file on this PC." }],
+  sections: [
+    { title: "1. Short form", blocks: [{ columns: ["Line", "Label", "Source"], labelled: true, rows: [["Sample line one", "Opinion", "`sample.md`"], ["Sample line two", "Arithmetic", "`sample.md`"]] }] },
+    { title: "2. Sample numbers", blocks: [{ text: "**Sample** numbers." }, { columns: ["Stage", "Value"], labelled: false, rows: [["2", "0"]] }] },
+  ],
+  handled: [{ topic: "Augments", says: "**Not checked in games.**" }, { topic: "Positioning", says: "**Not checked in games.**" }, { topic: "Encounters", says: "**Not checked in games.**" }],
 };
 
 /** Made up. */
@@ -670,6 +681,7 @@ export function route(url: string): unknown {
     case "/api/tempo": return tempo(set);
     case "/api/two-habits": return TWO_HABITS;
     case "/api/after-game": return AFTER_GAME;
+    case "/api/pregame": return PREGAME;
     default: return undefined;
   }
 }

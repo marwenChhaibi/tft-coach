@@ -25,6 +25,10 @@ If procs.Count > 0 Then                          ' the web app asks nothing whil
 End If
 If procs.Count > 0 Then WScript.Quit 0          ' in a game: never compete with it for the CPU
 
+On Error Resume Next                             ' the page to read before a game, for the web app; it stays out of this repository
+fso.CopyFile repo & "\..\reports\TFT pre-game page.md", repo & "\data\pregame.md", True
+On Error GoTo 0
+
 Dim daily, sign                                  ' the daily download (scripts\daily.vbs) or L6 is running: MetaTFT gets one job at a time
 daily = False
 sign = repo & "\data\lab\daily-alive"

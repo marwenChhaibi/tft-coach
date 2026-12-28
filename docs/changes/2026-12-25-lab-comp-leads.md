@@ -30,7 +30,7 @@ that does not hold may simply have had too few games.
 
 ## Note of 28 December 2026: each lobby counts once
 
-Written before the leads were judged and before any unseen game was opened. The list, the counts, the dates and the 10% are unchanged. The code follows
+Written before the leads were judged. The list, the counts, the dates and the 10% are unchanged. The code follows
 in a later change; `judge` must not run before it.
 
 **The error:** the largest of three: each player counted once, each game counted once, each lobby counted once. Everything else is unchanged.

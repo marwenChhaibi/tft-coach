@@ -435,6 +435,7 @@ ONE = [(re.compile(k), f) for k, f in (
     (r"alone in its row", _of_holder(lambda us, u: all(v is u or v["at"][0] != u["at"][0] for v in us), "the holder was alone in its row")),
     (r"every place", lambda g, boards, who: _places(type("B", (), {"boards": boards, "at": g.at}), None)))]
 
+ROW_OF = {"Knowledge Download II": "Gain 21 Gold"}      # Riot's list, which the taps use, against the rules table (DA_GainGold)
 ITEM_OF = {"soloplate": "Gargoyle Stoneplate", "spiritofredemption": "Spirit Visage"}      # the item the rule is about
 FRONT_ITEMS = ("Evenshroud", "Ionic Spark", "Sunfire", "Bramble Vest", "Aegis of Dawn", "Aegis of Dusk")
 
@@ -473,7 +474,8 @@ def _about(g, row, who):
 
 
 def augment_line(game, name, at, table, taps):
-    row = table.get(re.sub(r", Level \d+$", "", name))
+    name_of_row = re.sub(r", Level \d+$", "", name)
+    row = table.get(name_of_row) or table.get(ROW_OF.get(name_of_row))
     if row is None:
         return line("augment", name, at, None, NO_RULE[0].upper() + NO_RULE[1:] + ".", False)
     g, q = game(at), row["question"]

@@ -1,5 +1,7 @@
 """The store of the rank comparison: its own files, its own list, and nothing of it seen by the frozen tests."""
+import collections
 import contextlib
+import gzip
 import io
 import json
 import os
@@ -11,7 +13,7 @@ from pathlib import Path
 
 from tests.test_fights import recording, refused
 from tftcoach import challengers, gate
-from tftlab import fights, lock, ranks
+from tftlab import exam, fights, lock, names, ranks
 from tftlab.patches import utc
 
 DAY = 86400
@@ -274,6 +276,46 @@ class Run(Base):
         self.assertEqual(c["unknown"], 5)
         self.assertEqual(sum(v["players"] for v in c["ranks"].values()), 3)
 
+    def test_a_file_from_before_the_list_naming_another_rank_ends_that_player(self):
+        ranks.make_list(self.d, self.get, now=lambda: self.t)
+        self.names_tier = {p["riot_id"].partition("#")[0]: G for p in ranks.read_list(self.d)["players"] if p["server"] == "kr" and p["tier"] == M}
+        self.run_()
+        per = collections.Counter(u.split("/")[3] for u in self.files())
+        moved = [k for k in per if k in self.names_tier]
+        self.assertTrue(moved)
+        self.assertEqual({per[k] for k in moved}, {1}, "the older games were played in the old rank too")
+        n, lost = len(self.files()), ranks.count(self.d)["lost"]
+        self.assertEqual(lost[M]["kr"]["another rank"], len(moved))
+        self.assertIn(f"kr {len(moved)}", " ".join(x for x in ranks.say(ranks.count(self.d)) if x.startswith("Master, lost")))
+        self.run_()
+        self.assertEqual(len(self.files()), n, "not asked again")
+
+    def test_a_player_who_moved_after_the_list_goes_on(self):
+        ranks.make_list(self.d, self.get, now=lambda: self.t)
+        p = self.d / "ranks" / "list.json"
+        x = json.loads(p.read_text(encoding="utf-8"))
+        for v in x["players"]:
+            v["read"] = self.t - 4.5 * 3600                       # the two newest games came after it
+        p.write_text(json.dumps(x), encoding="utf-8")
+        real = self.get
+
+        def get(url, sleep=None):
+            r = real(url, sleep)
+            if url.startswith("http://f/") and int(url.split("/")[4]) < 1:
+                r = dict(r, summoner_tier="PLATINUM I")
+            return r
+        self.get = get
+        self.run_(first=1)
+        self.assertEqual(sum(v["players"] for v in ranks.count(self.d)["ranks"].values()), 4)
+
+    def test_every_asked_player_is_counted_once(self):
+        self.recordings = 5
+        ranks.make_list(self.d, self.get, now=lambda: self.t)
+        self.run_(first=3)
+        c = ranks.count(self.d)
+        for t, r in c["ranks"].items():
+            self.assertEqual(r["players"] + sum(sum(v.values()) for v in c["lost"][t].values()), r["asked"])
+
     def test_one_recording_per_lobby(self):
         self.run_(first=1)
         rows = fights.read_all(self.d, "ranks")
@@ -384,6 +426,132 @@ class Apart(Base):
         self.assertEqual(len(self.asked), n)
         self.assertGreater(p["requests"], 0)
         self.assertEqual([x["players"] for x in p["pairs"]], [6, 6, 6])
+
+
+class Files(Base):
+    """What the judging script of the page reads: players.json, games.jsonl.gz and raw/, all without names."""
+
+    def made(self, first=3):
+        ranks.make_list(self.d, self.get, now=lambda: self.t)
+        self.run_(first=first)
+        said = ranks.files(self.d)
+        at = self.d / "ranks"
+        with gzip.open(at / "games.jsonl.gz", "rt", encoding="utf-8") as f:
+            rows = [json.loads(x) for x in f]
+        return said, json.loads((at / "players.json").read_text(encoding="utf-8")), rows
+
+    def raw(self, i):
+        with gzip.open(self.d / "ranks" / "raw" / f"{i}.json.gz", "rt", encoding="utf-8") as f:
+            return json.load(f)
+
+    def frozen_player(self, name="Old One"):
+        who = names.Hasher(self.d)
+        fights.write(self.d, "challengers", [{"id": "c1", "player": who(name), "ended": 1, "set": "x", "rounds": []},
+                                             {"id": "c2", "player": who("Raw Gone"), "ended": 0, "set": "x", "rounds": []}])
+        p = fights.raw_path(self.d, "c1")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(p, "wt", encoding="utf-8") as f:
+            json.dump({"summoner_name": name, "summoner_tier": "CHALLENGER", "server": "KR"}, f)
+        return who(name)
+
+    def test_every_listed_player_is_there_with_what_the_page_asks(self):
+        _, players, rows = self.made()
+        self.assertEqual(len(players), len(ranks.read_list(self.d)["players"]))
+        self.assertTrue(all(names.is_hashed(p) for p in players))
+        for v in players.values():
+            self.assertLessEqual({"tier", "division", "points", "place", "server", "frozen", "read", "source", "seed"}, set(v))
+            self.assertIn(v["tier"], ranks.TIERS)
+            self.assertFalse(v["frozen"])
+        self.assertTrue(rows)
+        self.assertLessEqual({g["player"] for g in rows}, set(players))
+
+    def test_the_place_of_a_challenger_is_on_the_world_list(self):
+        _, players, _ = self.made()
+        top = [v for v in players.values() if v["tier"] == C]
+        places = [v["place"] for v in top]
+        self.assertEqual(sorted(places), list(range(301, 301 + len(top))))
+        for a in top:
+            for b in top:
+                if a["points"] > b["points"]:
+                    self.assertLess(a["place"], b["place"])
+        self.assertTrue(all(v["place"] is None for v in players.values() if v["tier"] != C))
+
+    def test_players_of_the_challenger_store_are_marked_and_found_by_their_name(self):
+        h = self.frozen_player()
+        said, players, _ = self.made()
+        self.assertTrue(players[h]["frozen"])
+        self.assertEqual((players[h]["tier"], players[h]["server"], players[h]["place"]), (C, "kr", None))
+        self.assertEqual(sum(v["frozen"] for v in players.values()), 1)
+        self.assertEqual(said["frozen"], [1, 2])
+
+    def test_a_listed_player_who_came_into_the_challenger_store_later_is_marked_too(self):
+        ranks.make_list(self.d, self.get, now=lambda: self.t)
+        name = ranks.read_list(self.d)["players"][0]["riot_id"].partition("#")[0]
+        h = self.frozen_player(name)
+        ranks.files(self.d)
+        players = json.loads((self.d / "ranks" / "players.json").read_text(encoding="utf-8"))
+        self.assertTrue(players[h]["frozen"])
+
+    def test_two_players_with_the_same_name_stay_two(self):
+        ranks.make_list(self.d, self.get, now=lambda: self.t)
+        p = self.d / "ranks" / "list.json"
+        x = json.loads(p.read_text(encoding="utf-8"))
+        x["players"][0]["riot_id"], x["players"][1]["riot_id"] = "Twin#a", "Twin#b"
+        p.write_text(json.dumps(x), encoding="utf-8")
+        ranks.files(self.d)
+        self.assertEqual(len(json.loads((self.d / "ranks" / "players.json").read_text(encoding="utf-8"))), len(x["players"]))
+
+    def test_the_rows_are_those_of_compact(self):
+        _, _, rows = self.made()
+        self.assertEqual(set(rows[0]), {"id", "src", "player", "place", "ended", "set", "own", "rounds"})
+        self.assertEqual({g["id"] for g in rows}, {g["id"] for g in fights.read_all(self.d, "ranks")})
+
+    def test_no_name_is_left_and_the_lobby_is_the_same(self):
+        _, _, rows = self.made()
+        kept = {g["id"]: g for g in fights.read_all(self.d, "ranks")}
+        for g in rows:
+            with gzip.open(ranks.raw_path(self.d, g["id"]), "rt", encoding="utf-8") as f:
+                served = json.load(f)
+            hidden = self.raw(g["id"])
+            self.assertEqual(sorted(exam.lobby(hidden)), kept[g["id"]]["lobby"])
+            text = json.dumps(hidden, ensure_ascii=False)
+            for n in exam.lobby(served):
+                self.assertNotIn(json.dumps(n, ensure_ascii=False), text)
+            self.assertEqual(hidden["summoner_tier"], served["summoner_tier"])
+
+    def test_hide_knows_the_places_of_names_and_drops_other_ids(self):
+        who = ranks.Quiet(self.d)
+        me, foe = "Me", "gold"                                   # a player may be called like a field
+        raw = {"summoner_name": me, "tagline": "EUW", "summoner_id": "s", "comp_cluster": {"comp_name": "X"}, "summoner_tier": "MASTER I",
+               "summoner_info": json.dumps({"display_name": me, "account_id": 1, "player_info": {"puuid": "z", "gameName": me}}),
+               "board_players": [{"board": [{"summoner": foe, "gold": 3}]}],
+               "stage_data": json.dumps([{"me": {"summoner_name": me, "gold": 5}, "gold": 7, "match_info": {
+                   "opponent": {"name": foe, "tag_line": "q"}, "board_spectate": foe, "round_type": {"stage": "2-1", "name": "PVP"},
+                   "round_outcome": {me: {"outcome": "victory"}, foe: {"outcome": "defeat", "tag_line": "q"}}},
+                   "outcomes": {"2-1": {foe: 1}}, "scouting_duration": {foe: 2}, "matchup_boards": {"player_board": [{"unit": "TFT_A", "loc": "A1"}]},
+                   "roster": {"player_status": {me: {"health": 1}, foe: {"health": 2}}}}])}
+        out = ranks.hide(raw, {me, foe}, who)
+        s, a, b = out["stage_data"][0], who(me), who(foe)
+        self.assertEqual((out["summoner_name"], out["board_players"][0]["board"][0]), (a, {"summoner": b, "gold": 3}))
+        self.assertEqual((s["gold"], s["me"]["gold"], s["me"]["summoner_name"]), (7, 5, a))
+        self.assertEqual((s["match_info"]["opponent"], s["match_info"]["board_spectate"]), ({"name": b}, b))
+        self.assertEqual(set(s["match_info"]["round_outcome"]), {a, b})
+        self.assertEqual((s["outcomes"], s["scouting_duration"]), ({"2-1": {b: 1}}, {b: 2}))
+        self.assertEqual(set(s["roster"]["player_status"]), {a, b})
+        self.assertEqual((s["match_info"]["round_type"]["name"], out["comp_cluster"], out["summoner_tier"]), ("PVP", {"comp_name": "X"}, "MASTER I"))
+        self.assertEqual(s["matchup_boards"], {"player_board": [{"unit": "TFT_A", "loc": "A1"}]})
+        text = json.dumps(out)
+        for gone in ("puuid", "tagline", "tag_line", "account_id", "summoner_id", '"Me"'):
+            self.assertNotIn(gone, text)
+
+    def test_a_second_time_changes_nothing_and_no_other_file_is_written(self):
+        self.made()
+        def state():
+            return {p.relative_to(self.d).as_posix(): (p.stat().st_mtime_ns if "/raw/" in p.as_posix() else p.read_bytes())
+                    for p in self.d.rglob("*") if p.is_file() and p.suffix != ".gz" or "/raw/" in p.as_posix() and p.is_file()}
+        before = state()
+        ranks.files(self.d)
+        self.assertEqual(state(), before)
 
 
 if __name__ == "__main__":

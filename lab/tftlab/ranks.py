@@ -4,6 +4,7 @@
     ... tftlab.ranks list                               (network: the ladder lists, once)
     ... tftlab.ranks run   [--first 20] [--most N]      (network: recordings until every pair has its players)
     ... tftlab.ranks count                              (counts only)
+    ... tftlab.ranks files                              (the same games without names, as the judging script reads them)
 
 What it takes and why is on the page "TFT ranks, what they do differently" (reports, 28 December 2026):
   - A player's rank is the one on MetaTFT's ladder list when the list was read. Nobody of the world's first 300 and nobody
@@ -19,7 +20,8 @@ Every day the Challenger list and its games come first (closed). It stops when a
 has: no page and no recording is asked for twice.
 
 Files: ranks/seed.json, ranks/list.json (names, like the Challenger list), ranks/record.jsonl (no names),
-raw/ranks/<id>.json.gz (as served, with names), lab/ranks.jsonl.gz (hashed names, also those of the lobby). It writes
+raw/ranks/<id>.json.gz (as served, with names), lab/ranks.jsonl.gz (hashed names, also those of the lobby), and from `files`, all without names, ranks/players.json,
+ranks/games.jsonl.gz and ranks/raw/<id>.json.gz. It writes
 nothing else. In particular the lasting record of the Challenger store never hears of it.
 """
 from __future__ import annotations
@@ -357,6 +359,12 @@ def _why_not(g, taken=()):
     return ""
 
 
+def _older_too(g, player):
+    """This game was over before the list was read and names another rank. A rank changes once, not back, so every older
+    game of the player was played in another rank as well. After the list it only means that the player has moved since."""
+    return _why_not(g) == "file names another rank" and g["ended"] < player["read"]
+
+
 def _usable(rows, taken, want=USED):
     left, good = collections.Counter(), []
     for g in rows:
@@ -384,6 +392,9 @@ def _full(games):
     return collections.Counter((v[0]["server"], v[0]["tier"]) for v in games.values() if len(v) >= USED)
 
 
+LOST = ("too few recordings", "another rank", "other")       # why an asked player does not count
+
+
 def count(data_dir):
     rows, taken = fights.read_all(data_dir, "ranks"), _taken(data_dir)
     games, left = _usable(rows, taken)
@@ -400,11 +411,18 @@ def count(data_dir):
                     "players": sum(k for (_, x), k in full.items() if x == t),
                     "games": sum(len(v) for v in games.values() if v[0]["tier"] == t and len(v) >= USED),
                     "servers": {s: k for (s, x), k in sorted(full.items()) if x == t}}
+    moved = {g["who"] for g in rows if _why_not(g) == "file names another rank"}
+    lost = {t: collections.defaultdict(collections.Counter) for t in TIERS}
+    for e in asked:
+        if len(games.get(e["id"], ())) < USED:
+            lost[e["tier"]][e["server"]]["too few recordings" if e["games"] < USED else
+                                         "another rank" if e["id"] in moved else "other"] += 1
+    lost = {t: {s: dict(k) for s, k in sorted(v.items())} for t, v in lost.items()}
     differ = {}
     for s in sorted({g["server"] for g in rows}):
         mine = [g for g in rows if g["server"] == s]
         differ[s] = [sum(_why_not(g) == "file names another rank" for g in mine), len(mine)]
-    return {"pairs": pairs, "ranks": ranks, "left_out": left, "files that name another rank": differ,
+    return {"pairs": pairs, "ranks": ranks, "left_out": left, "lost": lost, "files that name another rank": differ,
             "unknown": sum(_tier(g["named"]) not in TIERS + OTHERS for v in games.values() for g in v),
             "serve both pairs": {b: sum(min(k, n.get((p + 1, s), 0)) for (q, s), k in n.items() if q == p)
                                  for p, (_, b, _, _) in enumerate(PAIRS[:-1])}}
@@ -418,6 +436,10 @@ def say(c):
     for t, r in c["ranks"].items():
         out.append(f"{t.title()}: asked {r['asked']}, any recording {r['recorded']}, {USED} or more {r['enough recordings']}, "
                    f"players that count {r['players']} with {r['games']} games")
+    for t, v in c["lost"].items():
+        for why in LOST:
+            if any(why in k for k in v.values()):
+                out.append(f"{t.title()}, lost players, {why}: " + ", ".join(f"{s} {k[why]}" for s, k in v.items() if why in k))
     out.append("left out: " + (", ".join(f"{k} {v}" for k, v in sorted(c["left_out"].items())) or "nothing"))
     out.append("files that name another rank: " + ", ".join(f"{s} {a}/{b}" for s, (a, b) in c["files that name another rank"].items()))
     out.append(f"games whose file names no rank: {c['unknown']}; players in both pairs: "
@@ -528,12 +550,13 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
             raise fights.Halted(why)
 
     def take(p, files):
-        """The recordings of one player, newest first, until TAKE are good or USED can't be reached any more."""
+        """The recordings of one player, newest first, until TAKE are good, USED can't be reached any more or the rank is an older one."""
         nonlocal new, fails
         good = [g for g in s.rows if g["who"] == p["id"] and not _why_not(g, s.taken)]
         n, files = len(good), files[:TRIES]
+        old = any(g["who"] == p["id"] and _older_too(g, p) for g in s.rows)
         for i, (uid, url) in enumerate(files):
-            if n >= TAKE or n + len(files) - i < USED:
+            if n >= TAKE or n + len(files) - i < USED or old:
                 break
             if uid in s.seen:
                 continue
@@ -560,6 +583,7 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
             s.rows.append(row)
             new += 1
             n += not _why_not(row, s.taken)
+            old = _older_too(row, p)
         note("done", id=p["id"], good=n)
         return n >= USED
 
@@ -651,9 +675,91 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
     return new
 
 
+# ---------- the files for the judging script ----------
+
+HOLDS = ("summoner", "summoner_name", "summonerName", "riotIdGameName", "display_name", "displayName", "gameName", "board_spectate")
+KEYED = ("player_status", "round_outcome", "scouting_duration")   # {name of a player: ...}
+DROP = ("tagline", "tag_line", "tagLine", "riotIdTagline", "puuid", "summoner_id", "summonerId", "account_id", "accountId")
+ROW = ("id", "src", "player", "place", "ended", "set", "own", "rounds")          # what fights.compact gives
+
+
+def hide(raw, lobby, who):
+    """A recording with every player's name as its hash and without the ids that lead to a player.
+
+    Only in the places where names stand: a player may be called like a field or a round."""
+    def one(x):
+        return who(x) if isinstance(x, str) and x in lobby else x
+
+    def walk(x, at=(None, None)):
+        if isinstance(x, list):
+            return [walk(v, at) for v in x]
+        if not isinstance(x, dict):
+            return one(x) if at[1] in HOLDS or at == ("opponent", "name") else x
+        named = at[1] in KEYED or at[0] == "outcomes"
+        return {one(k) if named else k: walk(v, (at[1], k)) for k, v in x.items() if k not in DROP or named}
+    return walk({k: fights._json(v) if k in ("stage_data", "summoner_info") else v for k, v in raw.items()})
+
+
+def _same(path, x):
+    """Write it, unless it is there already."""
+    if _load(path) != x:
+        _save(path, x)
+
+
+def files(data_dir):
+    """ranks/players.json, ranks/games.jsonl.gz and ranks/raw/<id>.json.gz, as the judging script of the page reads them.
+
+    No network, no names. A player is the hash of the name without its tag, as in the Challenger store, or with the tag
+    where two listed players share the name. The site's list gives a Challenger's place on the server only. On the world
+    list stand the first 300 (none of them here), then the others by points: that is how `place` is counted, so it is a
+    little too low where a player with more points was left out.
+    """
+    who, taken, listed, rows = Quiet(data_dir), _taken(data_dir), read_list(data_dir), fights.read_all(data_dir, "ranks")
+    bare = {p["id"]: who(p["riot_id"].partition("#")[0]) for p in listed["players"]}
+    twice = collections.Counter(bare.values())
+    key = {p["id"]: bare[p["id"]] if twice[bare[p["id"]]] == 1 else who(p["riot_id"]) for p in listed["players"]}
+    marked = {i for i, h in bare.items() if h in taken} | {g["who"] for g in rows if g["player"] in taken}
+    world = sorted((p for p in listed["players"] if p["tier"] == C), key=lambda p: (-p["points"], p["place"], str(p["id"])))
+    place = {p["id"]: TOP + n for n, p in enumerate(world, 1)}
+    players = {key[p["id"]]: {"tier": p["tier"], "division": p["division"], "points": p["points"], "place": place.get(p["id"]),
+                              "server_place": p["place"], "server": p["server"], "frozen": p["id"] in marked, "read": p["read"],
+                              "source": p["source"], "seed": listed["seed"]} for p in listed["players"]}
+    found = set()
+    for g in sorted(fights.read_all(data_dir, "challengers"), key=lambda g: -g["ended"]):
+        if g["player"] in found or not fights.raw_path(data_dir, g["id"]).exists():
+            continue
+        with gzip.open(fights.raw_path(data_dir, g["id"]), "rt", encoding="utf-8") as f:
+            raw = json.load(f)
+        h = who(raw["summoner_name"])           # hashed again from the name, so equal hashes prove equal hashing
+        if h in taken:
+            found.add(h)
+            word, _, division = str(raw.get("summoner_tier") or "Unknown").partition(" ")
+            players.setdefault(h, {"tier": _tier(word), "division": division, "points": None, "place": None, "server_place": None,
+                                   "server": str(raw.get("server") or "").lower() or None, "frozen": True, "read": g["ended"],
+                                   "source": "newest recording in the Challenger store", "seed": None})
+    lines = [{**{k: g[k] for k in ROW}, "player": key[g["who"]]} for g in rows if g["who"] in key]
+    new = 0
+    for g in lines:
+        out = _file(data_dir, "raw") / f"{g['id']}.json.gz"
+        if not out.exists():
+            with gzip.open(raw_path(data_dir, g["id"]), "rt", encoding="utf-8") as f:
+                raw = json.load(f)
+            _save(out, hide(raw, {n for n in exam.lobby(raw) if n} | {raw.get("summoner_name")} - {None}, who))
+            new += 1
+    _same(_file(data_dir, "players.json"), players)
+    at = _file(data_dir, "games.jsonl.gz")
+    tmp = at.with_suffix(".tmp")
+    with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=5) as f:
+        for g in lines:
+            f.write(json.dumps(g, separators=(",", ":"), ensure_ascii=False) + "\n")
+    tmp.replace(at)
+    return {"players": len(players), "games": len(lines), "new raw files": new, "frozen": [len(found), len(taken)],
+            "listed and frozen": len(marked)}
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=("list", "plan", "run", "count"))
+    ap.add_argument("what", choices=("list", "plan", "run", "count", "files"))
     ap.add_argument("--data", default="/data")
     ap.add_argument("--first", type=int)
     ap.add_argument("--most", type=int)
@@ -681,6 +787,8 @@ def main():
         for c, (k, ask) in p["cells"].items():
             print(f"  {c}: {k} players, about {ask} to ask")
         print(f"requests still needed: about {p['requests']} ({p['pages']} player pages, {p['recordings']} recordings)")
+    elif a.what == "files":
+        print(files(a.data))
     else:
         print("\n".join(say(count(a.data))))
 

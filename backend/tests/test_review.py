@@ -5,6 +5,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
@@ -175,6 +176,13 @@ class TestReview(unittest.TestCase):
         self.assertEqual(got["rule"], "21 gold now")
         self.assertTrue(got["did"].startswith("Level 6 at 3-2"))
         self.assertIsNone(self.lines(taps={"2-1": "Knowledge Download"})["augment", "Knowledge Download"]["rule"])     # another augment
+
+    def test_a_plus_only_in_riots_name(self):
+        row = {"rule": "r", "asks": "", "question": "Nothing to check", "needs": [], "checked": "", "label": ""}
+        for name in ("Feeling Lucky", "Crit Rune"):
+            with self.subTest(name):
+                got = review.augment_line(lambda at: SimpleNamespace(boards=[]), name + "+", "2-1", {name: {**row, "name": name}}, {})
+                self.assertEqual((got["name"], got["rule"]), (name + "+", "r"))
 
     def test_an_item_taken_as_augment_is_shown_once_with_its_augment_rule(self):
         out = self.lines(taps={"2-1": "Bramble Vest"}, boards=CLOSE)

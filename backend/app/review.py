@@ -435,7 +435,8 @@ ONE = [(re.compile(k), f) for k, f in (
     (r"alone in its row", _of_holder(lambda us, u: all(v is u or v["at"][0] != u["at"][0] for v in us), "the holder was alone in its row")),
     (r"every place", lambda g, boards, who: _places(type("B", (), {"boards": boards, "at": g.at}), None)))]
 
-ROW_OF = {"Knowledge Download II": "Gain 21 Gold"}      # Riot's list, which the taps use, against the rules table (DA_GainGold)
+# Riot's list, which the taps use, against the rules table: DA_GainGold, DA_FeelingLucky, DA_CritQuintessence
+ROW_OF = {"Knowledge Download II": "Gain 21 Gold", "Feeling Lucky+": "Feeling Lucky", "Crit Rune+": "Crit Rune"}
 ITEM_OF = {"soloplate": "Gargoyle Stoneplate", "spiritofredemption": "Spirit Visage"}      # the item the rule is about
 FRONT_ITEMS = ("Evenshroud", "Ionic Spark", "Sunfire", "Bramble Vest", "Aegis of Dawn", "Aegis of Dusk")
 

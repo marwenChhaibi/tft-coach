@@ -27,3 +27,17 @@ At 3-2 the best units found on half of the players were almost worth nothing on 
 that does not hold may simply have had too few games.
 
 **Checked:** 11 tests in Docker on made-up games: true effect, no effect, turned lead, one try only, a crash uses the try. No unseen game was opened.
+
+## Note of 28 December 2026: each lobby counts once
+
+Written before the leads were judged and before any unseen game was opened. The list, the counts, the dates and the 10% are unchanged. The code follows
+in a later change; `judge` must not run before it.
+
+**The error:** the largest of three: each player counted once, each game counted once, each lobby counted once. Everything else is unchanged.
+
+**Same lobby:** two recordings are the same lobby when they ended at most 25 minutes apart and share at least six player names, the recording player's
+included, **or** when both hold the same fight (same round, same two boards) and ended at most an hour apart. This holds for every recording, with or
+without names. If A and B are the same lobby, and B and C are, all three are. Names are read from the raw recording, only to compare them, and are never
+printed or stored.
+
+**Why:** the code counts by player and by game, never by lobby. Two recordings of one lobby then count as separate, so the error can come out too small.

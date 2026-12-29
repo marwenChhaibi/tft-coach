@@ -67,6 +67,9 @@ AGAIN = 100                    # players asked between two full counts
 PRIOR = 8                      # players that the guess of a share weighs as much as
 DAILY = 60                     # seconds that a sign of the daily download counts
 STATISTICS = 130               # requests of each hour left to the statistics of the day until they are here (they need about 105)
+LISTING = challengers.TOP + challengers.TOP // 100   # requests of a Challenger list
+CHALLENGER = 900               # of a whole Challenger day: the list, its recordings (411 new ones on 29 December) and the statistics
+START = 50                     # requests that must have room before a run starts
 EARLY = 100                    # players asked: from here on the list is not read again
 LAST_HOUR = 82800              # from 23:00 UTC on: the next hours belong to the Challenger list and its games
 AGAIN_DAY = UNTIL // 86400     # the day on which the second asking may begin, after UNTIL
@@ -136,7 +139,7 @@ class Quiet(names.Hasher):
 
 def closed(data_dir, now):
     """Why no rank download may run now, or ""."""
-    if why := gate.closed(data_dir, now):
+    if why := gate.closed(data_dir, now, "ranks"):
         return why
     try:
         if abs(now - (Path(data_dir) / "lab" / "daily-alive").stat().st_mtime) < DAILY:
@@ -153,7 +156,26 @@ def closed(data_dir, now):
     listed = max(e["t"] for e in events if e["job"] == "games" and e["what"] == "finish")
     if not any(e["job"] == "fights" and e["what"] == "finish" and e["why"] == "complete" and e["run"] >= listed for e in events):
         return "the Challenger games of today's list come first"
+    if room(data_dir, now) < 1:
+        return FULL
     return ""
+
+
+FULL = "the day has no room left for the ranks"
+
+
+def room(data_dir, now):
+    """How many requests the ranks may send now: what is left of the last 24 hours once today's statistics, the next list, its
+    recordings and its statistics have their place. Those may come as fast as the gate lets them, and the list needs room for all
+    of itself when it starts. A request of now still counts at any moment of the next 24 hours."""
+    first, out = day.next_list(now), gate.DAILY
+    for times in gate.counts(data_dir, now):
+        out = min(out, gate.DAILY - len(times))
+        for k in range(0, CHALLENGER, START):
+            at = first + k / gate.HOURLY * gate.HOUR
+            if at - gate.DAY < now:
+                out = min(out, gate.DAILY - max(LISTING, k + START) - sum(t > at - gate.DAY for t in times))
+    return out - _statistics(data_dir, now)
 
 
 @contextlib.contextmanager
@@ -202,6 +224,11 @@ def playing(data_dir, now, sleep=time.sleep):
 def most_an_hour(data_dir, now):
     """How many requests the last hour may hold before this job waits. The gate stops every job at gate.HOURLY; this one leaves
     room for the statistics (tftcoach.collect, backend/jobs/global_stats.py) until both have ended today."""
+    return gate.HOURLY - _statistics(data_dir, now)
+
+
+def _statistics(data_dir, now):
+    """Requests to leave free for today's statistics: none once both have ended."""
     last = {}
     try:
         for x in gate.log_file(data_dir, now).read_text(encoding="utf-8", errors="replace").splitlines():
@@ -209,7 +236,7 @@ def most_an_hour(data_dir, now):
                 last[m[2]] = float(m[1])
     except FileNotFoundError:
         pass
-    return gate.HOURLY - (0 if len(last) == 2 and max(last.values()) < now - 600 else STATISTICS)
+    return (0 if len(last) == 2 and max(last.values()) < now - 600 else STATISTICS)
 
 
 def asker(data_dir, get, now, sleep, stop, log):
@@ -231,6 +258,8 @@ def asker(data_dir, get, now, sleep, stop, log):
         while True:
             if why := stop():
                 raise fights.Halted(why)
+            if room(data_dir, now()) < 1:
+                raise fights.Halted(FULL)
             if (left := gate.hour_wait(data_dir, now(), most_an_hour(data_dir, now()))) <= 0:
                 break
             sleep(min(60, left + .01))
@@ -614,7 +643,7 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
     """Ask until every pair has its players, or until `first` players of each rank were asked, or `most` requests were sent.
     With `again` it is the second asking instead: everybody who qualifies once more, to the end.
     Returns the number of new recordings, or None when it did not start."""
-    if why := closed(data_dir, now()) or stop():
+    if why := closed(data_dir, now()) or stop() or (FULL if room(data_dir, now()) < START else ""):
         log(f"ranks: not now, {why}")
         return None
     with alone(data_dir) as free:

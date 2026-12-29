@@ -29,7 +29,6 @@ class DayTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.d = tmp.name
         (Path(self.d) / "challengers").mkdir()
-        gate.go_file(self.d).parent.mkdir(parents=True)
         self.now, self.asked, self.answer = utc(2026, 12, 29), [], leaderboard
         self.go()
 
@@ -51,7 +50,7 @@ class DayTest(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def go(self):
-        gate.go_file(self.d).write_text(json.dumps({"at": self.now, "who": "x", "terms": "y"}), encoding="utf-8")
+        gate.write_go(self.d, "games", "x", "y", self.now)
 
     def event(self, job, what, t=None, run=None, **more):
         t = self.now if t is None else t
@@ -129,6 +128,33 @@ class DayTest(unittest.TestCase):
         self.event("fights", "start")
         self.assertEqual(day.no_statistics(self.d, self.now + 60), "")
         self.assertIn("list", day.no_statistics(self.d, self.now + 24 * HOUR), "yesterday's do not count")
+
+    def test_the_list_does_not_start_without_room_for_all_of_it(self):
+        """Cut in the middle it would cost the same requests again."""
+        log = gate.log_file(self.d, self.now)
+        log.parent.mkdir()
+        want = challengers.TOP + challengers.TOP // 100
+        lines = [json.dumps({"t": self.now - 50000 - i, "job": "ranks"}) + "\n" for i in range(gate.DAILY - want + 1)]
+        log.write_text("".join(lines), encoding="utf-8")
+        main(["--data-dir", self.d, "challengers"])
+        self.assertEqual((self.asked, challengers.read_record(self.d)), ([], []))
+        log.write_text("".join(lines[1:]), encoding="utf-8")
+        main(["--data-dir", self.d, "challengers"])
+        self.assertTrue(self.asked)
+
+    def test_the_go_for_the_ranks_starts_neither_list_nor_statistics(self):
+        gate.go_file(self.d, "games").unlink()
+        gate.write_go(self.d, "ranks", "x", "y", self.now)
+        self.tick()
+        self.now += day.EVENING * HOUR
+        self.tick()
+        self.assertEqual(self.asked, [])
+
+    def test_the_next_list(self):
+        for now, then in ((utc(2026, 12, 29, 1), utc(2026, 12, 30)), (utc(2027, 1, 3, 23), utc(2027, 1, 4)),
+                          (utc(2027, 1, 4, 5), utc(2027, 1, 5, 13)), (utc(2027, 1, 5, 12), utc(2027, 1, 5, 13)),
+                          (utc(2027, 1, 5, 14), utc(2027, 1, 6))):
+            self.assertEqual(day.next_list(now), then)
 
     def test_by_hand_an_age_can_still_be_given(self):
         self.list_()

@@ -115,7 +115,7 @@ How big the hint can be, counted:
 | | Holders | Other units on the board |
 |---|---|---|
 | Not owned at all the round before | 466 of 9,479 (4.9%) | 3,640 of 54,323 (6.7%) |
-| More stars than the round before (units owned then) | 1,045 of 9,011 (11.6%) | 3,259 of 48,405 (6.7%) |
+| More stars than the round before (units owned then) | 1,045 of 9,011 (11.6%) | 3259 of 48,405 (6.7%) |
 
 So a unit that is new is not more often the holder, but one that was just upgraded is. The model may use that. A pass therefore says that it reads the board at the end of the round well,
 not that it could have said so at the moment of the build.

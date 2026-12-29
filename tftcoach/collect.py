@@ -557,7 +557,7 @@ def run(data_dir, fetch=None, sleep=time.sleep, now=None, log=print, force=False
     now = time.time() if now is None else now
     shut = ""
     if fetch is None:                        # MetaTFT is asked through the gate; the other sites pass straight through
-        shut = gate.closed(data_dir, now) or ("" if force else day.no_statistics(data_dir, now) or gate.no_room(data_dir, now, REQUESTS))
+        shut = gate.closed(data_dir, now, "collect") or ("" if force else day.no_statistics(data_dir, now) or gate.no_room(data_dir, now, REQUESTS))
         door = gate.Gate(data_dir, "collect")
         fetch = lambda url: fetch_json(url, door.open)  # noqa: E731
     if shut:

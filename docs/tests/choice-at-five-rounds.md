@@ -129,5 +129,5 @@ Known small errors we keep, because the code must stay the 4-2 one:
   All of them are labelled "level" or "both". The input keeps the level before the purchase, as it should.
 - **Gold** does not hold loot, carousel gold or sales. For players who saved, recorded gold minus ours, middle half: -2 to 2 at 3-2 and 3-5, -1 to 5 at 4-1,
   0 to 5 at 4-5, -1 to 4 at 5-1. Table and model get the same number.
-- **"Level" is still the least certain label.** Experience that cost over 5 more gold than the player's gold fell: 133 of 452 at 3-2, 81 of 380 at 3-5, 91 of 259 at 4-1,
+- **"Level" is still the least certain label.** Experience that cost over 5 more gold than the player's gold fell: 133 of 452 at 3-2, 81 of 380 at 3-5, 91 yes and 168 no at 4-1,
   19 of 63 at 4-5, 42 of 129 at 5-1. They sold units, or got gold or experience for free. A one-off gift of 4 experience would look like a purchase.

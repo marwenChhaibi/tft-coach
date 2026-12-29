@@ -26,7 +26,7 @@ cmd = """" & docker & """ run --rm --pull never --cpus 1 --memory 2g -v """ & re
 sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\lab\daily-last.log"" 2>&1 & del """ & alive & """""", 0, False
 
 On Error Resume Next                             ' the file may go away between two lines: the download ended
-For n = 1 To 1440                                ' two hours at most
+For n = 1 To 8640                                ' twelve hours at most: gate.py lets 250 requests an hour through
     WScript.Sleep 5000
     If Not fso.FileExists(alive) Then Exit For
     If Playing() Then Exit For

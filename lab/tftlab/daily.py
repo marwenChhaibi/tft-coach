@@ -1,12 +1,14 @@
 """One `fights fetch` after each list of games, 26 December to 5 January, then only games known by then or on a fixed list. Ends on 10 January.
 
-    ... tftlab.daily go --who NAME --terms "what the terms page said, with its date"
+    ... tftlab.daily go --for challenger --who NAME --terms "what the terms page said, with its date"
     ... tftlab.daily run [--alive FILE]        (network; started by scripts/daily.vbs)
     ... tftlab.daily status
 
 Nothing is downloaded without a `go`: a person read MetaTFT's terms and wrote down what they say. A new `go` is needed
-from 1 January on, and after every stop by MetaTFT (401, 403, 451, or a second "too many requests" in one day).
-The same go and the same stop hold for every other job that asks MetaTFT (tftcoach/gate.py).
+from 1 January on, and after every stop by MetaTFT (401, 403, 451, or "too many requests").
+There are two goes (tftcoach/gate.py): `--for challenger` for this download, the list and the statistics, and `--for ranks`
+for the rank download only (ranks.py). Neither opens the other's door. A stop closes both.
+At 250 requests an hour a run can take hours. If a game, a stop or a full day cut it short, it goes on later the same day.
 From 6 January on it may still ask for games of the last count's list (samespot.last_list) that ended before its
 deadline, 5 January 13:00 UTC. That list is made once and never grows.
 `--alive` is the file daily.vbs keeps writing to. It deletes the file when a game starts; the download then stops.
@@ -14,7 +16,6 @@ deadline, 5 January 13:00 UTC. That list is made once and never grows.
 from __future__ import annotations
 
 import argparse
-import json
 import time
 import urllib.error
 from pathlib import Path
@@ -29,6 +30,8 @@ LIST_END = utc(2027, 1, 6)     # later than this only games known by then, or on
 END = gate.END                 # 10 January: nothing after this moment
 EVENING = 18                   # hour, UTC: from here on, do not wait for today's list of games any more
 LISTED = ("complete", "200-game cap")   # a list cut at its limit is a list too: what it left out comes with the next one
+WANT = 50                      # requests that must have room before a download starts
+DONE = ("complete", "failures in a row", "offline", "only a part was asked for")   # ends of a run after which it waits for the next list
 SILENT = 20                    # seconds without a sign from daily.vbs before the download stops
 DAY = 86400
 
@@ -37,12 +40,12 @@ def closed(data_dir, now):
     """Why no download may start now, or ""."""
     if now < START:
         return "starts on 26 December"
-    if why := gate.closed(data_dir, now):
+    if why := gate.closed(data_dir, now, "fights"):
         return why
     events = challengers.read_record(data_dir)
     last = max((e["t"] for e in events if e["job"] == "fights" and e["what"] == "start"), default=0)
     again = last // DAY == now // DAY
-    if again and not _list_ready(events, now, last):
+    if again and not _cut_short(events) and not _list_ready(events, now, last):
         return "no new list of games since the last download"
     if now - ((challengers.load(data_dir).get("_meta") or {}).get("running", 0)) < challengers.RUNNING_H * 3600:
         return "the challenger download is running"
@@ -50,7 +53,13 @@ def closed(data_dir, now):
         return "today's list, after 13:00 UTC, comes first"
     if not again and now % DAY < EVENING * 3600 and not _list_ready(events, now):
         return "waiting for today's list of games"
-    return ""
+    return gate.no_room(data_dir, now, WANT)
+
+
+def _cut_short(events):
+    """Did the last run end before it was through? One without an end crashed: it was the run of its list."""
+    last = [e for e in events if e["job"] == "fights" and e["what"] in ("start", "finish")][-1:]
+    return bool(last) and last[0]["what"] == "finish" and last[0]["why"] not in DONE
 
 
 def _list_ready(events, now, after=0):
@@ -131,10 +140,22 @@ def run(data_dir, stop=lambda: "", now=time.time, get=None, sleep=time.sleep, lo
         only = {e["id"] for e in events if e.get("url") and e["t"] < LIST_END} | _late(data_dir, events, log)
     sleep(fights.PAUSE)                          # another MetaTFT job may have ended a moment ago
     new = fights.fetch(data_dir, get=once, sleep=sleep, log=log, now=now, only=only,
-                       stop=lambda: stop() or gate.closed(data_dir, now()))
+                       stop=lambda: stop() or gate.closed(data_dir, now(), "fights"))
     last = [e for e in challengers.read_record(data_dir) if e["job"] == "fights" and e["what"] == "finish"][-1]
     log(f"daily: {new} new games, {last['failed']} failed, ended: {last['why']}")
     return new
+
+
+def status(data_dir, now):
+    """The two switches, how full the last hour and the last 24 hours are, and what the site last asked for."""
+    out = [f"{gate.whose(job)} go: {gate.closed(data_dir, now, job) or 'open'}" for job in ("fights", "ranks")]
+    both = gate.counts(data_dir, now)
+    hour, whole = (max(sum(t > now - span for t in times) for times in both) for span in (gate.HOUR, gate.DAY))
+    out.append(f"requests: {hour} of {gate.HOURLY} in the last hour, {whole} of {gate.DAILY} in the last 24 hours")
+    if told := gate.last_told(data_dir, now):
+        out.append(time.strftime("too many requests on %d %b %H:%M UTC; ", time.gmtime(told[0]))
+                   + (f"the site asked for {told[1]:.0f} seconds of silence" if told[1] is not None else "no waiting time is written down"))
+    return out
 
 
 def main():
@@ -142,16 +163,18 @@ def main():
     ap.add_argument("what", choices=("go", "run", "status"))
     ap.add_argument("--data", default="/data")
     ap.add_argument("--alive")
+    ap.add_argument("--for", dest="for_", choices=("challenger", "ranks"))
     ap.add_argument("--who", default="")
     ap.add_argument("--terms", default="")
     a = ap.parse_args()
     if a.what == "go":
-        if not a.who.strip() or not a.terms.strip():
-            ap.error("go needs --who and --terms")
-        gate.go_file(a.data).write_text(json.dumps({"at": time.time(), "who": a.who, "terms": a.terms}), encoding="utf-8")
+        if not a.for_ or not a.who.strip() or not a.terms.strip():
+            ap.error("go needs --for, --who and --terms")
+        gate.write_go(a.data, a.for_, a.who, a.terms)
     elif a.what == "run":
         run(a.data, Alive(a.alive) if a.alive else lambda: "")
         return
+    print("\n".join(status(a.data, time.time())))
     print("daily:", closed(a.data, time.time()) or "may run now")
     for e in challengers.read_record(a.data):
         if e["job"] == "fights" and e["what"] == "finish":

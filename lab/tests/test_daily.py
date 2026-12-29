@@ -1,6 +1,10 @@
+import contextlib
+import io
 import json
+import re
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests.test_fights import recording, refused
@@ -30,7 +34,7 @@ class Daily(unittest.TestCase):
             json.dumps({"url": {f"g{i}": f"http://x/{i}" for i in range(n)}}), encoding="utf-8")
 
     def go(self, at):
-        (self.d / "lab" / "daily-go.json").write_text(json.dumps({"at": at, "who": "a", "terms": "b"}), encoding="utf-8")
+        gate.write_go(self.d, "fights", "a", "b", at)
 
     def event(self, t, job, what, **more):
         with open(challengers.record_path(self.d), "a", encoding="utf-8") as f:
@@ -92,6 +96,55 @@ class Daily(unittest.TestCase):
     def test_a_crashed_run_was_the_run_of_that_list(self):
         self.event(self.t - 60, "fights", "start")
         self.refuses(self.t, "no new list")
+
+    def test_a_run_cut_short_goes_on_the_same_day(self):
+        """At 250 requests an hour it takes hours: a game or a stop must not cost the recordings of the day."""
+        for why, on in (("stopped for a game", True), ("rate limit", True), ("the last 24 hours are full until 30 Dec 01:00 UTC", True),
+                        ("complete", False), ("failures in a row", False), ("offline", False), ("only a part was asked for", False)):
+            with self.subTest(why):
+                challengers.record_path(self.d).unlink()
+                self.listed(self.t - 600)
+                self.event(self.t - 300, "fights", "start")
+                self.event(self.t - 100, "fights", "finish", run=self.t - 300, why=why, new=1, failed=0)
+                self.assertEqual(daily.closed(self.d, self.t), "" if on else "no new list of games since the last download")
+
+    def test_it_waits_for_some_room_instead_of_starting_for_one_game(self):
+        log = gate.log_file(self.d, self.t)
+        log.parent.mkdir()
+        log.write_text("".join(json.dumps({"t": self.t - 10, "job": "games"}) + "\n" for _ in range(gate.HOURLY - daily.WANT + 1)))
+        self.refuses(self.t, "the last hour has no room")
+        log.write_text("".join(json.dumps({"t": self.t - 5000, "job": "games"}) + "\n" for _ in range(gate.DAILY - daily.WANT + 1)))
+        self.refuses(self.t, "24 hours have no room")
+
+    def test_the_go_for_the_ranks_does_not_start_it(self):
+        gate.go_file(self.d, "fights").unlink()
+        gate.write_go(self.d, "ranks", "a", "b", self.t - DAY)
+        self.refuses(self.t, "terms say")
+
+    def test_go_is_for_one_of_the_two(self):
+        def say(*args):
+            out = io.StringIO()
+            with mock.patch("sys.argv", ["daily", *args, "--data", str(self.d)]), contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                daily.main()
+            return out.getvalue()
+        gate.go_file(self.d, "fights").unlink()
+        with self.assertRaises(SystemExit):
+            say("go", "--who", "a", "--terms", "b")
+        for name, job, other in (("challenger", "fights", "ranks"), ("ranks", "ranks", "fights")):
+            say("go", "--for", name, "--who", "a", "--terms", "b")
+            self.assertEqual(json.loads(gate.go_file(self.d, job).read_text())["for"], name)
+            self.assertFalse(gate.go_file(self.d, other).exists())
+            gate.go_file(self.d, job).unlink()
+        say_ = say("status")
+        for x in ("challenger go: nobody has written", "ranks go: nobody has written", "0 of 250", "0 of 2000"):
+            self.assertIn(x, say_)
+
+    def test_daily_vbs_lets_it_run_for_hours(self):
+        p = Path(__file__).parents[2] / "scripts" / "daily.vbs"
+        if not p.exists():
+            self.skipTest("the repository is not mounted")
+        self.assertGreaterEqual(int(re.search(r"For n = 1 To (\d+)", p.read_text())[1]) * 5, 12 * 3600)
 
     def test_nothing_before_the_first_day_and_nothing_from_the_end_on(self):
         self.refuses(daily.START - 1, "starts on")
@@ -278,7 +331,7 @@ class Daily(unittest.TestCase):
         self.assertFalse((self.d / "lab" / "daily-stopped.json").exists())
 
     def test_needs_the_terms_read_and_again_around_new_year(self):
-        (self.d / "lab" / "daily-go.json").unlink()
+        gate.go_file(self.d, "fights").unlink()
         self.refuses(self.t, "terms say")
         self.go(self.t + 60)
         self.refuses(self.t, "terms say")

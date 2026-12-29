@@ -29,6 +29,13 @@ def last_count(now):
     return now // DAY == challengers.LAST_COUNT // DAY
 
 
+def next_list(now):
+    """When the next list starts: at midnight UTC, and on the day of the last count at that hour."""
+    if now < challengers.LAST_COUNT and (last_count(now) or last_count(now + DAY)):
+        return challengers.LAST_COUNT
+    return (now // DAY + 1) * DAY
+
+
 def _lists(events, now):
     """Today's list runs that reached the players' pages, by the day they started."""
     return [e for e in events if e["job"] == "games" and e["what"] == "finish" and e["run"] // DAY == now // DAY

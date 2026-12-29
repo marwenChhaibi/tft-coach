@@ -3,6 +3,8 @@ import re
 import unittest
 from pathlib import Path
 
+from tftcoach import gate
+
 SCRIPTS = Path("/repo/scripts")
 RUNNING = "League of Legends.exe", "TFTClient.exe", "TFTClient-Win64-Shipping.exe", "Wow.exe"
 NOT_A_GAME = "Riot Client.exe", "RiotClientServices.exe", "LeagueClient.exe", "LeagueClientUx.exe", "wscript.exe", "WowUp.exe"
@@ -84,6 +86,12 @@ class RankDownload(unittest.TestCase):
         self.assertNotIn("--name", cmd, "a dead container would keep the name and with it the download")
         start = next(x for x in self.lines[i + 1:] if "sh.Run" in x)
         self.assertTrue(start.endswith(", 0, False"), start)
+
+    def test_only_with_a_go_of_its_own(self):
+        """The go for the daily Challenger download must never start the ranks."""
+        block = next(x for x in reversed(self.lines[:self.at[0]]) if x.startswith("If "))
+        self.assertIn(r'fso.FileExists(repo & "\data\lab\ranks-go.json")', block)
+        self.assertEqual(gate.go_file("data", "ranks").as_posix(), "data/lab/ranks-go.json")
 
     def test_only_where_a_list_was_made_and_after_the_image_and_the_daily_job(self):
         before = "\n".join(self.lines[:self.at[0]])

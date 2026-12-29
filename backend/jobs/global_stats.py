@@ -173,7 +173,7 @@ def run(data_dir, fetch=None, sleep=time.sleep, now=None, log=print, force=False
             + ("the last try failed a moment ago" if old.get("error") else "today's are done"))
         return old
     if fetch is None:
-        if shut := gate.closed(data_dir, now) or ("" if force else day.no_statistics(data_dir, now) or gate.no_room(data_dir, now, REQUESTS)):
+        if shut := gate.closed(data_dir, now, "global") or ("" if force else day.no_statistics(data_dir, now) or gate.no_room(data_dir, now, REQUESTS)):
             log(f"global stats: MetaTFT is not asked, {shut}; keeping the last copy")
             return old
         door = gate.Gate(data_dir, "global")

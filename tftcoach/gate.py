@@ -1,21 +1,27 @@
 """The one door to MetaTFT. Every job that asks MetaTFT for something asks through a Gate.
 
-Before every request it looks whether we may ask at all (`closed`), and afterwards it writes the request down. One
-switch works for all jobs, the switch of the lab's daily download:
-  data/lab/daily-go.json       a person read the terms and wrote down what they say (`tftlab.daily go`)
-  data/lab/daily-stopped.json  MetaTFT refused (401, 403, 451) or said "too many requests" (429): nobody asks
-                               again until a newer go
-The go must be newer than REREAD from 1 January on, and nothing is asked from END on.
+Before every request it looks whether we may ask at all (`closed`), and afterwards it writes the request down. There
+are two switches, and neither opens the other's door:
+  data/lab/challenger-go.json  for the daily Challenger download and the statistics (every job but "ranks")
+  data/lab/ranks-go.json       for the rank download (job "ranks")
+  data/lab/daily-stopped.json  MetaTFT refused (401, 403, 451) or said "too many requests" (429): both doors are closed,
+                               each until a newer go of its own
+A go says that a person read the terms, and what they say (`tftlab.daily go --for ...`). The single go for everything
+that we had until 29 December (daily-go.json) opens nothing any more, also not under another name.
+A go must be newer than REREAD from 1 January on, and nothing is asked from END on.
 
 The log is data/requests/YYYY-MM-DD.jsonl (UTC days), one line per request sent, also for the ones that failed:
-t, job, kind (ladder, player, game, stats), id (of a game file) and code (null: no answer). No player names.
+t, job, kind (ladder, player, game, stats), id (of a game file) and code (null: no answer). After "too many requests" also
+told: the seconds the site asked us to stay away (null: it named none). No player names.
 Other sites pass straight through and are not logged.
 
 The brake, for all jobs together, is data/requests/pace.json: when the last requests were sent. At most LIMIT requests
-in any WINDOW seconds, never two within GAP seconds, and at most HOURLY requests in any HOUR. A job takes its place there,
-under a lock, before it sends, so two jobs at once can't pass the limit. When there is no place the job waits; it does not
-stop. For the hour the request logs are counted too, and the higher count holds: so a restart, a lost pace file or a
-program with an older gate can't hide requests that were made.
+in any WINDOW seconds, never two within GAP seconds, at most HOURLY in any HOUR and at most DAILY in any DAY. These are
+ceilings, not a target, and we don't raise them to find out where the site's own limit lies.
+A job takes its place there, under a lock, before it sends, so two jobs at once can't pass a limit. When there is no place
+the job waits, but not for a full day: that closes the door until there is room. For the hour and the day the request logs
+are counted too, and the higher count holds: so a restart, a lost pace file or a program with an older gate can't hide
+requests that were made.
 We get slower by ourselves: after "too many requests" nobody asks before the time the site gave (a minute if it gave
 none), also not with a newer go, and for a day the gap is doubled each time, up to MAX_GAP; after a slow answer the site gets as much rest as it
 took. The door is closed when the site asks for more than MAX_WAIT seconds, when the log or the pace file can't be read
@@ -40,11 +46,13 @@ NEW_YEAR = 1798761600.0        # 1 January 2027, 00:00 UTC
 REREAD = NEW_YEAR - 86400      # from 1 January on, the terms must have been read after this
 END = NEW_YEAR + 9 * 86400     # 10 January 2027: nothing after this moment
 LIMIT, WINDOW = 100, 60.0      # at most this many requests in any so many seconds, all jobs together
-GAP = 1.0                      # seconds between the starts of two requests: about 60 a minute
-HOURLY, HOUR = 500, 3600.0     # and at most this many in any hour. On 28 December the site answered "too many requests,
-#                                come back in an hour" after 1,423 in an hour; 927 in an hour had been fine the night before
+GAP = 4.0                      # seconds between the starts of two requests, so never more than 15 a minute
+# Twice within ten hours the site said "too many requests, come back in an hour": on 28 December after 1,423 in an hour, and
+# on the 29th at 00:13 UTC after only 345 in an hour, but 2,821 in six hours and 6,171 in a day. So the day counts too.
+HOURLY, HOUR = 250, 3600.0     # at most this many in any hour
+DAILY, DAY = 2000, 86400.0     # and in any 24 hours
 STEP = 30                      # seconds: a longer wait looks in between whether a game started or the door was closed
-MAX_GAP = 8.0                  # the longest gap that "too many requests" leads to
+MAX_GAP = 32.0                 # the longest gap that "too many requests" leads to
 SLOW_S = 86400                 # seconds that a longer gap lasts after the last "too many requests"
 RETRY_WAIT = 60                # seconds to stay away when the site does not say how long
 MAX_WAIT = 120                 # asked to stay away longer than this: the door is closed instead of waiting
@@ -57,8 +65,20 @@ class Closed(Exception):
     """We may not ask MetaTFT now."""
 
 
-def go_file(data_dir):
-    return Path(data_dir) / "lab" / "daily-go.json"
+def whose(job):
+    """Which of the two switches a job hangs on."""
+    return "ranks" if job == "ranks" else "challenger"
+
+
+def go_file(data_dir, job):
+    return Path(data_dir) / "lab" / f"{whose(job)}-go.json"
+
+
+def write_go(data_dir, job, who, terms, at=None):
+    """Open one of the two doors; the other stays as it is."""
+    go_file(data_dir, job).parent.mkdir(parents=True, exist_ok=True)
+    go_file(data_dir, job).write_text(json.dumps({"for": whose(job), "at": time.time() if at is None else at, "who": who,
+                                                  "terms": terms}), encoding="utf-8")
 
 
 def stop_file(data_dir):
@@ -118,43 +138,56 @@ def _pace(data_dir, now):
 
 def _keep(data_dir, pace, now):
     new = pace_file(data_dir).with_name("pace.new")
-    new.write_text(json.dumps({**pace, "starts": pace["starts"][-max(LIMIT, HOURLY):], "at": now}), encoding="utf-8")
+    new.write_text(json.dumps({**pace, "starts": pace["starts"][-max(LIMIT, HOURLY, DAILY):], "at": now}), encoding="utf-8")
     os.replace(new, pace_file(data_dir))
 
 
 def _logged(data_dir, now):
-    """When the requests of the last hour were answered, by the logs of all jobs, oldest first."""
+    """When the requests of the last DAY were answered, by the logs of all jobs, oldest first."""
     times = []
-    for f in {log_file(data_dir, now - HOUR), log_file(data_dir, now)}:
+    for f in {log_file(data_dir, now - DAY), log_file(data_dir, now)}:
         try:
             lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
         except FileNotFoundError:
             continue
         found = (re.match(r'\{"t": ([\d.]+)', x) for x in lines)
-        times += [float(m[1]) for m in found if m and now - HOUR < float(m[1]) <= now]
+        times += [float(m[1]) for m in found if m and now - DAY < float(m[1]) <= now]
     return sorted(times)
 
 
-def _hour_over(times, most):
-    """The moment from which the hour before it holds fewer than `most` of these."""
-    return times[-most] + HOUR if len(times) >= most else 0.0
+def counts(data_dir, now):
+    """When the requests of the last DAY were sent, oldest first, counted twice: by the pace file and by the logs. The higher
+    count holds."""
+    with _locked(data_dir, write=False):
+        starts = _pace(data_dir, now)["starts"]
+    return [t for t in starts if t > now - DAY], _logged(data_dir, now)
+
+
+def _free_at(times, most, span):
+    """The moment from which the `span` seconds before it hold fewer than `most` of these."""
+    return times[-most] + span if len(times) >= most else 0.0
+
+
+def _wait(data_dir, now, most, span):
+    return max(0.0, max(_free_at(times, most, span) for times in counts(data_dir, now)) - now)
 
 
 def hour_wait(data_dir, now, most=None):
     """Seconds until the last hour holds fewer than `most` requests of all jobs together (HOURLY when not said)."""
-    most = HOURLY if most is None else most
-    with _locked(data_dir, write=False):
-        starts = _pace(data_dir, now)["starts"]
-    return max(0.0, max(_hour_over(starts, most), _hour_over(_logged(data_dir, now), most)) - now)
+    return _wait(data_dir, now, HOURLY if most is None else most, HOUR)
 
 
 def no_room(data_dir, now, want):
-    """Why a job of `want` requests should come back later instead of waiting at the door, or ""."""
+    """Why a job of `want` requests should come back later instead of waiting at the door, or "". The day must have room for
+    all of them. A job longer than half an hour's worth may start with that half: the rest waits its turn."""
     try:
-        wait = hour_wait(data_dir, now, HOURLY - want + 1)
+        if _wait(data_dir, now, DAILY - want + 1, DAY) > 0:
+            return f"the last 24 hours have no room for {want} more requests"
+        if _wait(data_dir, now, HOURLY - min(want, HOURLY // 2) + 1, HOUR) > 0:
+            return f"the last hour has no room for {want} more requests"
     except OSError as exc:
-        return f"the last hour can't be counted ({type(exc).__name__})"
-    return f"the last hour has no room for {want} more requests" if wait > 0 else ""
+        return f"the last requests can't be counted ({type(exc).__name__})"
+    return ""
 
 
 def _next(pace, logged=()):
@@ -164,7 +197,7 @@ def _next(pace, logged=()):
         times.append(starts[-1] + max(GAP, pace["gap"]))
     if len(starts) >= LIMIT:
         times.append(starts[-LIMIT] + WINDOW)
-    times += [_hour_over(starts, HOURLY), _hour_over(logged, HOURLY)]
+    times += [_free_at(t, most, span) for t in (starts, logged) for most, span in ((HOURLY, HOUR), (DAILY, DAY))]
     return max(times)
 
 
@@ -186,6 +219,20 @@ def limited_today(data_dir, job, now):
     except OSError:                              # none yet, or not readable: then the door is closed anyway
         return False
     return any(f'"job": "{job}"' in line and '"code": 429' in line for line in lines)
+
+
+def last_told(data_dir, now):
+    """(when, seconds the site named or None) of the last "too many requests", today or yesterday, or None."""
+    for f in (log_file(data_dir, now), log_file(data_dir, now - 86400)):
+        try:
+            lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for x in reversed(lines):
+            if '"code": 429' in x:
+                line = json.loads(x)
+                return line["t"], line.get("told")
+    return None
 
 
 def _free(data_dir):
@@ -212,16 +259,22 @@ def _brake(data_dir, now):
         return f"the pace file can't be read ({type(exc).__name__})"
     if until - now > MAX_WAIT:
         return f"MetaTFT asked us to wait until {time.strftime('%d %b %H:%M', time.gmtime(until))} UTC"
+    try:
+        full = _wait(data_dir, now, DAILY, DAY)
+    except OSError as exc:
+        return f"the last requests can't be read ({type(exc).__name__})"
+    if full > MAX_WAIT:
+        return f"the last 24 hours are full until {time.strftime('%d %b %H:%M', time.gmtime(now + full))} UTC"
     return ""
 
 
-def closed(data_dir, now=None):
-    """Why nobody may ask MetaTFT now, or ""."""
+def closed(data_dir, now, job):
+    """Why this job may not ask MetaTFT now, or ""."""
     now = time.time() if now is None else now
     if now >= END:
         return "ended on 10 January"
-    go = _read(go_file(data_dir))
-    if go is None or go["at"] > now:
+    go = _read(go_file(data_dir, job))
+    if go is None or go.get("for") != whose(job) or go["at"] > now:
         return "nobody has written down what the terms say"
     if now >= NEW_YEAR and go["at"] < REREAD:
         return "the terms must be read again"
@@ -233,7 +286,7 @@ def closed(data_dir, now=None):
 
 
 def stop(data_dir, what, now=None):
-    """Close the door for every job, until a newer go."""
+    """Close both doors, each until a newer go of its own."""
     stop_file(data_dir).parent.mkdir(parents=True, exist_ok=True)
     stop_file(data_dir).write_text(json.dumps({"at": time.time() if now is None else now, "what": what}), encoding="utf-8")
 
@@ -268,7 +321,7 @@ class Gate:
         url = req if isinstance(req, str) else req.full_url
         if not is_metatft(url):
             return urllib.request.urlopen(req, timeout=timeout)
-        if why := closed(self.data_dir, self.now()):
+        if why := closed(self.data_dir, self.now(), self.job):
             raise Closed(f"MetaTFT is not asked: {why}")
         self._can_log()
         self._take_place()
@@ -300,10 +353,10 @@ class Gate:
                     if wait <= 0:
                         return
             except OSError as exc:
-                raise Closed(f"MetaTFT is not asked: the pace file can't be written or the last hour not counted ({type(exc).__name__})") from exc
+                raise Closed(f"MetaTFT is not asked: the pace file can't be written or the last requests not counted ({type(exc).__name__})") from exc
             if pace["until"] - now <= MAX_WAIT:
                 self.sleep(min(max(wait, 1e-6), STEP))
-            if why := closed(self.data_dir, self.now()) or self.halt():
+            if why := closed(self.data_dir, self.now(), self.job) or self.halt():
                 raise Closed(f"MetaTFT is not asked: {why}")
             self._can_log()                      # it may be another day by now
 
@@ -333,9 +386,10 @@ class Gate:
     def _log(self, url, code, headers=None):
         t = self.now()
         kind, uid = _kind(url)
+        told = {"told": told_to_wait(headers, t)} if code == 429 else {}
         try:
             with open(log_file(self.data_dir, t), "a", encoding="utf-8") as f:
-                f.write(json.dumps({"t": round(t, 3), "job": self.job, "kind": kind, "id": uid, "code": code}) + "\n")
+                f.write(json.dumps({"t": round(t, 3), "job": self.job, "kind": kind, "id": uid, "code": code, **told}) + "\n")
             self._answered(code, headers)
         except OSError:                          # the answer is here, so it is kept; the next request is refused
             self.uncounted = True

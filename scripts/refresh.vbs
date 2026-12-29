@@ -165,10 +165,11 @@ sh.Run "wscript.exe //B """ & repo & "\scripts\lab.vbs""", 0, True
 ' listed, for the lab. Last, so no MetaTFT step above is still running; not waited for.
 If Not daily Then sh.Run "wscript.exe //B """ & repo & "\scripts\daily.vbs""", 0, False
 
-' The rank comparison's download, where a list of players was made; not waited for. Whether it may run is decided in
+' The rank comparison's download, where a list of players was made and a go for the ranks was given (the go for the
+' Challenger download does not count); not waited for. Whether it may run is decided in
 ' lab\tftlab\ranks.py: one at a time, after the day's list and its games, no game open, not once it is finished. No --name:
 ' a container that died with the PC would keep the name, and nothing could start again.
-If fso.FolderExists(repo & "\data\ranks") And Now < DateSerial(2027, 1, 11) Then
+If fso.FolderExists(repo & "\data\ranks") And fso.FileExists(repo & "\data\lab\ranks-go.json") And Now < DateSerial(2027, 1, 11) Then
     cmd = """" & docker & """ run --rm --pull never --cpus 1 --memory 3g -e PYTHONUNBUFFERED=1" & _
           " -v """ & repo & "\data:/data"" tft-lab python -m tftlab.ranks run"
     sh.Run "cmd.exe /s /c """ & cmd & " >> """ & repo & "\data\ranks\run-last.log"" 2>&1""", 0, False

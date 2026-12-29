@@ -180,7 +180,7 @@ class Job(unittest.TestCase):
         event(t + 1300, "fights", "start")
         full = gate.log_file(self.d, t)
         full.parent.mkdir()
-        full.write_text("".join(json.dumps({"t": t + 1500 + i, "job": "fights"}) + "\n" for i in range(420)), encoding="utf-8")
+        full.write_text("".join(json.dumps({"t": t + 1500 + i, "job": "fights"}) + "\n" for i in range(220)), encoding="utf-8")
         self.assertFalse(asked(t + 3600), "the hour has no room for all of them")
         full.unlink()
         self.assertTrue(asked(t + 3600))

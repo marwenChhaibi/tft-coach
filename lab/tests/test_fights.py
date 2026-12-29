@@ -66,7 +66,7 @@ class Fetch(unittest.TestCase):
         """`fights fetch` as typed, with a fake MetaTFT; after `left` answers another job is refused."""
         (self.d / "lab").mkdir(exist_ok=True)
         if go:
-            gate.go_file(self.d).write_text(json.dumps({"at": NOW - 60}), encoding="utf-8")
+            gate.write_go(self.d, "fights", "a", "b", NOW - 60)
         (self.d / "challengers" / "boards.json").write_text(json.dumps(
             {"url": {f"g{i}": f"https://matches3.metatft.com/{i}.json" for i in range(20)}}), encoding="utf-8")
         self.log, moment, sent_at = [], [NOW], []

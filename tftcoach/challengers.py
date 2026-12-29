@@ -349,7 +349,7 @@ def refresh(data_dir, now=None, get=None, log=print, top=TOP, per_player=PER_PLA
         log("another challenger download is running; skipped")
         return store
     if get is None:
-        if shut := gate.closed(data_dir, now):
+        if shut := gate.closed(data_dir, now, "games") or gate.no_room(data_dir, now, top + top // 100):   # players and pages
             log(f"challenger games: MetaTFT is not asked, {shut}")
             return store
         get = through(data_dir, "games")

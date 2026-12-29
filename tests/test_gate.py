@@ -20,9 +20,14 @@ UID = "-".join(("a" * 8, "b" * 4, "c" * 4, "d" * 4, "e" * 12))      # built from
 FILE = f"https://matches3.metatft.com/{UID}.json"
 
 
-def go(d, at=NOW - 100):
-    gate.go_file(d).parent.mkdir(parents=True, exist_ok=True)
-    gate.go_file(d).write_text(json.dumps({"at": at, "who": "x", "terms": "y"}), encoding="utf-8")
+def go(d, at=NOW - 100, jobs=("games", "ranks")):
+    """Both goes, unless only one of the jobs is named."""
+    for job in jobs:
+        gate.write_go(d, job, "x", "y", at)
+
+
+def shut(d, now, job="games"):
+    return gate.closed(d, now, job)
 
 
 def error(code, headers=None):
@@ -58,15 +63,15 @@ class GateTest(unittest.TestCase):
         self.assertEqual(time.gmtime(gate.END)[:4], (2027, 1, 10, 0))
 
     def test_when_it_is_shut(self):
-        self.assertIn("nobody has written", gate.closed(self.d, NOW))
+        self.assertIn("nobody has written", shut(self.d, NOW))
         go(self.d, NOW + 5)
-        self.assertIn("nobody has written", gate.closed(self.d, NOW))
+        self.assertIn("nobody has written", shut(self.d, NOW))
         go(self.d)
-        self.assertEqual(gate.closed(self.d, NOW), "")
-        self.assertIn("read again", gate.closed(self.d, gate.NEW_YEAR))
+        self.assertEqual(shut(self.d, NOW), "")
+        self.assertIn("read again", shut(self.d, gate.NEW_YEAR))
         go(self.d, gate.REREAD + 1)
-        self.assertEqual(gate.closed(self.d, gate.NEW_YEAR), "")
-        self.assertIn("ended", gate.closed(self.d, gate.END))
+        self.assertEqual(shut(self.d, gate.NEW_YEAR), "")
+        self.assertIn("ended", shut(self.d, gate.END))
 
     def test_a_shut_door_sends_nothing(self):
         with self.assertRaises(gate.Closed):
@@ -97,7 +102,7 @@ class GateTest(unittest.TestCase):
         go(self.d)
         self.starts(1, answer=error(429, {"Retry-After": "0"}))
         for later in (60, 86400, 2 * 86400):
-            self.assertIn("waiting for a new go", gate.closed(self.d, self.now + later))
+            self.assertIn("waiting for a new go", shut(self.d, self.now + later))
         with self.assertRaises(gate.Closed):
             self.starts(1, job="another")
         self.again()
@@ -107,7 +112,7 @@ class GateTest(unittest.TestCase):
     def test_a_refusal_shuts_the_door_for_every_job(self):
         for code in gate.REFUSED:
             go(self.d, self.now - 1)
-            self.assertEqual(gate.closed(self.d, self.now), "")
+            self.assertEqual(shut(self.d, self.now), "")
             with self.assertRaises(urllib.error.HTTPError):
                 self.ask(FILE, error(code))
             with self.assertRaises(gate.Closed):
@@ -172,22 +177,107 @@ class GateTest(unittest.TestCase):
             with open(f, "a", encoding="utf-8") as out:
                 out.write(json.dumps({"t": t, "job": job, "kind": "game", "id": None, "code": 200}) + "\n")
 
-    def test_never_more_than_500_in_any_hour_also_around_midnight(self):
+    def test_the_limits_of_29_december(self):
+        self.assertEqual((gate.DAILY, gate.DAY, gate.HOURLY, gate.HOUR, gate.GAP), (2000, 86400, 250, 3600, 4))
+
+    def test_never_more_than_250_in_any_hour_also_around_midnight(self):
         go(self.d)
         self.now = (NOW // 86400 + 1) * 86400 - 300
-        sent = self.starts(1100, took=0.1)
-        self.assertEqual((len(sent), len(self.lines())), (1100, 1100), "a full hour waits, it does not end the run")
-        self.assertEqual(self.hour(sent), 500)
+        sent = self.starts(600, took=0.1)
+        self.assertEqual((len(sent), len(self.lines())), (600, 600), "a full hour waits, it does not end the run")
+        self.assertEqual(self.hour(sent), 250)
+
+    def test_never_more_than_2000_in_any_24_hours(self):
+        """The log alone knows most of them, and they lie in two files. The run ends: it does not wait for hours."""
+        go(self.d)
+        self.now = midnight = (NOW // 86400 + 1) * 86400
+        self.logged([midnight - 40000 + 10 * i for i in range(1990)])
+        sent = []
+        with self.assertRaisesRegex(gate.Closed, "last 24 hours are full until 29 Dec 12:53"):
+            for _ in range(20):
+                sent += self.starts(1)
+        self.assertEqual(len(sent), 10)
+        for job in ("games", "ranks", "collect"):
+            self.assertIn("24 hours are full", shut(self.d, self.now, job))
+        first = midnight - 40000 + 86400
+        self.assertIn("full", shut(self.d, first - gate.MAX_WAIT - 1))
+        self.assertEqual(shut(self.d, first), "")
+        self.now = first - 50                    # a short wait is waited
+        self.assertGreaterEqual(self.starts(1)[0], first)
+
+    def test_the_day_counts_places_taken_when_the_log_is_gone(self):
+        go(self.d)
+        with mock.patch.multiple(gate, DAILY=300, GAP=0.0, HOURLY=10 ** 6):
+            self.starts(300, job="ranks")
+            for f in (self.d / "requests").glob("*.jsonl"):
+                f.unlink()
+            self.assertIn("24 hours are full", shut(self.d, self.now))
+        self.assertGreaterEqual(len(self.pace()["starts"]), 300)
+
+    def test_the_pace_file_keeps_a_whole_day(self):
+        go(self.d)
+        self.starts(1)
+        gate.pace_file(self.d).write_text(json.dumps({**self.pace(), "starts": [self.now - 90000 + i for i in range(3000)]}))
+        self.now += 100
+        self.starts(1)
+        self.assertEqual(len(self.pace()["starts"]), gate.DAILY)
+
+    def test_each_go_opens_only_its_own_door(self):
+        jobs = ("games", "fights", "collect", "global", "ranks")
+        for name, own in (("games", jobs[:4]), ("ranks", jobs[4:])):
+            with self.subTest(name):
+                for f in (self.d / "lab").glob("*"):
+                    f.unlink()
+                go(self.d, jobs=(name,))
+                self.assertEqual([j for j in jobs if not shut(self.d, NOW, j)], list(own))
+                other = "games" if name == "ranks" else "ranks"
+                with self.assertRaises(gate.Closed):
+                    self.starts(1, job=other)
+        self.assertEqual(self.lines(), [])
+
+    def test_the_old_single_go_counts_for_neither(self):
+        """Also when somebody renames it."""
+        old = json.dumps({"at": NOW - 5, "who": "x", "terms": "y"})
+        (self.d / "lab").mkdir()
+        for name in ("daily-go.json", gate.go_file(self.d, "games").name, gate.go_file(self.d, "ranks").name):
+            (self.d / "lab" / name).write_text(old)
+            for job in ("games", "fights", "ranks"):
+                self.assertIn("nobody has written", shut(self.d, NOW, job))
+        go(self.d, jobs=("games",))
+        os.replace(gate.go_file(self.d, "games"), gate.go_file(self.d, "ranks"))
+        self.assertIn("nobody has written", shut(self.d, NOW, "ranks"))
+
+    def test_too_many_requests_closes_both_goes_and_a_new_one_opens_only_its_own(self):
+        go(self.d)
+        self.starts(1, answer=error(429, {"Retry-After": "0"}))
+        for job in ("games", "ranks"):
+            self.assertIn("waiting for a new go", shut(self.d, self.now + 60, job))
+        self.now += 60
+        go(self.d, self.now, ("games",))
+        self.assertEqual(shut(self.d, self.now, "fights"), "")
+        self.assertIn("waiting for a new go", shut(self.d, self.now, "ranks"))
+
+    def test_the_time_the_site_named_is_written_down(self):
+        go(self.d)
+        for headers, told in (({"Retry-After": "3600"}, 3600), (None, None)):
+            self.starts(1, answer=error(429, headers))
+            self.assertEqual(self.lines()[-1]["told"], told)
+            self.now += 4000
+            self.again()
+        self.starts(1)
+        self.assertNotIn("told", self.lines()[-1])
+        gate.stop(self.d, "too many requests", self.now)          # the job writes the stop once more, in its own words
+        self.assertEqual(gate.last_told(self.d, self.now), (self.lines()[1]["t"], None))
 
     def test_the_hour_counts_all_jobs_together(self):
         go(self.d)
-        sent = self.starts(300, job="ranks") + self.starts(300, job="games")
-        self.assertEqual(self.hour(sent), 500)
+        sent = self.starts(150, job="ranks") + self.starts(150, job="games")
+        self.assertEqual(self.hour(sent), 250)
 
     def test_requests_from_before_a_restart_still_count(self):
         """A new program finds only the files. The old gate kept 100 starts, so the log has to know the rest."""
         go(self.d)
-        first = self.starts(500, job="ranks")
+        first = self.starts(250, job="ranks")
         old = self.pace()
         for starts in (old["starts"], old["starts"][-100:]):
             gate.pace_file(self.d).write_text(json.dumps({**old, "starts": starts}))
@@ -195,7 +285,7 @@ class GateTest(unittest.TestCase):
             next_ = self.starts(1)[0]
             self.assertGreaterEqual(next_ - first[0], 3600)
             self.now = before
-            self.lines_back(500)
+            self.lines_back(250)
 
     def lines_back(self, n):
         f = gate.log_file(self.d, NOW)
@@ -209,7 +299,7 @@ class GateTest(unittest.TestCase):
                 self.now = midnight + 600
                 for f in (self.d / "requests").glob("*"):
                     f.unlink()
-                self.logged([midnight - 1000 + 3 * i for i in range(500)])      # two days, two files
+                self.logged([midnight - 1000 + 6 * i for i in range(250)])      # two days, two files
                 if text:
                     gate.pace_file(self.d).write_text(text)
                 self.assertGreaterEqual(self.starts(1)[0], midnight - 1000 + 3600)
@@ -217,13 +307,13 @@ class GateTest(unittest.TestCase):
     def test_a_place_taken_but_not_yet_logged_counts(self):
         """The program ended between taking its place and the answer."""
         go(self.d)
-        first = self.starts(500)
-        self.lines_back(490)
+        first = self.starts(250)
+        self.lines_back(240)
         self.assertGreaterEqual(self.starts(1)[0] - first[0], 3600)
 
     def test_a_long_wait_looks_for_a_game_and_the_door_in_between(self):
         go(self.d)
-        self.starts(500)
+        self.starts(250)
         for halt, door in ((lambda: "game open" if len(slept) > 2 else "", False), (lambda: "", True)):
             slept = []
 
@@ -242,12 +332,24 @@ class GateTest(unittest.TestCase):
 
     def test_a_job_can_ask_whether_the_hour_has_room_for_it(self):
         go(self.d)
-        self.starts(460)
+        self.starts(210)
         self.assertEqual(gate.no_room(self.d, self.now, 40), "")
-        self.assertIn("no room", gate.no_room(self.d, self.now, 41))
-        self.assertEqual(gate.no_room(self.d, self.now + 3600, 500), "")
+        self.assertIn("hour has no room", gate.no_room(self.d, self.now, 41))
+        self.assertEqual(gate.no_room(self.d, self.now + 3600, 250), "")
         self.assertEqual(gate.hour_wait(self.d, self.now), 0)
-        self.assertGreater(gate.hour_wait(self.d, self.now, 400), 3000)
+        self.assertGreater(gate.hour_wait(self.d, self.now, 200), 2000)
+
+    def test_a_job_longer_than_an_hour_starts_with_half_an_hours_room_and_the_day_must_hold_all_of_it(self):
+        go(self.d)
+        self.logged([NOW - 1000] * 125)
+        self.assertEqual(gate.no_room(self.d, NOW, 303), "")
+        self.logged([NOW - 1000])
+        self.assertIn("hour has no room", gate.no_room(self.d, NOW, 303))
+        self.logged([NOW - 40000] * (2000 - 126 - 303))
+        later = NOW + 3000                       # the hour is empty again
+        self.assertEqual(gate.no_room(self.d, later, 303), "")
+        self.logged([NOW - 40000])
+        self.assertIn("24 hours have no room", gate.no_room(self.d, later, 303))
 
     def test_two_jobs_at_once_and_a_restart_share_the_hour(self):
         """Three real processes in real time, with an hour of 4 seconds and 8 requests: the first ends, then two at once."""
@@ -274,12 +376,11 @@ for _ in range(int(sys.argv[3])):
         self.assertEqual((len(sent), len(self.lines())), (20, 20))
         self.assertLessEqual(max(sum(t <= x < t + 3.8 for x in sent) for t in sent), 8)
 
-    def test_it_starts_around_60_a_minute(self):
+    def test_at_least_4_seconds_between_two_requests_of_any_jobs(self):
         go(self.d)
-        sent = self.starts(130, took=0.3)
-        self.assertGreaterEqual(min(b - a for a, b in zip(sent, sent[1:])), gate.GAP - 1e-6)
-        self.assertLessEqual(self.most(sent), 60)
-        self.assertGreater(self.most(sent), 50)
+        sent = self.starts(30, took=0.3) + self.starts(30, job="ranks", took=0.3)
+        self.assertGreaterEqual(min(b - a for a, b in zip(sent, sent[1:])), 4 - 1e-6)
+        self.assertEqual(self.most(sent), 15)
 
     def test_the_place_is_taken_before_the_request_is_sent(self):
         go(self.d)
@@ -336,10 +437,10 @@ for _ in range(10):
         go(self.d)
         self.starts(1, answer=error(429, {"Retry-After": "7200"}))
         self.again()
-        self.assertIn("asked us to wait", gate.closed(self.d, self.now + 60))
+        self.assertIn("asked us to wait", shut(self.d, self.now + 60))
         with self.assertRaises(gate.Closed):
             self.starts(1)
-        self.assertEqual(gate.closed(self.d, self.now + 7201), "")
+        self.assertEqual(shut(self.d, self.now + 7201), "")
 
     def test_a_slow_site_gets_as_much_rest_as_it_took(self):
         go(self.d)
@@ -386,7 +487,7 @@ for _ in range(10):
     def test_a_count_that_cannot_be_kept_shuts_the_door(self):
         go(self.d)
         gate.pace_file(self.d).mkdir(parents=True)
-        self.assertIn("can't be read", gate.closed(self.d, self.now))
+        self.assertIn("can't be read", shut(self.d, self.now))
         with self.assertRaises(gate.Closed):
             self.starts(1)
         gate.pace_file(self.d).rmdir()
@@ -405,25 +506,25 @@ for _ in range(10):
     def test_below_100_gb_free_nothing_is_downloaded(self):
         go(self.d)
         with mock.patch.object(gate, "_free", return_value=99.9e9):
-            self.assertIn("100 GB", gate.closed(self.d, self.now))
+            self.assertIn("100 GB", shut(self.d, self.now))
             with self.assertRaises(gate.Closed):
                 self.starts(1)
         with mock.patch.object(gate, "_free", side_effect=OSError("no disk")):
-            self.assertIn("disk", gate.closed(self.d, self.now))
+            self.assertIn("disk", shut(self.d, self.now))
         with mock.patch.object(gate, "_free", return_value=100.1e9):
-            self.assertEqual(gate.closed(self.d, self.now), "")
+            self.assertEqual(shut(self.d, self.now), "")
         self.assertGreater(gate._free(self.d), 0)
 
     def test_no_count_no_request(self):
         go(self.d)
         (self.d / "requests").write_text("a file, not a folder")
-        self.assertIn("can't be read", gate.closed(self.d, NOW))
+        self.assertIn("can't be read", shut(self.d, NOW))
         with self.assertRaises(gate.Closed):
             self.ask(FILE)
         self.assertEqual(self.sent, 0)
         (self.d / "requests").unlink()
         gate.log_file(self.d, NOW).mkdir(parents=True)          # there, but not readable as a file
-        self.assertIn("can't be read", gate.closed(self.d, NOW))
+        self.assertIn("can't be read", shut(self.d, NOW))
 
     def test_a_log_that_cannot_be_written(self):
         go(self.d)
@@ -472,7 +573,7 @@ class CollectTest(unittest.TestCase):
             go(Path(d))
             f = gate.log_file(d, NOW)
             f.parent.mkdir()
-            f.write_text("".join(json.dumps({"t": NOW - 60, "job": "ranks"}) + "\n" for _ in range(470)))
+            f.write_text("".join(json.dumps({"t": NOW - 60, "job": "ranks"}) + "\n" for _ in range(220)))
             collect.run(d, now=NOW, sleep=lambda s: None, log=logs.append, get_tactics=lambda *a, **k: None)
         self.assertFalse([u for u in asked if gate.is_metatft(u)])
         self.assertTrue(any("no room" in m for m in logs))

@@ -32,7 +32,7 @@ class Base(unittest.TestCase):
         for x in ("lab", "challengers"):
             (self.d / x).mkdir()
         self.t = utc(2026, 12, 28, 12)
-        (self.d / "lab" / "daily-go.json").write_text(json.dumps({"at": self.t - DAY, "who": "a", "terms": "b"}), encoding="utf-8")
+        gate.write_go(self.d, "ranks", "a", "b", self.t - DAY)
         self.day_done(self.t - 3600)
         self.asked, self.names_tier, self.bad = [], {}, {}
         self.per_cell, self.recordings = 8, 8
@@ -191,7 +191,7 @@ class May(Base):
         self.assertEqual(ranks.closed(self.d, t), "")
 
     def test_on_5_january_only_after_the_last_list_and_its_games(self):
-        (self.d / "lab" / "daily-go.json").write_text(json.dumps({"at": utc(2027, 1, 2), "who": "a", "terms": "b"}), encoding="utf-8")
+        gate.write_go(self.d, "ranks", "a", "b", utc(2027, 1, 2))
         self.day_done(utc(2027, 1, 5, 2))
         self.assertIn("list", ranks.closed(self.d, utc(2027, 1, 5, 9)))
         self.day_done(utc(2027, 1, 5, 14))
@@ -267,6 +267,54 @@ class Slow(Base):
                   stop=lambda: "game open" if slept else "")
         self.assertEqual((len(slept), self.asked), (1, []))
         self.assertIn("game open", self.log[-1])
+
+    def test_the_challenger_go_does_not_start_it(self):
+        gate.go_file(self.d, "ranks").unlink()
+        gate.write_go(self.d, "games", "a", "b", self.t - DAY)
+        self.assertIn("nobody has written", ranks.closed(self.d, self.t))
+        self.run_()
+        self.assertEqual(self.asked, [])
+
+    def test_it_gets_what_the_day_leaves(self):
+        """Without any request so far: all but the statistics of today, and what the next list and its games need."""
+        left = gate.DAILY - ranks.CHALLENGER - ranks.STATISTICS
+        self.assertEqual(ranks.room(self.d, self.t), left)
+        self.sent(*[self.t - 7200] * 500)
+        left -= 500
+        self.assertEqual(ranks.room(self.d, self.t), left)
+        self.sent(*[self.t - 13 * 3600] * 1100)                          # late yesterday: gone when the next list starts,
+        left = gate.DAILY - 1600 - ranks.STATISTICS                      # but they still fill the last 24 hours
+        self.assertEqual(ranks.room(self.d, self.t), left)
+        self.sent(self.t - 700, job="global")
+        self.sent(self.t - 700, job="collect")
+        self.assertEqual(ranks.room(self.d, self.t), left + ranks.STATISTICS - 2)
+
+    def test_the_next_day_finds_its_room(self):
+        """However the ranks spend their room, list and recordings of the next day never wait for the 24 hours."""
+        t, sent = utc(2026, 12, 29), []
+        for d in range(3):
+            for k in range(ranks.CHALLENGER):                            # 250 an hour, as the gate lets them through
+                sent.append(t + d * DAY + k // gate.HOURLY * 3600 + k % gate.HOURLY * 4)
+            for m in range(4 * 60, 23 * 60, 10):
+                now = t + d * DAY + m * 60
+                with mock.patch.object(gate, "counts", lambda *a, now=now: ([x for x in sent if now - DAY < x <= now], [])), \
+                        mock.patch.object(ranks, "_statistics", lambda *a: 0):
+                    sent += [now] * max(0, min(40, ranks.room(self.d, now)))
+        sent.sort()
+        self.assertLessEqual(max(sum(x - DAY < y <= x for y in sent) for x in sent[::7]), gate.DAILY)
+        self.assertGreater(len(sent), 3 * 1500)
+
+    def test_a_day_without_room_starts_nothing_and_ends_the_run_without_a_failure(self):
+        full = gate.DAILY - ranks.CHALLENGER - ranks.STATISTICS
+        self.sent(*[self.t - 7200] * (full - ranks.START + 1))
+        self.run_()
+        self.assertEqual(self.asked, [])
+        self.assertIn("no room", self.log[-1])
+        with mock.patch.object(ranks, "room", lambda *a: 60 - len(self.asked)):
+            self.run_()
+        self.assertEqual(len(self.asked), 60)
+        self.assertIn("no room", ranks.record(self.d)[-1]["why"])
+        self.assertEqual(ranks.over(self.d, self.t), "")
 
     def test_the_hour_before_the_challenger_list_stays_free(self):
         t = utc(2026, 12, 28, 23)
@@ -421,7 +469,7 @@ class Run(Base):
         self.get, self.asked = get, []
         self.run_()
         self.assertEqual(len(self.asked), 1)
-        self.assertTrue(gate.closed(self.d, self.t))
+        self.assertTrue(gate.closed(self.d, self.t, "ranks"))
 
     def test_a_game_starting_ends_it(self):
         self.run_(stop=lambda: "game open" if len(self.asked) > 160 else "")
@@ -473,7 +521,7 @@ class Again(Base):
 
     def later(self, t=None):
         self.t = t or self.LATER
-        (self.d / "lab" / "daily-go.json").write_text(json.dumps({"at": self.t - DAY, "who": "a", "terms": "b"}), encoding="utf-8")
+        gate.write_go(self.d, "ranks", "a", "b", self.t - DAY)
         self.day_done(self.t - 1800)
         self.asked = []
 

@@ -453,11 +453,11 @@ def fetch(data_dir, max_new=None, pause=PAUSE, get=challengers._get, sleep=time.
 
 def by_hand(data_dir, max_new=None, now=time.time, log=print, **kw):
     """`fetch` as started by hand: through the same gate as every other job. Returns the number added, or None."""
-    if why := gate.closed(data_dir, now()):
+    if why := gate.closed(data_dir, now(), "fights"):
         log(f"fights: MetaTFT is not asked, {why}")
         return None
     return fetch(data_dir, max_new, get=challengers.through(data_dir, "fights", now), now=now, log=log,
-                 stop=lambda: gate.closed(data_dir, now()), **kw)
+                 stop=lambda: gate.closed(data_dir, now(), "fights"), **kw)
 
 
 def mine(data_dir, root, log=print, only_new=False):

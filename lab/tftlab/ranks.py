@@ -211,7 +211,10 @@ def alone(data_dir):
 def over(data_dir, now):
     """Why no run is started, or "": the download has ended, or its last run ended with failures less than an hour ago.
     With the list used up it waits for the second asking on 5 January."""
-    ends = [e for e in record(data_dir) if e["what"] == "finish"]
+    events = record(data_dir)
+    if _refuted(events):
+        return "the download is over"
+    ends = [e for e in events if e["what"] == "finish"]
     if any(e["why"] == "complete" or e["why"].startswith(OUT) or e["why"].startswith("nobody left") and (now < UNTIL or e["run"] >= UNTIL)
            for e in ends):
         return "the first asking is over" if now < UNTIL else "the download is over"
@@ -220,6 +223,11 @@ def over(data_dir, now):
     if ends and now - ends[-1]["t"] < REST and re.search(r"failures in a row|a page failed|err(or|no)|^\w+$", ends[-1]["why"], re.I):
         return f"the last run ended with failures ({ends[-1]['why'][:80]}): an hour of rest"
     return ""
+
+
+def _refuted(events):
+    """Did the check after the second asking say no? Its own line counts: the run may have died before its last one."""
+    return any(e["what"] == "check" and not e["enough"] for e in events)
 
 
 OUT = "the floors are out of reach"
@@ -456,6 +464,11 @@ def _asked(data_dir, events=None):
             for e in (record(data_dir) if events is None else events) if e["what"] == "asked"]
 
 
+def _failed_pages(events):
+    """{player: how often the page failed in the second asking and after it}."""
+    return collections.Counter(e["id"] for e in events if e["what"] == "page failed" and e["t"] >= UNTIL)
+
+
 def _again(events):
     """The pages of the second asking: {player: its line in the record}."""
     return {e["id"]: e for e in events if e["what"] == "again"}
@@ -526,6 +539,8 @@ def count(data_dir):
     games, left = _usable(rows, taken)
     events = record(data_dir)
     again = _again(events)
+    tries = _failed_pages(events)
+    gone = {i for i, k in tries.items() if k >= TIMES and i not in again}
     asked = [{**e, "games": max(e["games"], x["games"]), **{k: x[k] for k in ("shown", "back") if k in x}}
              if (x := again.get(e["id"])) else e for e in _asked(data_dir, events)]
     full = _full(games)
@@ -542,10 +557,12 @@ def count(data_dir):
                     "servers": {s: k for (s, x), k in sorted(full.items()) if x == t}}
         noted = [e for e in mine if e.get("shown")]
         ranks[t]["pages"] = {"noted": len(noted), "not back to 20 December": sum(e["back"] is None or e["back"] >= FROM for e in noted),
-                             "longest": max((e["shown"] for e in noted), default=0), "not noted": sum("shown" not in e for e in mine)}
-        if again:                                # nobody of them counted before it
+                             "longest": (most := max((e["shown"] for e in noted), default=0)),
+                             "that long": sum(e["shown"] == most for e in noted), "not noted": sum("shown" not in e for e in mine)}
+        if again or gone:                        # nobody of them counted before it
             twice = [e["id"] for e in mine if e["id"] in again]
-            ranks[t]["second asking"] = {"asked": len(twice), "players": sum(len(games.get(i, ())) >= USED for i in twice)}
+            ranks[t]["second asking"] = {"asked": len(twice), "players": sum(len(games.get(i, ())) >= USED for i in twice),
+                                         "given up": sum(e["id"] in gone for e in mine)}
     moved = {g["who"] for g in rows if _why_not(g) == "file names another rank"}
     lost = {t: collections.defaultdict(collections.Counter) for t in TIERS}
     for e in asked:
@@ -573,12 +590,12 @@ def say(c):
                    f"players that count {r['players']} with {r['games']} games")
     for t, r in c["ranks"].items():
         x = r["pages"]
-        out.append(f"{t.title()}: {x['not back to 20 December']} of {x['noted']} pages do not go back to 20 December (longest list {x['longest']})"
+        out.append(f"{t.title()}: {x['not back to 20 December']} of {x['noted']} pages do not go back to 20 December (longest list {x['longest']}, that long {x['that long']})"
                    + (f"; not noted for {x['not noted']} asked earlier" if x["not noted"] else ""))
     for t, r in c["ranks"].items():
         if x := r.get("second asking"):
             out.append(f"{t.title()}: {x['players']} of the {r['players']} players that count came in through the second asking "
-                       f"({x['asked']} asked again)")
+                       f"({x['asked']} asked again, {x['given up']} given up after {TIMES} failed pages)")
     for t, v in c["lost"].items():
         for why in LOST:
             if any(why in k for k in v.values()):
@@ -740,7 +757,7 @@ def _phase(data_dir, s, now):
             return FIRST, [], ""                 # nothing is missing: the run ends as complete
         _save(p, {"seed": s.seed, "at": now, "short": short, "order": s.qualify()})
     if any(e["what"] == "finish" and e["why"] == AGAIN_DONE for e in s.events):
-        return AFTER, [], ""
+        return AFTER, [], OUT if _refuted(s.events) else ""
     return SECOND, _load(p)["order"], ""
 
 
@@ -889,7 +906,7 @@ def _run(data_dir, get, now, sleep, log, first, most, stop):
             if e["files"] and e["id"] not in done and e["id"] in s.players and (again or e["id"] not in s.again):
                 may()
                 take(s.players[e["id"]], e["files"])
-        tries = collections.Counter(e["id"] for e in s.events if e["what"] == "page failed" and e["t"] >= UNTIL)
+        tries = _failed_pages(s.events)
         queue = [i for i in order if i not in s.again and i in s.players and tries[i] < TIMES]
         recount(queue)
         since = 0

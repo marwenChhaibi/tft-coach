@@ -692,6 +692,17 @@ class Again(Base):
         self.assertIn("out of reach", ranks.record(self.d)[-1]["why"])
         self.assertIn("over", ranks.over(self.d, self.t + DAY))
 
+    def test_a_no_of_the_check_holds_when_the_run_died_right_after_it(self):
+        self.checked(left=lambda *a: 3)
+        p = self.d / "ranks" / "record.jsonl"
+        lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
+        self.assertEqual([json.loads(x)["what"] for x in lines[-2:]], ["check", "finish"])
+        p.write_text("".join(lines[:-1]), encoding="utf-8")
+        self.assertEqual(ranks.over(self.d, self.t), "the download is over")
+        self.assertIsNone(self.run_())
+        self.assertEqual(self.asked, [])
+        self.assertEqual(ranks.record(self.d)[-1]["what"], "check")
+
     def test_the_check_ends_it_too_when_the_list_is_too_short(self):
         x, = self.checked(PAIRS=((C, G, 99, 90), (G, M, 99, 3), (M, D, 99, 3)))
         self.assertFalse(x["enough"])
@@ -734,6 +745,9 @@ class Again(Base):
                 self.t += 3700
         self.assertEqual(ranks.record(self.d)[-1]["why"], "the second asking is done")
         self.assertEqual(self.pages().count(bad), 3)
+        c = ranks.count(self.d)
+        self.assertEqual({t: x["second asking"]["given up"] for t, x in c["ranks"].items()}, {t: int(bad in who) for t, who in self.due().items()})
+        self.assertIn("1 given up after 3 failed pages", " | ".join(ranks.say(c)))
 
     def test_everybody_with_some_recordings_but_too_few_games_once(self):
         self.run_()
@@ -803,7 +817,7 @@ class Again(Base):
         self.assertFalse(set(first) & set(self.asked))
         for t, r in ranks.count(self.d)["ranks"].items():
             who = self.due()[t]
-            self.assertEqual(r["second asking"], {"asked": len(who), "players": sum(w[-1] in "37" for w in who)}, "nobody left in the middle")
+            self.assertEqual(r["second asking"], {"asked": len(who), "players": sum(w[-1] in "37" for w in who), "given up": 0}, "nobody left in the middle")
 
     def test_the_count_says_who_came_in_by_it_and_counts_nobody_twice(self):
         self.run_()
@@ -822,7 +836,7 @@ class Again(Base):
         r = c["ranks"][D]
         self.assertGreater(r["second asking"]["players"], 0)
         self.assertIn(f"Diamond: {r['second asking']['players']} of the {r['players']} players that count came in through the second asking "
-                      f"({r['second asking']['asked']} asked again)", ranks.say(c))
+                      f"({r['second asking']['asked']} asked again, 0 given up after 3 failed pages)", ranks.say(c))
 
     def test_nobody_new_while_it_runs(self):
         self.run_(first=12)
@@ -864,7 +878,8 @@ class Again(Base):
             self.assertEqual(x["not back to 20 December"], 0 if t in (D, G) else x["noted"], t)
             most = max(e["games"] for e in ranks.record(self.d) if e["what"] == "asked" and e["tier"] == t)
             self.assertEqual(x["longest"], most + (t in (D, G)))
-        self.assertIn(f"Master: {r[M]['recorded']} of {r[M]['recorded']} pages do not go back to 20 December (longest list {r[M]['pages']['longest']})", " | ".join(ranks.say(ranks.count(self.d))))
+            self.assertEqual(x["that long"], sum(e["shown"] == x["longest"] for e in ranks.record(self.d) if e["what"] == "asked" and e["tier"] == t))
+        self.assertIn(f"Master: {r[M]['recorded']} of {r[M]['recorded']} pages do not go back to 20 December (longest list {r[M]['pages']['longest']}, that long {r[M]['pages']['that long']})", " | ".join(ranks.say(ranks.count(self.d))))
         p = self.d / "ranks" / "record.jsonl"                    # those asked before this was written down are not guessed
         lines = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
         p.write_text("".join(json.dumps({k: v for k, v in e.items() if k not in ("shown", "back")}) + "\n" for e in lines), encoding="utf-8")

@@ -65,7 +65,7 @@ sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\stats-last.log"" 2>&1"
 If Not daily Then
     cmd = """" & docker & """ run --rm --cpus 1 -v """ & repo & "\data:/data"" tft-coach challengers"
     sh.Run "cmd.exe /s /c """ & cmd & " > """ & repo & "\data\challengers-last.log"" 2>&1""", 0, True
-    ' That job takes up to half an hour, but the scheduled task ends this script after 15 minutes and the job goes
+    ' That job takes about five hours, but the scheduled task ends this script after 15 minutes and the job goes
     ' on without it. So it may still be running from an earlier tick: then the MetaTFT steps below wait for a later one.
     cmd = """" & docker & """ run --rm --network none --cpus 1 -v """ & repo & "\data:/data"" tft-coach challengers --running"
     daily = (sh.Run("cmd.exe /s /c """ & cmd & """", 0, True) = 3)

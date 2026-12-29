@@ -558,14 +558,16 @@ def run(data_dir, fetch=None, sleep=time.sleep, now=None, log=print, force=False
     shut = ""
     if fetch is None:                        # MetaTFT is asked through the gate; the other sites pass straight through
         shut = gate.closed(data_dir, now, "collect") or ("" if force else day.no_statistics(data_dir, now) or gate.no_room(data_dir, now, REQUESTS))
-        door = gate.Gate(data_dir, "collect")
+        door = gate.Gate(data_dir, "collect", quiet=True)
         fetch = lambda url: fetch_json(url, door.open)  # noqa: E731
-    if shut:
-        log(f"MetaTFT by rank: not asked, {shut}; what was stored stays")
     con = connect(path(data_dir))
     kw = dict(now=now, log=log, force=force, data_dir=data_dir, fetch=fetch, sleep=sleep)
     try:
-        ok = [bool(shut) or step(con, "metatft", metatft, every=day.since(now), **kw),
+        with gate.alone(data_dir, "collect") as first:   # this step takes most of an hour, and refresh.vbs ticks every 5 minutes
+            if shut := shut or ("" if first else "another copy is at work"):
+                log(f"MetaTFT by rank: not asked, {shut}; what was stored stays")
+            by_rank = bool(shut) or step(con, "metatft", metatft, every=day.since(now), **kw)
+        ok = [by_rank,
               step(con, "tactics.tools", tactics_tools, every=EVERY, get=get_tactics, **kw),
               step(con, "tactics.tools comps", tactics_tools_comps, every=HOUR, **kw),
               step(con, "tftacademy", academy, every=EVERY, **kw),

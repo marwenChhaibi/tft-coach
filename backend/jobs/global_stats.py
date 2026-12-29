@@ -176,8 +176,16 @@ def run(data_dir, fetch=None, sleep=time.sleep, now=None, log=print, force=False
         if shut := gate.closed(data_dir, now, "global") or ("" if force else day.no_statistics(data_dir, now) or gate.no_room(data_dir, now, REQUESTS)):
             log(f"global stats: MetaTFT is not asked, {shut}; keeping the last copy")
             return old
-        door = gate.Gate(data_dir, "global")
-        fetch = lambda url: _fetch(url, door.open)  # noqa: E731
+        with gate.alone(data_dir, "global") as first:    # it takes over an hour, and refresh.vbs ticks every 5 minutes
+            if not first:
+                log("global stats: another copy is at work")
+                return old
+            door = gate.Gate(data_dir, "global", quiet=True)
+            return _ask(p, old, now, lambda url: _fetch(url, door.open), sleep, log)
+    return _ask(p, old, now, fetch, sleep, log)
+
+
+def _ask(p, old, now, fetch, sleep, log):
     try:
         data = fetch(API + "comps_data")
         cluster = data["results"]["data"]["cluster_id"]

@@ -98,7 +98,7 @@ class Daily(unittest.TestCase):
         self.refuses(self.t, "no new list")
 
     def test_a_run_cut_short_goes_on_the_same_day(self):
-        """At 250 requests an hour it takes hours: a game or a stop must not cost the recordings of the day."""
+        """At one request a minute it takes hours: a game or a stop must not cost the recordings of the day."""
         for why, on in (("stopped for a game", True), ("rate limit", True), ("the last 24 hours are full until 30 Dec 01:00 UTC", True),
                         ("complete", False), ("failures in a row", False), ("offline", False), ("only a part was asked for", False)):
             with self.subTest(why):

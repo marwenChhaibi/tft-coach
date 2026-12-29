@@ -178,17 +178,22 @@ class Job(unittest.TestCase):
         event(t + 700, "games", "finish", why="complete", pages=300)
         self.assertFalse(asked(t + 1200), "no recordings yet")
         event(t + 1300, "fights", "start")
+        self.assertFalse(asked(t + 1400), "the recordings are at work")
+        event(t + 1450, "fights", "finish", why="complete")
         full = gate.log_file(self.d, t)
         full.parent.mkdir()
         full.write_text("".join(json.dumps({"t": t + 1500 + i, "job": "fights"}) + "\n" for i in range(220)), encoding="utf-8")
         self.assertFalse(asked(t + 3600), "the hour has no room for all of them")
         full.unlink()
+        with gate.alone(self.d, "global"):
+            self.assertFalse(asked(t + 3600), "another copy is at work")
         self.assertTrue(asked(t + 3600))
         self.assertFalse(asked(t + 15 * 3600), "nothing 12 hours later")
         self.assertFalse(asked(t + 86400 - 1))
         self.assertFalse(asked(t + 86400 + 60), "the next day starts with its list")
         event(t + 86400 + 100, "games", "finish", why="complete", pages=300)
         event(t + 86400 + 200, "fights", "start")
+        event(t + 86400 + 250, "fights", "finish", why="complete")
         self.assertTrue(asked(t + 86400 + 300))
 
     def test_one_comp_may_fail_but_not_all(self):

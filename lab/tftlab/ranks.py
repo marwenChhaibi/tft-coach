@@ -70,7 +70,7 @@ LIST = "https://api.metatft.com/tft-leaderboard/v2/{server}?offset={offset}&limi
 AGAIN = 100                    # players asked between two full counts
 PRIOR = 8                      # players that the guess of a share weighs as much as
 DAILY = 60                     # seconds that a sign of the daily download counts
-STATISTICS = 130               # requests of each hour left to the statistics of the day until they are here (they need about 105)
+STATISTICS = 130               # requests of the day left to its statistics until they are here (they need about 105)
 LISTING = challengers.TOP + challengers.TOP // 100   # requests of a Challenger list
 CHALLENGER = 900               # of a whole Challenger day: the list, its recordings (411 new ones on 29 December) and the statistics
 START = 50                     # requests that must have room before a run starts
@@ -197,7 +197,7 @@ def room(data_dir, now):
     for times in gate.counts(data_dir, now):
         out = min(out, gate.DAILY - len(times))
         for k in range(0, CHALLENGER, START):
-            at = first + k / gate.HOURLY * gate.HOUR
+            at = first + k / gate.AN_HOUR * gate.HOUR
             if at - gate.DAY < now:
                 out = min(out, gate.DAILY - max(LISTING, k + START) - sum(t > at - gate.DAY for t in times))
     return out - _statistics(data_dir, now)
@@ -343,7 +343,8 @@ def left(data_dir, now):
     For today it looks at 23:00 UTC: until then yesterday's requests leave the 24 hours, and everything sent from now on stays in."""
     hours, evening = max(LAST_HOUR - now % 86400, 0) / gate.HOUR, now - now % 86400 + LAST_HOUR - 1
     days = max(int(gate.END // 86400) - 1 - int(now // 86400), 0)
-    return int(max(min(room(data_dir, evening), hours * gate.HOURLY), 0) + days * (gate.DAILY - CHALLENGER))
+    a_day = min(gate.DAILY, int(LAST_HOUR / gate.HOUR * gate.AN_HOUR)) - CHALLENGER    # nothing is asked after 23:00 UTC
+    return int(max(min(room(data_dir, evening), hours * gate.AN_HOUR - _statistics(data_dir, now)), 0) + days * a_day)
 
 
 def playing(data_dir, now, sleep=time.sleep):
@@ -366,8 +367,9 @@ def playing(data_dir, now, sleep=time.sleep):
 
 def most_an_hour(data_dir, now):
     """How many requests the last hour may hold before this job waits. The gate stops every job at gate.HOURLY; this one leaves
-    room for the statistics (tftcoach.collect, backend/jobs/global_stats.py) until both have ended today."""
-    return gate.HOURLY - _statistics(data_dir, now)
+    half of what an hour really holds to the statistics (tftcoach.collect, backend/jobs/global_stats.py) until both have ended
+    today."""
+    return gate.AN_HOUR // 2 if _statistics(data_dir, now) else gate.HOURLY
 
 
 def _statistics(data_dir, now):

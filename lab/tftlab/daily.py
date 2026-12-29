@@ -8,7 +8,7 @@ Nothing is downloaded without a `go`: a person read MetaTFT's terms and wrote do
 from 1 January on, and after every stop by MetaTFT (401, 403, 451, or "too many requests").
 There are two goes (tftcoach/gate.py): `--for challenger` for this download, the list and the statistics, and `--for ranks`
 for the rank download only (ranks.py). Neither opens the other's door. A stop closes both.
-At 250 requests an hour a run can take hours. If a game, a stop or a full day cut it short, it goes on later the same day.
+At one request a minute a run can take six hours and more. If a game, a stop or a full day cut it short, it goes on later the same day.
 From 6 January on it may still ask for games of the last count's list (samespot.last_list) that ended before its
 deadline, 5 January 13:00 UTC. That list is made once and never grows.
 `--alive` is the file daily.vbs keeps writing to. It deletes the file when a game starts; the download then stops.
@@ -32,7 +32,7 @@ END = gate.END                 # 10 January: nothing after this moment
 EVENING = 18                   # hour, UTC: from here on, do not wait for today's list of games any more
 LISTED = ("complete", "200-game cap")   # a list cut at its limit is a list too: what it left out comes with the next one
 WANT = 50                      # requests that must have room before a download starts
-DONE = ("complete", "failures in a row", "offline", "only a part was asked for")   # ends of a run after which it waits for the next list
+DONE = day.DONE                # ends of a run after which it waits for the next list
 SILENT = 20                    # seconds without a sign from daily.vbs before the download stops
 DAY = 86400
 

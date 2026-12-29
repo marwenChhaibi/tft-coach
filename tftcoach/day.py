@@ -1,7 +1,8 @@
 """When MetaTFT's list and statistics may be asked for: each once per UTC day, and in one order.
 
 The list of recorded games comes first, then the recordings (lab/tftlab/daily.py), then the statistics
-(collect's rank files and backend/jobs/global_stats.py). So if a day is cut short, it is the statistics
+(collect's rank files and backend/jobs/global_stats.py), each once the one before has ended: they have one request a
+minute, so side by side they would only hold each other up. So if a day is cut short, it is the statistics
 that go without, and they are taken the next day. Nothing is asked here: the answers come from the lasting
 record. Whether MetaTFT may be asked at all is gate.py's to say.
 
@@ -16,6 +17,7 @@ from . import challengers
 
 DAY = 86400
 EVENING = 20         # hour, UTC: from here on the statistics no longer wait for the list and the recordings
+DONE = ("complete", "failures in a row", "offline", "only a part was asked for")   # ends of the recordings after which the day has no more
 AGAIN = 3600         # seconds before a list that got no answer at all is tried again
 
 
@@ -65,7 +67,7 @@ def no_statistics(data_dir, now):
     late = now % DAY >= EVENING * 3600
     if not listed(events, now) and (last_count(now) or not late):
         return "today's list of games comes first"
-    if not late and not any(e["job"] == "fights" and e["what"] == "start" and e["run"] // DAY == now // DAY
-                            for e in events):
+    runs = [e for e in events if e["job"] == "fights" and e["what"] in ("start", "finish") and e["run"] // DAY == now // DAY]
+    if not late and not (runs and runs[-1]["what"] == "finish" and runs[-1]["why"] in DONE):    # at work, or cut short: it goes on later
         return "today's recordings come first"
     return ""

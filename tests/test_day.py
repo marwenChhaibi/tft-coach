@@ -32,7 +32,7 @@ class DayTest(unittest.TestCase):
         self.now, self.asked, self.answer = utc(2026, 12, 29), [], leaderboard
         self.go()
 
-        def through(data_dir, job, now=None):
+        def through(data_dir, job, now=None, **kw):
             def get(url, sleep=None):
                 self.asked.append(("list", self.now))
                 return self.answer(url)
@@ -69,6 +69,7 @@ class DayTest(unittest.TestCase):
         if day.listed(events, self.now) and not any(e["job"] == "fights" and e["run"] // day.DAY == today for e in events):
             self.asked.append(("recordings", self.now))
             self.event("fights", "start")
+            self.event("fights", "finish", why="complete")
 
     def jobs(self, start, hours):
         """Every tick from start on: which job asked, at what hour, in order and each written once."""
@@ -126,8 +127,23 @@ class DayTest(unittest.TestCase):
         self.assertIn("recordings", day.no_statistics(self.d, self.now + 60))
         self.assertEqual(day.no_statistics(self.d, self.now + day.EVENING * HOUR), "")
         self.event("fights", "start")
+        self.assertIn("recordings", day.no_statistics(self.d, self.now + 60), "they are at work")
+        self.event("fights", "finish", why="stopped for a game")
+        self.assertIn("recordings", day.no_statistics(self.d, self.now + 60), "cut short: they go on later today")
+        self.assertEqual(day.no_statistics(self.d, self.now + day.EVENING * HOUR), "")
+        self.event("fights", "start")
+        self.event("fights", "finish", why="complete")
         self.assertEqual(day.no_statistics(self.d, self.now + 60), "")
         self.assertIn("list", day.no_statistics(self.d, self.now + 24 * HOUR), "yesterday's do not count")
+
+    def test_a_second_copy_does_not_ask_but_does_the_rest(self):
+        self.list_()
+        self.event("fights", "finish", why="complete")
+        with gate.alone(self.d, "collect"):
+            collect.run(self.d, now=self.now, sleep=lambda s: None, log=lambda m: None, get_tactics=lambda *a, **k: None)
+            self.assertEqual(self.asked, [])
+        collect.run(self.d, now=self.now, sleep=lambda s: None, log=lambda m: None, get_tactics=lambda *a, **k: None)
+        self.assertTrue(self.asked)
 
     def test_the_list_does_not_start_without_room_for_all_of_it(self):
         """Cut in the middle it would cost the same requests again."""

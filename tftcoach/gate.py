@@ -17,7 +17,10 @@ Other sites pass straight through and are not logged.
 
 The brake, for all jobs together, is data/requests/pace.json: when the last requests were sent. At most LIMIT requests
 in any WINDOW seconds, never two within GAP seconds, at most HOURLY in any HOUR and at most DAILY in any DAY. These are
-ceilings, not a target, and we don't raise them to find out where the site's own limit lies.
+ceilings, not a target, and we don't raise them to find out where the site's own limit lies. Since 29 December GAP is a
+minute, so it is GAP that holds everybody back (AN_HOUR, A_DAY); the hour and the day stay as a second stop.
+A list of games now takes five hours, so a game can start in the middle of a job. The recordings and the ranks then end
+(`halt`) and go on later; the list and the statistics can't go on later, so they wait at the door (`quiet`).
 A job takes its place there, under a lock, before it sends, so two jobs at once can't pass a limit. When there is no place
 the job waits, but not for a full day: that closes the door until there is room. For the hour and the day the request logs
 are counted too, and the higher count holds: so a restart, a lost pace file or a program with an older gate can't hide
@@ -46,19 +49,50 @@ NEW_YEAR = 1798761600.0        # 1 January 2027, 00:00 UTC
 REREAD = NEW_YEAR - 86400      # from 1 January on, the terms must have been read after this
 END = NEW_YEAR + 9 * 86400     # 10 January 2027: nothing after this moment
 LIMIT, WINDOW = 100, 60.0      # at most this many requests in any so many seconds, all jobs together
-GAP = 4.0                      # seconds between the starts of two requests, so never more than 15 a minute
+GAP = 60.0                     # seconds between the starts of two requests, all jobs together: one a minute
 # Twice within ten hours the site said "too many requests, come back in an hour": on 28 December after 1,423 in an hour, and
 # on the 29th at 00:13 UTC after only 345 in an hour, but 2,821 in six hours and 6,171 in a day. So the day counts too.
 HOURLY, HOUR = 250, 3600.0     # at most this many in any hour
 DAILY, DAY = 2000, 86400.0     # and in any 24 hours
 STEP = 30                      # seconds: a longer wait looks in between whether a game started or the door was closed
-MAX_GAP = 32.0                 # the longest gap that "too many requests" leads to
+MAX_GAP = 8 * GAP              # the longest gap that "too many requests" leads to: never shorter than the usual one
 SLOW_S = 86400                 # seconds that a longer gap lasts after the last "too many requests"
 RETRY_WAIT = 60                # seconds to stay away when the site does not say how long
 MAX_WAIT = 120                 # asked to stay away longer than this: the door is closed instead of waiting
+AN_HOUR, A_DAY = int(min(HOURLY, HOUR / GAP)), int(min(DAILY, DAY / GAP))    # what really fits, at one every GAP seconds
+FRESH = 30                     # seconds for which game-look.vbs's word counts; it writes every 10
+LOOK = 10                      # seconds between two looks while a game is open
+PAUSED = 12 * 3600             # a job that had to wait this long for the end of a game gives up
 FREE = 100e9                   # bytes that must stay free on the disk
 REFUSED = (401, 403, 451)      # the site says no
 GAME = re.compile(r"/([0-9a-f]{8}-[0-9a-f-]{27})\.json$")
+
+
+def game_open(data_dir, now):
+    """Why to keep quiet for the player of this PC, or "". Only a fresh "no" of scripts/game-look.vbs means free."""
+    p = Path(data_dir) / "game-look"
+    try:
+        word, age = p.read_text(encoding="utf-8").strip(), now - p.stat().st_mtime
+    except OSError:
+        word, age = "", 0
+    if age > FRESH or word not in ("yes", "no"):
+        return "no fresh look for a running game"
+    return "game open" if word == "yes" else ""
+
+
+@contextlib.contextmanager
+def alone(data_dir, job):
+    """Whether this is the only copy of a job at work. A job outlives the tick that started it, so a later tick may start it
+    again. The lock belongs to the process: it is free as soon as its container is gone, the file means nothing."""
+    p = Path(data_dir) / "requests" / f"{job}.lock"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
 
 
 class Closed(Exception):
@@ -311,10 +345,11 @@ def _kind(url):
 class Gate:
     """`open` takes the place of urllib.request.urlopen."""
 
-    def __init__(self, data_dir, job, now=time.time, sleep=None, halt=lambda: ""):
+    def __init__(self, data_dir, job, now=time.time, sleep=None, halt=lambda: "", quiet=False, beat=lambda why: None):
         self.data_dir, self.job, self.now = Path(data_dir), job, now
         self.sleep = sleep or (lambda s: time.sleep(s))
         self.halt = halt                         # says why the job must end (a game started); asked after a wait
+        self.quiet, self.beat = quiet, beat      # wait while a game is open instead of ending; called at each look meanwhile
         self.uncounted = False                   # a request was sent that could not be written down
 
     def open(self, req, timeout=60):
@@ -341,6 +376,7 @@ class Gate:
     def _take_place(self):
         """Wait for a free place and write it down before the request is sent."""
         while True:
+            self._wait_out()
             try:
                 with _locked(self.data_dir):
                     now = self.now()
@@ -359,6 +395,17 @@ class Gate:
             if why := closed(self.data_dir, self.now(), self.job) or self.halt():
                 raise Closed(f"MetaTFT is not asked: {why}")
             self._can_log()                      # it may be another day by now
+
+    def _wait_out(self):
+        """Ask nothing while a game is open."""
+        since = self.now()
+        while self.quiet and (why := game_open(self.data_dir, self.now())):
+            if self.now() - since >= PAUSED:
+                raise Closed(f"MetaTFT is not asked: {why}, for {PAUSED / 3600:.0f} hours")
+            self.beat(why)
+            self.sleep(LOOK)
+            if shut := closed(self.data_dir, self.now(), self.job):
+                raise Closed(f"MetaTFT is not asked: {shut}")
 
     def _answered(self, code, headers):
         """What this answer says about the speed, for every job."""

@@ -45,7 +45,8 @@ RETRY_WAIT = 60      # seconds to wait then, when the site does not say
 LEAST_WAIT = 3       # and never less than this
 MAX_WAIT = 120       # a longer "come back in" ends the run instead of waiting
 LIMITED_RETRY_H = 1  # a run stopped by the rate limit is tried again after this long
-RUNNING_H = 2        # a run that started less than this long ago and has not finished is still running
+RUNNING_H = 2        # a run whose last sign of life is younger than this and that has not finished is still running
+SIGN = 600           # seconds between two signs of life while it waits for the end of a game
 BIG_ROLL = 5         # rolls in one round that count as a roll-down (10 gold)
 MIN_N = 15           # games needed at a round before it is compared
 MIN_COMP_MINE = 3    # your games on a carry before that carry gets its own comparison
@@ -79,9 +80,9 @@ def _get(url, sleep=time.sleep, urlopen=None):
             sleep(wait)
 
 
-def through(data_dir, job, now=time.time, halt=lambda: ""):
+def through(data_dir, job, now=time.time, halt=lambda: "", **kw):
     """The `get` of a job: _get, through the gate. `halt` says why the job must end, asked after a wait at the gate."""
-    door = gate.Gate(data_dir, job, now, halt=halt)
+    door = gate.Gate(data_dir, job, now, halt=halt, **kw)
     return lambda url, sleep=time.sleep: _get(url, sleep, door.open)
 
 
@@ -336,7 +337,14 @@ def fill(data_dir, now=None, log=print):
 
 def refresh(data_dir, now=None, get=None, log=print, top=TOP, per_player=PER_PLAYER, max_age_h=MAX_AGE_H, pause=PAUSE):
     """List the recorded games of top-ladder players. Never raises: a failure keeps the cache."""
-    now = time.time() if now is None else now
+    with gate.alone(data_dir, "games") as first:     # also right after the PC slept, when the last sign of life looks old
+        if not first:
+            log("another challenger download is running; skipped")
+            return load(data_dir)
+        return _refresh(data_dir, time.time() if now is None else now, get, log, top, per_player, max_age_h, pause)
+
+
+def _refresh(data_dir, now, get, log, top, per_player, max_age_h, pause):
     store = load(data_dir)
     meta = store.get("_meta") or {}
     if now - meta.get("fetched_at", 0) < max_age_h * 3600:
@@ -352,10 +360,26 @@ def refresh(data_dir, now=None, get=None, log=print, top=TOP, per_player=PER_PLA
         if shut := gate.closed(data_dir, now, "games") or gate.no_room(data_dir, now, top + top // 100):   # players and pages
             log(f"challenger games: MetaTFT is not asked, {shut}")
             return store
-        get = through(data_dir, "games")
+        get = through(data_dir, "games", quiet=True, beat=lambda why: waiting_for(why))
     games, waiting, skip = store.get("games") or {}, store.get("waiting") or {}, set(store.get("skip") or [])
-    meta = dict(meta, running=now)           # the auto-refresh ticks every 5 min; a first run is longer
-    _save(data_dir, {"_meta": meta, "games": games, "waiting": waiting, "skip": sorted(skip)})
+    begun = signed = time.time()
+
+    def keep():
+        """Save what is known so far, with a sign of life: the auto-refresh ticks every 5 minutes, a list takes hours."""
+        nonlocal signed
+        signed = time.time()
+        meta["running"] = now + signed - begun
+        _save(data_dir, {"_meta": meta, "games": games, "waiting": waiting, "skip": sorted(skip)})
+
+    def waiting_for(why):
+        nonlocal told
+        if why != told:
+            log(f"challenger games: waiting, {why}")
+            told = why
+        if time.time() - signed >= SIGN:
+            keep()
+    meta, told = dict(meta), ""
+    keep()
     rec = Record(data_dir, "games", now, log)
     for uid, g in games.items():
         if uid not in rec.got:               # downloaded before the record existed
@@ -422,7 +446,7 @@ def refresh(data_dir, now=None, get=None, log=print, top=TOP, per_player=PER_PLA
                 rec.game(uid, a["match_data_url"], a["created_timestamp"] / 1000)
                 if uid not in games:         # its file is the lab's to fetch; fill() reads it here
                     waiting[uid] = [a["created_timestamp"] / 1000, p.get("rating")]
-            _save(data_dir, {"_meta": meta, "games": games, "waiting": waiting, "skip": sorted(skip)})
+            keep()
     except RateLimited as exc:
         limited = max(LIMITED_RETRY_H * 3600, exc.wait)
     # failed player pages may hide games nobody knows of: up to 1 in 20 is let through

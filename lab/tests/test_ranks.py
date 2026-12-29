@@ -266,13 +266,13 @@ class Slow(Base):
         self.assertEqual(gate.hour_wait(self.d, now, 2), 1600)
 
     def test_it_leaves_room_until_the_statistics_of_the_day_are_here(self):
-        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.HOURLY - ranks.STATISTICS)
+        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.AN_HOUR // 2)
         self.sent(self.t - 1200, job="global")
-        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.HOURLY - ranks.STATISTICS)
+        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.AN_HOUR // 2)
         self.sent(self.t - 500, job="collect")
-        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.HOURLY - ranks.STATISTICS, "it may still be at work")
+        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.AN_HOUR // 2, "it may still be at work")
         self.assertEqual(ranks.most_an_hour(self.d, self.t + 300), gate.HOURLY)
-        self.assertEqual(ranks.most_an_hour(self.d, self.t + DAY), gate.HOURLY - ranks.STATISTICS, "each day again")
+        self.assertEqual(ranks.most_an_hour(self.d, self.t + DAY), gate.AN_HOUR // 2, "each day again")
 
     def test_the_run_waits_and_then_goes_on(self):
         self.sent(*[self.t - 1800] * gate.HOURLY)
@@ -302,12 +302,14 @@ class Slow(Base):
         self.run_()
         self.assertEqual(self.asked, [])
 
+    AHEAD = 750                    # of the 900 of tomorrow's Challenger day, those asked before this time tomorrow, one a minute
+
     def test_it_gets_what_the_day_leaves(self):
         """Without any request so far: all but the statistics of today, and what the next list and its games need."""
-        left = gate.DAILY - ranks.CHALLENGER - ranks.STATISTICS
+        left = gate.DAILY - self.AHEAD - ranks.STATISTICS
         self.assertEqual(ranks.room(self.d, self.t), left)
         self.sent(*[self.t - 7200] * 500)
-        left -= 500
+        left = gate.DAILY - (self.AHEAD - 150) - ranks.STATISTICS - 500  # those of two hours ago leave the 24 hours sooner
         self.assertEqual(ranks.room(self.d, self.t), left)
         self.sent(*[self.t - 13 * 3600] * 1100)                          # late yesterday: gone when the next list starts,
         left = gate.DAILY - 1600 - ranks.STATISTICS                      # but they still fill the last 24 hours
@@ -320,19 +322,19 @@ class Slow(Base):
         """However the ranks spend their room, list and recordings of the next day never wait for the 24 hours."""
         t, sent = utc(2026, 12, 29), []
         for d in range(3):
-            for k in range(ranks.CHALLENGER):                            # 250 an hour, as the gate lets them through
-                sent.append(t + d * DAY + k // gate.HOURLY * 3600 + k % gate.HOURLY * 4)
-            for m in range(4 * 60, 23 * 60, 10):
+            for k in range(ranks.CHALLENGER):                            # one a minute, as the gate lets them through
+                sent.append(t + d * DAY + k * gate.GAP)
+            for m in range(ranks.CHALLENGER, 23 * 60, 10):
                 now = t + d * DAY + m * 60
                 with mock.patch.object(gate, "counts", lambda *a, now=now: ([x for x in sent if now - DAY < x <= now], [])), \
                         mock.patch.object(ranks, "_statistics", lambda *a: 0):
-                    sent += [now] * max(0, min(40, ranks.room(self.d, now)))
+                    sent += [now] * max(0, min(10, ranks.room(self.d, now)))
         sent.sort()
         self.assertLessEqual(max(sum(x - DAY < y <= x for y in sent) for x in sent[::7]), gate.DAILY)
-        self.assertGreater(len(sent), 3 * 1500)
+        self.assertEqual(len(sent), 3 * 23 * gate.AN_HOUR, "the ranks get every minute until 23:00 UTC")
 
     def test_a_day_without_room_starts_nothing_and_ends_the_run_without_a_failure(self):
-        full = gate.DAILY - ranks.CHALLENGER - ranks.STATISTICS
+        full = gate.DAILY - (self.AHEAD - 150) - ranks.STATISTICS
         self.sent(*[self.t - 7200] * (full - ranks.START + 1))
         self.run_()
         self.assertEqual(self.asked, [])
@@ -1076,12 +1078,14 @@ class Again(Base):
         self.assertIn("not noted for", " | ".join(ranks.say(c)))
 
     def test_requests_left_until_9_january(self):
-        with mock.patch.object(ranks, "room", lambda *a: 700):
-            self.assertEqual(ranks.left(self.d, utc(2027, 1, 7, 12)), 700 + 2 * (gate.DAILY - ranks.CHALLENGER))
-            self.assertEqual(ranks.left(self.d, utc(2027, 1, 9, 22)), gate.HOURLY)
+        with mock.patch.object(ranks, "room", lambda *a: 300):
+            self.assertEqual(ranks.left(self.d, utc(2027, 1, 7, 12)), 300 + 2 * (23 * 60 - ranks.CHALLENGER))
+            self.assertEqual(ranks.left(self.d, utc(2027, 1, 9, 22)), 0, "the statistics still need that hour")
+            with mock.patch.object(ranks, "_statistics", lambda *a: 0):
+                self.assertEqual(ranks.left(self.d, utc(2027, 1, 9, 22)), gate.AN_HOUR)
         late = lambda d, t: 900 if t > utc(2027, 1, 7, 22) else 0    # full now, but yesterday's requests leave the 24 hours until the evening
         with mock.patch.object(ranks, "room", late):
-            self.assertEqual(ranks.left(self.d, utc(2027, 1, 7, 12)), 900 + 2 * (gate.DAILY - ranks.CHALLENGER))
+            self.assertEqual(ranks.left(self.d, utc(2027, 1, 7, 12)), 660 - 130 + 2 * (23 * 60 - ranks.CHALLENGER))
 
     def test_a_player_of_the_challenger_store_is_not_asked(self):
         self.run_()

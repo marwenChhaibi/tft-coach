@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 import urllib.error
+from unittest import mock
 
 from tftcoach import challengers, gate
 
@@ -133,8 +134,44 @@ class SpacingTest(unittest.TestCase):
             challengers.refresh(d, now=NOW, get=site, log=lambda m: None, pause=0, top=100)
             self.assertTrue(seen and all(seen))
             self.assertFalse(challengers.running(d, NOW + 1700))
+            with mock.patch.object(challengers.time, "time", lambda c=iter(range(0, 10 ** 9, 5000)): next(c)):
+                seen.clear()                                                  # a list of many hours gives signs of life
+                challengers.refresh(d, now=NOW + 2 * 86400, get=lambda url: (seen.append((challengers.load(d)["_meta"])["running"]), FakeSite()(url))[1],
+                                    log=lambda m: None, pause=0, top=100)
+            self.assertGreater(seen[-1], seen[0])
+            self.assertFalse(challengers.running(d, NOW + 2 * 86400))
             challengers._save(d, {"_meta": {"running": NOW}, "games": {}})      # a crash: not forever
             self.assertFalse(challengers.running(d, NOW + challengers.RUNNING_H * 3600))
+
+
+    def test_only_one_list_at_a_time(self):
+        with tempfile.TemporaryDirectory() as d, challengers.gate.alone(d, "games"):
+            asked, end = [], []
+            challengers.refresh(d, now=NOW, get=asked.append, log=end.append, pause=0)
+            self.assertEqual((asked, end), ([], ["another challenger download is running; skipped"]))
+
+    def test_a_list_that_waits_for_the_end_of_a_game_still_counts_as_running(self):
+        with tempfile.TemporaryDirectory() as d:
+            tick, seen, said, kws = [0.0], [], [], {}
+
+            def through(data_dir, job, **kw):
+                kws.update(kw)
+
+                def get(url, sleep=None):
+                    if "leaderboard" not in url and not seen:
+                        for _ in range(3600):                    # ten hours
+                            tick[0] += 10
+                            kw["beat"]("game open")
+                            seen.append(challengers.running(d, NOW + tick[0]))
+                    return FakeSite()(url)
+                return get
+            with mock.patch.object(challengers, "through", through), mock.patch.object(challengers.time, "time", lambda: NOW + tick[0]), \
+                    mock.patch.object(challengers.gate, "closed", lambda *a: ""):
+                challengers.refresh(d, now=NOW, log=said.append, pause=0, top=100)
+            self.assertTrue(kws["quiet"])
+            self.assertTrue(len(seen) == 3600 and all(seen))
+            self.assertEqual(sum("game open" in x for x in said), 1)
+            self.assertTrue(challengers.load(d)["games"] or challengers.load(d)["waiting"])
 
 
 class RefreshTest(unittest.TestCase):

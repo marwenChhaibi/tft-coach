@@ -178,12 +178,85 @@ class GateTest(unittest.TestCase):
                 out.write(json.dumps({"t": t, "job": job, "kind": "game", "id": None, "code": 200}) + "\n")
 
     def test_the_limits_of_29_december(self):
-        self.assertEqual((gate.DAILY, gate.DAY, gate.HOURLY, gate.HOUR, gate.GAP), (2000, 86400, 250, 3600, 4))
+        self.assertEqual((gate.DAILY, gate.DAY, gate.HOURLY, gate.HOUR, gate.GAP), (2000, 86400, 250, 3600, 60))
+        self.assertEqual((gate.AN_HOUR, gate.A_DAY), (60, 1440), "what one request a minute really comes to")
+
+    def test_one_request_a_minute_for_all_jobs_together(self):
+        go(self.d)
+        for k in range(1500):
+            self.ask(FILE, job=("games", "fights", "collect", "global", "ranks")[k % 5])
+        t = self.pace()["starts"]
+        self.assertGreaterEqual(min(b - a for a, b in zip(t, t[1:])), 60)
+        self.assertLessEqual(max(sum(x - 3600 < y <= x for y in t) for x in t[::50]), 60)
+        self.assertLessEqual(max(sum(x - 86400 < y <= x for y in t) for x in t[::50]), 1440)
+
+    def test_a_refusal_never_makes_it_faster(self):
+        """Also when the pace file still holds a gap from before one request a minute."""
+        for before in (0.0, 4.0, 32.0, 60.0, 120.0, gate.MAX_GAP):
+            with self.subTest(before=before):
+                go(self.d, self.now)
+                self.ask(FILE)
+                gate._keep(self.d, dict(gate._pace(self.d, self.now), gap=before, slowed=self.now), self.now)
+                with self.assertRaises(Exception):
+                    self.ask(FILE, error(429))
+                self.assertGreater(self.pace()["gap"], 60)
+                self.assertGreaterEqual(self.pace()["gap"], before)
+                self.now += 1
+                go(self.d, self.now)
+                self.ask(FILE)
+                a, b = self.pace()["starts"][-2:]
+                self.assertGreater(b - a, 60)
+                gate.pace_file(self.d).unlink()
+                self.now += 90000
+
+    def look(self, word, age=0):
+        p = self.d / "game-look"
+        p.write_text(word)
+        os.utime(p, (self.now - age,) * 2)
+
+    def test_a_job_that_waits_out_games_asks_nothing_while_one_is_open(self):
+        go(self.d)
+        self.look("no")
+        beats, words = [], ["yes"] * 30 + ["unknown", ""]
+
+        def sleep(s):
+            self.now += s
+            self.look(words.pop(0) if words else "no")
+        door = gate.Gate(self.d, "games", lambda: self.now, sleep, quiet=True, beat=lambda why: beats.append(why))
+        with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(b"{}")):
+            door.open(FILE)
+            first = self.now
+            door.open(FILE)                      # the game starts while it waits for its minute
+        self.assertGreater(self.now - first, 300)
+        self.assertEqual(words, [])
+        self.assertGreaterEqual(len(beats), 30)
+        self.assertEqual(self.pace()["starts"][-1], self.now, "it looks right before it asks")
+
+    def test_only_a_fresh_no_means_no_game(self):
+        self.assertTrue(gate.game_open(self.d, self.now))
+        for word, age, free in (("no", 0, 1), ("no", 29, 1), ("no", 40, 0), ("yes", 0, 0), ("yes", 40, 0), ("unknown", 0, 0), ("", 0, 0)):
+            self.look(word, age)
+            self.assertEqual(gate.game_open(self.d, self.now) == "", bool(free), (word, age))
+
+    def test_a_pause_without_end_closes_the_door(self):
+        go(self.d)
+        door = gate.Gate(self.d, "games", lambda: self.now, self.sleep, quiet=True)
+        with mock.patch("urllib.request.urlopen") as sent, self.assertRaises(gate.Closed):
+            door.open(FILE)
+        self.assertEqual(sent.call_count, 0)
+        self.assertGreaterEqual(self.now - NOW, gate.PAUSED)
+
+    def test_one_copy_of_a_job_at_a_time(self):
+        with gate.alone(self.d, "global") as first, gate.alone(self.d, "global") as second, gate.alone(self.d, "collect") as other:
+            self.assertEqual((first, second, other), (True, False, True))
+        with gate.alone(self.d, "global") as again:
+            self.assertTrue(again)
 
     def test_never_more_than_250_in_any_hour_also_around_midnight(self):
         go(self.d)
         self.now = (NOW // 86400 + 1) * 86400 - 300
-        sent = self.starts(600, took=0.1)
+        with mock.patch.object(gate, "GAP", 4.0):                         # at the usual gap the hour never fills up
+            sent = self.starts(600, took=0.1)
         self.assertEqual((len(sent), len(self.lines())), (600, 600), "a full hour waits, it does not end the run")
         self.assertEqual(self.hour(sent), 250)
 
@@ -271,7 +344,8 @@ class GateTest(unittest.TestCase):
 
     def test_the_hour_counts_all_jobs_together(self):
         go(self.d)
-        sent = self.starts(150, job="ranks") + self.starts(150, job="games")
+        with mock.patch.object(gate, "GAP", 4.0):
+            sent = self.starts(150, job="ranks") + self.starts(150, job="games")
         self.assertEqual(self.hour(sent), 250)
 
     def test_requests_from_before_a_restart_still_count(self):
@@ -313,7 +387,7 @@ class GateTest(unittest.TestCase):
 
     def test_a_long_wait_looks_for_a_game_and_the_door_in_between(self):
         go(self.d)
-        self.starts(250)
+        self.logged([self.now - 10] * 250)
         for halt, door in ((lambda: "game open" if len(slept) > 2 else "", False), (lambda: "", True)):
             slept = []
 
@@ -332,7 +406,8 @@ class GateTest(unittest.TestCase):
 
     def test_a_job_can_ask_whether_the_hour_has_room_for_it(self):
         go(self.d)
-        self.starts(210)
+        with mock.patch.object(gate, "GAP", 4.0):
+            self.starts(210)
         self.assertEqual(gate.no_room(self.d, self.now, 40), "")
         self.assertIn("hour has no room", gate.no_room(self.d, self.now, 41))
         self.assertEqual(gate.no_room(self.d, self.now + 3600, 250), "")
@@ -376,11 +451,11 @@ for _ in range(int(sys.argv[3])):
         self.assertEqual((len(sent), len(self.lines())), (20, 20))
         self.assertLessEqual(max(sum(t <= x < t + 3.8 for x in sent) for t in sent), 8)
 
-    def test_at_least_4_seconds_between_two_requests_of_any_jobs(self):
+    def test_at_least_a_minute_between_two_requests_of_any_jobs(self):
         go(self.d)
         sent = self.starts(30, took=0.3) + self.starts(30, job="ranks", took=0.3)
-        self.assertGreaterEqual(min(b - a for a, b in zip(sent, sent[1:])), 4 - 1e-6)
-        self.assertEqual(self.most(sent), 15)
+        self.assertGreaterEqual(min(b - a for a, b in zip(sent, sent[1:])), 60 - 1e-6)
+        self.assertEqual(self.most(sent), 1)
 
     def test_the_place_is_taken_before_the_request_is_sent(self):
         go(self.d)
@@ -444,8 +519,8 @@ for _ in range(10):
 
     def test_a_slow_site_gets_as_much_rest_as_it_took(self):
         go(self.d)
-        sent = self.starts(3, took=5.0)
-        self.assertEqual([b - a for a, b in zip(sent, sent[1:])], [10.0, 10.0])
+        sent = self.starts(3, took=45.0)
+        self.assertEqual([b - a for a, b in zip(sent, sent[1:])], [90.0, 90.0])
 
     def test_the_door_is_looked_at_again_after_a_wait(self):
         go(self.d)

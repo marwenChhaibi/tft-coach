@@ -209,6 +209,32 @@ class May(Base):
         self.assertIsNone(self.run_())
         self.assertEqual(self.asked, [])
 
+    def refusals(self, *codes, day=0, job="fights"):
+        f = gate.log_file(self.d, self.t - day * DAY)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, "a", encoding="utf-8") as out:
+            for code in codes:
+                out.write(json.dumps({"t": self.t - day * DAY, "job": job, "kind": "game", "id": None, "code": code}) + "\n")
+
+    def test_the_third_too_many_requests_of_any_job_ends_the_ranks_for_good(self):
+        self.refusals(200, 429, day=5, job="ranks")
+        self.refusals(429, None, 500)
+        self.assertEqual(ranks.closed(self.d, self.t), "", "two were there before")
+        self.refusals(429, job="stats")
+        self.assertIn("not enough players", ranks.closed(self.d, self.t))
+        self.t += 60
+        gate.write_go(self.d, "ranks", "a", "b", self.t)
+        self.assertEqual(gate.closed(self.d, self.t, "challengers"), gate.closed(self.d, self.t - 60, "challengers"), "only the ranks")
+        self.assertIsNone(self.run_())
+        self.assertEqual(self.asked, [], "a newer go does not open it")
+
+    def test_one_no_ends_the_ranks_for_good(self):
+        for code in gate.REFUSED:
+            with self.subTest(code):
+                self.refusals(code, day=2)
+                self.assertIn("not enough players", ranks.closed(self.d, self.t))
+                gate.log_file(self.d, self.t - 2 * DAY).unlink()
+
     def test_only_a_fresh_no_means_no_game(self):
         p = self.d / "game-look"
         self.assertTrue(ranks.playing(self.d, self.t, lambda s: None))
@@ -477,6 +503,11 @@ class Run(Base):
         self.assertGreater(len(met), 1)
         self.assertEqual(sorted(per[w] for w in met), [5] + [6] * (len(met) - 1), "one keeps the game, the others need a sixth")
         self.assertEqual({len(v) for v in ranks.usable(self.d)[0].values()}, {5})
+
+    def test_a_pair_whose_list_is_used_up_does_not_block_the_others(self):
+        ranks.PAIRS = ((C, G, 99, 90), (G, M, 12, 3), (M, D, 12, 3))
+        self.run_()
+        self.assertEqual([p["players"] for p in ranks.count(self.d)["pairs"]][1:], [12, 12])
 
     def test_all_three_floors_come_before_any_goal(self):
         ranks.PAIRS = ((C, G, 12, 2), (G, M, 12, 2), (M, D, 12, 2))

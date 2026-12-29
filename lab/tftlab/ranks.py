@@ -18,7 +18,7 @@ What it takes and why is on the page "TFT ranks, what they do differently" (repo
 Only counts are shown here. The games are open to nobody yet: lock.games does not know this store.
 
 Every day the Challenger list and its games come first (closed). It stops when a game starts, and goes on later from what it
-has: no page and no recording is asked for twice. scripts/refresh.vbs starts `run` every 5 minutes: only one runs at a time
+has: no page and no recording is asked for twice. A plain no by MetaTFT, or a third "too many requests", ends it for good (ended). scripts/refresh.vbs starts `run` every 5 minutes: only one runs at a time
 (alone), and none is started again once it is over (over).
 
 The second asking (sections 9 and 13 of the page): if a pair is still under its goal on 5 January after 13:00 UTC, every player
@@ -76,6 +76,7 @@ EARLY = 100                    # players asked: from here on the list is not rea
 LAST_HOUR = 82800              # from 23:00 UTC on: the next hours belong to the Challenger list and its games
 TIMES = 3                      # tries of a page that fails in the second asking
 AGAIN_DAY = UNTIL // 86400     # the day on which the second asking may begin, after UNTIL
+REFUSALS = 3                   # "too many requests" to any job; there were two by 29 December
 REST = 3600                    # seconds without a new start after a run that ended with failures
 FRESH = 30                     # seconds that a look for a running game counts
 
@@ -140,9 +141,20 @@ class Quiet(names.Hasher):
 
 # ---------- may we ask? ----------
 
+def ended(data_dir):
+    """Why MetaTFT's answers end the ranks for good, whatever go comes later, or "": one plain no, or the third "too many
+    requests". Those of every job count, by the logs of all days."""
+    codes = collections.Counter()
+    for f in sorted((Path(data_dir) / "requests").glob("*.jsonl")):
+        codes.update(int(x) for x in re.findall(r'"code": (\d+)', f.read_text(encoding="utf-8", errors="replace")))
+    if any(codes[c] for c in gate.REFUSED) or codes[429] >= REFUSALS:
+        return "MetaTFT refused once too often: the rank download is over for good, not enough players"
+    return ""
+
+
 def closed(data_dir, now):
     """Why no rank download may run now, or ""."""
-    if why := gate.closed(data_dir, now, "ranks"):
+    if why := ended(data_dir) or gate.closed(data_dir, now, "ranks"):
         return why
     try:
         if abs(now - (Path(data_dir) / "lab" / "daily-alive").stat().st_mtime) < DAILY:

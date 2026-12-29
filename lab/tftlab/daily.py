@@ -16,13 +16,14 @@ deadline, 5 January 13:00 UTC. That list is made once and never grows.
 from __future__ import annotations
 
 import argparse
+import json
 import time
 import urllib.error
 from pathlib import Path
 
 from tftcoach import challengers, day, gate
 
-from . import fights, lock, samespot
+from . import fights, lock, ranks, samespot
 from .patches import utc
 
 START = utc(2026, 12, 26)      # the Stage 0 download already ran on the 25th
@@ -158,6 +159,14 @@ def status(data_dir, now):
     return out
 
 
+def give_go(data_dir, job, who, terms, at=None):
+    """Write a go. The one it replaces is kept: ranks._go_that_day must see it."""
+    if old := gate._read(gate.go_file(data_dir, job)):
+        with open(ranks.go_before(data_dir, job), "a", encoding="utf-8") as f:
+            f.write(json.dumps(old) + "\n")
+    gate.write_go(data_dir, job, who, terms, at)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=("go", "run", "status"))
@@ -170,7 +179,7 @@ def main():
     if a.what == "go":
         if not a.for_ or not a.who.strip() or not a.terms.strip():
             ap.error("go needs --for, --who and --terms")
-        gate.write_go(a.data, a.for_, a.who, a.terms)
+        give_go(a.data, a.for_, a.who, a.terms)
     elif a.what == "run":
         run(a.data, Alive(a.alive) if a.alive else lambda: "")
         return

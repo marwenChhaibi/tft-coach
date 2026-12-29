@@ -5,6 +5,7 @@
     ... tftlab.ranks run   [--first 20] [--most N]      (network: whatever is next: first asking, second asking, new players)
     ... tftlab.ranks count                              (counts only)
     ... tftlab.ranks files                              (the same games without names, as the judging script reads them)
+    ... tftlab.ranks reserve --who NAME --why TEXT    (NOUR's yes for 6 January, where the files do not show why the 5th was missed)
 
 What it takes and why is on the page "TFT ranks, what they do differently" (reports, 28 December 2026):
   - A player's rank is the one on MetaTFT's ladder list when the list was read. Nobody of the world's first 300 and nobody
@@ -21,7 +22,7 @@ Every day the Challenger list and its games come first (closed). It stops when a
 has: no page and no recording is asked for twice. A plain no by MetaTFT, or a third "too many requests", ends it for good (ended). scripts/refresh.vbs starts `run` every 5 minutes: only one runs at a time
 (alone), and none is started again once it is over (over).
 
-The second asking (sections 9 and 13 of the page): if a pair is still under its goal on 5 January after 13:00 UTC, every player
+The second asking (sections 9 and 13 of the page): if a pair is still under its goal on 5 January after 13:00 UTC (6 January if that day was missed), every player
 asked before who had a recording but has fewer than USED games that count is asked once more: all ranks in one random order,
 to the end, over several days if need be, and nobody new meanwhile. When it is done, a check by counts alone: if the requests
 left until 9 January cannot bring every pair to its floor, the download ends there. If they can, new players are asked, once
@@ -75,7 +76,7 @@ START = 50                     # requests that must have room before a run start
 EARLY = 100                    # players asked: from here on the list is not read again
 LAST_HOUR = 82800              # from 23:00 UTC on: the next hours belong to the Challenger list and its games
 TIMES = 3                      # tries of a page that fails in the second asking
-AGAIN_DAY = UNTIL // 86400     # the day on which the second asking may begin, after UNTIL
+AGAIN_DAY = UNTIL // 86400     # the day on which the second asking may begin, after UNTIL; the next one is in reserve (_missed)
 REFUSALS = 3                   # "too many requests" to any job; there were two by 29 December
 REST = 3600                    # seconds without a new start after a run that ended with failures
 FRESH = 30                     # seconds that a look for a running game counts
@@ -141,12 +142,20 @@ class Quiet(names.Hasher):
 
 # ---------- may we ask? ----------
 
+def _codes(file):
+    """{answer: how often} of one day's request log."""
+    try:
+        return collections.Counter(int(x) for x in re.findall(r'"code": (\d+)', file.read_text(encoding="utf-8", errors="replace")))
+    except FileNotFoundError:
+        return collections.Counter()
+
+
 def ended(data_dir):
     """Why MetaTFT's answers end the ranks for good, whatever go comes later, or "": one plain no, or the third "too many
     requests". Those of every job count, by the logs of all days."""
     codes = collections.Counter()
     for f in sorted((Path(data_dir) / "requests").glob("*.jsonl")):
-        codes.update(int(x) for x in re.findall(r'"code": (\d+)', f.read_text(encoding="utf-8", errors="replace")))
+        codes.update(_codes(f))
     if any(codes[c] for c in gate.REFUSED) or codes[429] >= REFUSALS:
         return "MetaTFT refused once too often: the rank download is over for good, not enough players"
     return ""
@@ -218,8 +227,8 @@ def over(data_dir, now):
     if any(e["why"] == "complete" or e["why"].startswith(OUT) or e["why"].startswith("nobody left") and (now < UNTIL or e["run"] >= UNTIL)
            for e in ends):
         return "the first asking is over" if now < UNTIL else "the download is over"
-    if now // 86400 > AGAIN_DAY and not _file(data_dir, "again.json").exists():
-        return MISSED
+    if now >= UNTIL and not _file(data_dir, "again.json").exists() and (why := _missed(data_dir, now)):
+        return why
     if ends and now - ends[-1]["t"] < REST and re.search(r"failures in a row|a page failed|err(or|no)|^\w+$", ends[-1]["why"], re.I):
         return f"the last run ended with failures ({ends[-1]['why'][:80]}): an hour of rest"
     return ""
@@ -230,8 +239,82 @@ def _refuted(events):
     return any(e["what"] == "check" and not e["enough"] for e in events)
 
 
+def _missed(data_dir, now):
+    """Why the second asking may not begin any more, or "": its day is 5 January. The 6th is for a day lost to the machine: PC or
+    Docker off, a game open, no room left. A refusal by MetaTFT or a day without a valid go end it. Where the files do not show
+    that the machine was the reason it does not begin either, unless NOUR writes a yes (reserve_yes)."""
+    if now // 86400 <= AGAIN_DAY:
+        return ""
+    if now // 86400 > AGAIN_DAY + 1:
+        return MISSED
+    if not _go_that_day(data_dir):
+        return "no valid go on 5 January: the second asking does not begin"
+    if any(_codes(gate.log_file(data_dir, d * 86400))[c] for d in (AGAIN_DAY, AGAIN_DAY + 1) for c in (429, *gate.REFUSED)):
+        return "MetaTFT refused on or after 5 January: the second asking does not begin"
+    if (why := _not_the_machine(data_dir)) and not _file(data_dir, "reserve-yes.json").exists():
+        return f"5 January was missed, and {why}: the second asking begins only if NOUR writes a yes today"
+    return ""
+
+
+def _go_that_day(data_dir):
+    """Was there a go on 5 January that was still good? Goes that a newer one replaced are in go_before (daily.give_go)."""
+    ats = [g["at"] for g in _lines(go_before(data_dir, "ranks"))]
+    if go := gate._read(gate.go_file(data_dir, "ranks")):
+        ats.append(go["at"])
+    stop = gate._read(gate.stop_file(data_dir)) or {"at": AGAIN_BY}
+    return any(gate.REREAD <= t < AGAIN_BY and not t <= stop["at"] < AGAIN_BY for t in ats)
+
+
+def go_before(data_dir, job):
+    return gate.go_file(data_dir, job).with_name(f"{gate.whose(job)}-go-before.jsonl")
+
+
+def _lines(path):
+    try:
+        return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    except FileNotFoundError:
+        return []
+
+
+def look(data_dir, now, why):
+    """Write down why a try on 5 January, after 13:00 UTC, did not begin the second asking: _not_the_machine reads it on the 6th."""
+    if UNTIL <= now < AGAIN_BY and not _file(data_dir, "again.json").exists():
+        with open(_file(data_dir, "reserve.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": now, "why": why}) + "\n")
+
+
+def reserve_yes(data_dir, who, why, now):
+    """NOUR's written yes for 6 January where the files do not show why the 5th was missed. It opens no other door."""
+    _save(_file(data_dir, "reserve-yes.json"), {"at": now, "who": who, "why": why})
+
+
+def _not_the_machine(data_dir):
+    """What speaks against "the machine was the reason" on 5 January from 13:00 to 23:00 UTC, or ""."""
+    events = [e for e in challengers.read_record(data_dir) if UNTIL <= e["t"] < AGAIN_BY]
+    ends = [e for e in events if e["job"] in ("games", "fights") and e["what"] == "finish"]
+    if ends and ends[-1]["why"] in SITE:
+        return f"the Challenger download ended with \"{ends[-1]['why']}\""
+    looks = _lines(_file(data_dir, "reserve.jsonl"))
+    if odd := [x["why"] for x in looks if not x["why"].startswith(MACHINE + WAITING)]:
+        return f"one try ended with \"{odd[-1]}\""
+    others = [e["t"] for e in events] + [e["t"] for e in _lines(gate.log_file(data_dir, UNTIL)) if UNTIL <= e["t"] < AGAIN_BY]
+    if others and not looks:
+        return "the log does not show why: other jobs worked, this one was silent"
+    times = sorted([UNTIL, AGAIN_BY, *others, *(x["t"] for x in looks)])
+    if any(x["why"].startswith(MACHINE) for x in looks) or max(b - a for a, b in zip(times, times[1:])) >= OFF:
+        return ""
+    return "the log does not show why"
+
+
+AGAIN_BY = AGAIN_DAY * 86400 + LAST_HOUR     # the last moment of 5 January at which it may begin
+OFF = 3600                     # seconds without a sign of any job: the PC or Docker was off (a look comes every 5 minutes)
+OPEN = "the door was open"
+MACHINE = ("game open", FULL, "the last 24 hours are full")
+WAITING = ("today's Challenger list comes first", "the Challenger games of today's list come first", "the daily download is at work",
+           "the Challenger list job is running", "no fresh look for a running game")
+SITE = ("failures in a row", "offline", "empty ladder page", "player pages failed")     # ends of a Challenger job that are not the machine's
 OUT = "the floors are out of reach"
-MISSED = "the second asking did not begin on 5 January, and without it nobody is asked"
+MISSED = "the second asking did not begin on 5 January or the day after, and without it nobody is asked"
 AGAIN_DONE = "the second asking is done"
 
 
@@ -751,8 +834,8 @@ def _phase(data_dir, s, now):
     if s is None:
         return FIRST, [], "nobody was asked before 5 January"
     if not p.exists():
-        if now // 86400 != AGAIN_DAY:
-            return SECOND, [], MISSED
+        if why := _missed(data_dir, now):
+            return SECOND, [], why
         if not (short := s.short()):
             return FIRST, [], ""                 # nothing is missing: the run ends as complete
         _save(p, {"seed": s.seed, "at": now, "short": short, "order": s.qualify()})
@@ -767,11 +850,14 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
     Returns the number of new recordings, or None when it did not start."""
     if why := closed(data_dir, now()) or stop() or (FULL if room(data_dir, now()) < START else ""):
         log(f"ranks: not now, {why}")
+        look(data_dir, now(), why)
         return None
     with alone(data_dir) as free:
         if not free:
             log("ranks: not now, another rank download is running")
+            look(data_dir, now(), "another rank download is running")
             return None
+        look(data_dir, now(), OPEN)
         return _run(data_dir, get, now, sleep, log, first, most, stop)
 
 
@@ -1044,16 +1130,23 @@ def files(data_dir):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=("list", "plan", "run", "count", "files"))
+    ap.add_argument("what", choices=("list", "plan", "run", "count", "files", "reserve"))
     ap.add_argument("--data", default="/data")
     ap.add_argument("--first", type=int)
     ap.add_argument("--most", type=int)
+    ap.add_argument("--who", default="")
+    ap.add_argument("--why", default="")
     a = ap.parse_args()
 
     def stop():
         return playing(a.data, time.time())
     if a.what == "run" and (why := over(a.data, time.time())):
         print(f"ranks: not now, {why}")
+        look(a.data, time.time(), why)
+    elif a.what == "reserve":
+        if not a.who.strip() or not a.why.strip():
+            ap.error("reserve needs --who and --why")
+        reserve_yes(a.data, a.who, a.why, time.time())
     elif a.what == "run":
         run(a.data, first=a.first, most=a.most, stop=stop)
     elif a.what == "list":

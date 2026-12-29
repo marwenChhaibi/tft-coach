@@ -16,7 +16,7 @@ from pathlib import Path
 
 from tests.test_fights import recording, refused
 from tftcoach import challengers, gate
-from tftlab import exam, fights, lock, names, ranks
+from tftlab import daily, exam, fights, lock, names, ranks
 from tftlab.patches import utc
 
 DAY = 86400
@@ -617,17 +617,150 @@ class Again(Base):
     def pages(self):
         return [u.split("/")[-2] for u in self.asked if "lookup" in u]
 
-    def test_only_begun_on_5_january(self):
+    def test_only_begun_on_5_january_or_the_reserve_day(self):
         self.run_()
         self.later(utc(2026, 12, 30, 12))
         self.again()
         self.assertEqual(self.asked, [], "before it nobody is asked a second time")
-        self.later(utc(2027, 1, 6, 12))
+        self.nothing(utc(2027, 1, 7, 2), utc(2027, 1, 5, 9))
+
+    def nothing(self, t, go, word="5 January"):
+        """At t, with this go, the second asking does not begin, and it is over."""
+        self.later(t)
+        gate.write_go(self.d, "ranks", "a", "b", go)
+        self.assertEqual(ranks.closed(self.d, self.t), "", "the door itself is open")
         self.assertIsNone(self.again())
-        self.assertIn("5 January", self.log[-1])
-        self.assertIn("5 January", ranks.over(self.d, self.t))
+        self.assertIn(word, self.log[-1])
+        self.assertIn(word, ranks.over(self.d, self.t))
         self.assertEqual(self.asked, [])
         self.assertFalse((self.d / "ranks" / "again.json").exists())
+
+    def looks(self, *whys, t=utc(2027, 1, 5, 13), every=300):
+        """5 January as this program saw it: from 13:00 to 23:00 UTC, one look every five minutes."""
+        ranks._file(self.d, "reserve.jsonl").unlink(missing_ok=True)
+        n = (ranks.AGAIN_BY - t) // every
+        for k in range(int(n)):
+            ranks.look(self.d, t + k * every, whys[int(k * len(whys) // n)])
+
+    def test_on_6_january_when_the_5th_was_missed(self):
+        self.run_(first=12)
+        self.later(utc(2027, 1, 6, 12))
+        gate.write_go(self.d, "ranks", "a", "b", utc(2027, 1, 5, 9))
+        self.assertEqual(ranks.over(self.d, self.t), "")
+        self.again()
+        self.assertEqual(sorted(self.pages()), sorted(set().union(*self.due().values())))
+        self.assertEqual(ranks.record(self.d)[-1]["why"], "the second asking is done")
+        self.assertTrue(all(r["ended"] < ranks.UNTIL for r in ranks._rows(self.d)), "the last game time stays")
+        self.later(utc(2027, 1, 7, 12))
+        self.run_()
+        self.assertEqual(sum(e["what"] == "check" for e in ranks.record(self.d)), 1, "checked once")
+
+    def test_on_6_january_the_list_and_its_games_come_first(self):
+        self.run_(first=12)
+        self.t = utc(2027, 1, 6, 12)
+        gate.write_go(self.d, "ranks", "a", "b", utc(2027, 1, 5, 9))
+        self.asked = []
+        self.assertIsNone(self.again())
+        self.assertIn("comes first", self.log[-1])
+        self.event(self.t - 60, "games", "finish", why="complete", pages=300)
+        self.assertIsNone(self.again())
+        self.assertIn("come first", self.log[-1])
+        self.assertEqual(self.asked, [])
+
+    def test_not_on_7_january(self):
+        self.run_(first=12)
+        self.nothing(utc(2027, 1, 7, 12), utc(2027, 1, 5, 9))
+
+    def test_not_on_6_january_without_a_go_on_the_5th(self):
+        self.run_(first=12)
+        self.nothing(utc(2027, 1, 6, 12), utc(2027, 1, 6, 1), "no valid go")
+        self.nothing(utc(2027, 1, 6, 12), utc(2027, 1, 6, 1), "no valid go")
+
+    def test_a_new_go_on_6_january_does_not_hide_the_old_one(self):
+        self.run_(first=12)
+        t, old, new = utc(2027, 1, 6, 12), utc(2027, 1, 2, 9), utc(2027, 1, 6, 1)
+        self.later(t)
+        gate.write_go(self.d, "ranks", "a", "b", old)
+        daily.give_go(self.d, "ranks", "a", "b", new)
+        self.assertEqual(gate._read(gate.go_file(self.d, "ranks"))["at"], new)
+        self.assertEqual(ranks.over(self.d, t), "")
+        gate.stop_file(self.d).write_text(json.dumps({"at": utc(2027, 1, 3), "what": "x"}), encoding="utf-8")
+        self.assertIn("no valid go", ranks.over(self.d, t), "a stop had ended the old go")
+
+    def test_a_go_from_before_the_terms_were_reread_is_none(self):
+        self.run_(first=12)
+        self.later(utc(2027, 1, 6, 12))
+        gate.write_go(self.d, "ranks", "a", "b", utc(2026, 12, 30))
+        daily.give_go(self.d, "ranks", "a", "b", utc(2027, 1, 6, 1))
+        self.assertIn("no valid go", ranks.over(self.d, self.t))
+
+    def test_on_6_january_only_when_the_5th_was_lost_to_the_machine(self):
+        self.run_(first=12)
+        t = utc(2027, 1, 5, 15)
+        self.day_done(t - 3600)
+        self.looks("game open")
+        for why in ranks.SITE:
+            with self.subTest(why):
+                self.event(t, "fights", "finish", run=t, why=why)
+                self.nothing(utc(2027, 1, 6, 12), utc(2027, 1, 5, 9))
+        self.event(t, "fights", "finish", run=t, why="stopped for a game")
+        self.assertEqual(ranks.over(self.d, self.t), "")
+
+    def test_what_this_program_saw_on_5_january_decides(self):
+        self.run_(first=12)
+        self.later(utc(2027, 1, 6, 12))
+        gate.write_go(self.d, "ranks", "a", "b", utc(2027, 1, 5, 9))
+        first = "today's Challenger list comes first"
+        for whys, yes in (((first, "game open"), True), ((first, ranks.FULL), True), ((first,), False),
+                          ((first, "the last 24 hours are full until 06 Jan 01:00 UTC"), True),
+                          (("game open", ranks.OPEN), False), (("game open", "today's request log can't be read (OSError)"), False)):
+            with self.subTest(whys):
+                self.looks(*whys)
+                self.assertEqual(ranks.over(self.d, self.t) == "", yes)
+        ranks._file(self.d, "reserve.jsonl").unlink()
+        ranks.look(self.d, utc(2027, 1, 5, 13) + 300, first)
+        self.assertEqual(ranks.over(self.d, self.t), "", "off from 13:05 on")
+
+    def test_silent_while_another_job_worked_is_not_off(self):
+        self.run_(first=12)
+        self.day_done(utc(2027, 1, 5, 15))
+        self.nothing(utc(2027, 1, 6, 12), utc(2027, 1, 5, 9), "does not show")
+
+    def test_a_written_yes_opens_only_an_unknown_day(self):
+        self.run_(first=12)
+        self.day_done(utc(2027, 1, 5, 15))
+        self.later(utc(2027, 1, 6, 12))
+        gate.write_go(self.d, "ranks", "a", "b", utc(2027, 1, 5, 9))
+        self.assertIn("does not show", ranks.over(self.d, self.t))
+        ranks.reserve_yes(self.d, "a", "the lab image was missing", self.t)
+        self.assertEqual(ranks.over(self.d, self.t), "")
+        gate.write_go(self.d, "ranks", "a", "b", utc(2027, 1, 6, 1))
+        self.assertIn("no valid go", ranks.over(self.d, self.t))
+
+    def test_each_try_of_5_january_is_written_down(self):
+        self.run_(first=12)
+        f = ranks._file(self.d, "reserve.jsonl")
+        self.assertFalse(f.exists(), "not before the day")
+        self.t = utc(2027, 1, 5, 14)
+        gate.write_go(self.d, "ranks", "a", "b", self.t - DAY)
+        self.assertIsNone(self.run_())
+        self.assertEqual([json.loads(x)["why"] for x in f.read_text(encoding="utf-8").splitlines()], ["today's Challenger list comes first"])
+        self.later(utc(2027, 1, 5, 15))
+        with mock.patch.object(ranks, "_run", side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.run_()
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8").splitlines()[-1])["why"], ranks.OPEN, "a crash leaves a trace")
+
+    def test_not_on_6_january_after_a_refusal(self):
+        self.run_(first=12)
+        for t in (utc(2027, 1, 5, 14), utc(2027, 1, 6, 3)):
+            with self.subTest(t):
+                f = gate.log_file(self.d, t)
+                before = f.read_text(encoding="utf-8") if f.exists() else ""
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(before + json.dumps({"t": t, "job": "fights", "kind": "game", "id": None, "code": 429}) + "\n", encoding="utf-8")
+                self.nothing(utc(2027, 1, 6, 12), utc(2027, 1, 5, 20))
+                f.write_text(before, encoding="utf-8")
 
     def test_it_does_not_wait_for_the_end_of_the_first_asking(self):
         self.run_(first=12)

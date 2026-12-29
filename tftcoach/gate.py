@@ -18,7 +18,13 @@ Other sites pass straight through and are not logged.
 The brake, for all jobs together, is data/requests/pace.json: when the last requests were sent. At most LIMIT requests
 in any WINDOW seconds, never two within GAP seconds, at most HOURLY in any HOUR and at most DAILY in any DAY. These are
 ceilings, not a target, and we don't raise them to find out where the site's own limit lies. Since 29 December GAP is a
-minute, so it is GAP that holds everybody back (AN_HOUR, A_DAY); the hour and the day stay as a second stop.
+minute, so it is GAP that holds everybody back; the hour and the day stay as a second stop.
+The speed has four steps, 1 to 4 requests a minute (`gap`, `an_hour`, `a_day`), and data/requests/speed.json says which one
+holds; without that file it is the first. Up goes only by command (`tftlab.daily speed`), one step at a time, and only when
+the present step has had a finished run without a refusal. After "too many requests" we go down by ourselves, to the step
+below the one that was sent too fast; that one is blocked and can't be chosen again. The file never forgets it: everything ends
+on 10 January. At the first step "too many requests" stops everything until somebody decides. A plain no (401, 403, 451) is not
+about the speed: the door closes and the step stays.
 A list of games now takes five hours, so a game can start in the middle of a job. The recordings and the ranks then end
 (`halt`) and go on later; the list and the statistics can't go on later, so they wait at the door (`quiet`).
 A job takes its place there, under a lock, before it sends, so two jobs at once can't pass a limit. When there is no place
@@ -49,7 +55,9 @@ NEW_YEAR = 1798761600.0        # 1 January 2027, 00:00 UTC
 REREAD = NEW_YEAR - 86400      # from 1 January on, the terms must have been read after this
 END = NEW_YEAR + 9 * 86400     # 10 January 2027: nothing after this moment
 LIMIT, WINDOW = 100, 60.0      # at most this many requests in any so many seconds, all jobs together
-GAP = 60.0                     # seconds between the starts of two requests, all jobs together: one a minute
+STEPS = (1, 2, 3, 4)           # requests a minute that somebody may choose
+GAP = 60.0                     # seconds between the starts of two requests at the first step, all jobs together
+BEGAN = NEW_YEAR - 2.5 * 86400 # 29 December 2026, 12:00 UTC: the first step begins; faster runs before it prove nothing
 # Twice within ten hours the site said "too many requests, come back in an hour": on 28 December after 1,423 in an hour, and
 # on the 29th at 00:13 UTC after only 345 in an hour, but 2,821 in six hours and 6,171 in a day. So the day counts too.
 HOURLY, HOUR = 250, 3600.0     # at most this many in any hour
@@ -59,7 +67,6 @@ MAX_GAP = 8 * GAP              # the longest gap that "too many requests" leads 
 SLOW_S = 86400                 # seconds that a longer gap lasts after the last "too many requests"
 RETRY_WAIT = 60                # seconds to stay away when the site does not say how long
 MAX_WAIT = 120                 # asked to stay away longer than this: the door is closed instead of waiting
-AN_HOUR, A_DAY = int(min(HOURLY, HOUR / GAP)), int(min(DAILY, DAY / GAP))    # what really fits, at one every GAP seconds
 FRESH = 30                     # seconds for which game-look.vbs's word counts; it writes every 10
 LOOK = 10                      # seconds between two looks while a game is open
 PAUSED = 12 * 3600             # a job that had to wait this long for the end of a game gives up
@@ -113,6 +120,74 @@ def write_go(data_dir, job, who, terms, at=None):
     go_file(data_dir, job).parent.mkdir(parents=True, exist_ok=True)
     go_file(data_dir, job).write_text(json.dumps({"for": whose(job), "at": time.time() if at is None else at, "who": who,
                                                   "terms": terms}), encoding="utf-8")
+
+
+def gap(step):
+    """Seconds between the starts of two requests at this step."""
+    return GAP / step
+
+
+def an_hour(step):
+    """At most this many requests in any HOUR at this step."""
+    return int(min(HOURLY, HOUR * step / GAP))
+
+
+def a_day(step):
+    """And in any DAY. At the first step DAILY stays: it counts the faster requests of the days before, too."""
+    return DAILY if step == STEPS[0] else int(DAY * step / GAP)
+
+
+def speed_file(data_dir):
+    return Path(data_dir) / "requests" / "speed.json"
+
+
+def speed(data_dir):
+    """step; since: when it began; blocked: steps nobody may choose again; halted: when the first step was too fast, or None;
+    history. What can't be understood is taken as the first step with every other one blocked."""
+    try:
+        s = json.loads(speed_file(data_dir).read_text(encoding="utf-8"))
+        if (type(s["step"]) is int and s["step"] in STEPS and isinstance(s["since"], (int, float)) and isinstance(s["blocked"], list)
+                and set(s["blocked"]) <= set(STEPS) and isinstance(s["halted"], (int, float, type(None))) and isinstance(s["history"], list)):
+            return s
+    except FileNotFoundError:
+        return {"step": 1, "since": BEGAN, "blocked": [], "halted": None, "history": []}
+    except (ValueError, TypeError, KeyError):
+        pass
+    return {"step": 1, "since": BEGAN, "blocked": list(STEPS[1:]), "halted": None, "history": []}
+
+
+def _write_speed(data_dir, s):
+    new = speed_file(data_dir).with_name("speed.new")
+    new.write_text(json.dumps(s), encoding="utf-8")
+    os.replace(new, speed_file(data_dir))
+
+
+def _new_step(data_dir, s, step, who, why, now, **more):
+    line = {"at": now, "from": s["step"], "to": step, "who": who, "why": why}
+    _write_speed(data_dir, {**s, "step": step, "since": now, **more, "history": s["history"] + [line]})
+
+
+def set_speed(data_dir, step, who, why, unproven, now=None):
+    """Somebody chooses the step; ValueError says why not. `unproven(since)` says what the present step, which began at `since`,
+    still lacks for the next one, or "". The present step or a lower one can always be chosen; it also ends a halt."""
+    now = time.time() if now is None else now
+    if step not in STEPS:
+        raise ValueError("the speed is 1, 2, 3 or 4 requests a minute")
+    if not who.strip() or not why.strip():
+        raise ValueError("a new speed needs who decided it and why")
+    speed_file(data_dir).parent.mkdir(parents=True, exist_ok=True)
+    with _locked(data_dir):
+        s = speed(data_dir)
+        if step in s["blocked"]:
+            raise ValueError(f"step {step} is blocked: it was too fast for MetaTFT, or the speed file was damaged")
+        if step > s["step"]:
+            if s["halted"] is not None:
+                raise ValueError("one request a minute was too fast; first decide to go on at step 1")
+            if step > s["step"] + 1:
+                raise ValueError(f"only one step at a time: after {s['step']} comes {s['step'] + 1}")
+            if lacks := unproven(s["since"]):
+                raise ValueError(lacks)
+        _new_step(data_dir, s, step, who, why, now, halted=None)
 
 
 def stop_file(data_dir):
@@ -172,7 +247,7 @@ def _pace(data_dir, now):
 
 def _keep(data_dir, pace, now):
     new = pace_file(data_dir).with_name("pace.new")
-    new.write_text(json.dumps({**pace, "starts": pace["starts"][-max(LIMIT, HOURLY, DAILY):], "at": now}), encoding="utf-8")
+    new.write_text(json.dumps({**pace, "starts": pace["starts"][-max(LIMIT, a_day(STEPS[-1])):], "at": now}), encoding="utf-8")
     os.replace(new, pace_file(data_dir))
 
 
@@ -215,7 +290,7 @@ def no_room(data_dir, now, want):
     """Why a job of `want` requests should come back later instead of waiting at the door, or "". The day must have room for
     all of them. A job longer than half an hour's worth may start with that half: the rest waits its turn."""
     try:
-        if _wait(data_dir, now, DAILY - want + 1, DAY) > 0:
+        if _wait(data_dir, now, a_day(speed(data_dir)["step"]) - want + 1, DAY) > 0:
             return f"the last 24 hours have no room for {want} more requests"
         if _wait(data_dir, now, HOURLY - min(want, HOURLY // 2) + 1, HOUR) > 0:
             return f"the last hour has no room for {want} more requests"
@@ -224,14 +299,14 @@ def no_room(data_dir, now, want):
     return ""
 
 
-def _next(pace, logged=()):
-    """The earliest moment for another request."""
+def _next(pace, logged=(), step=1):
+    """The earliest moment for another request at this step."""
     starts, times = pace["starts"], [pace["until"]]
     if starts:
-        times.append(starts[-1] + max(GAP, pace["gap"]))
+        times.append(starts[-1] + max(gap(step), pace["gap"]))
     if len(starts) >= LIMIT:
         times.append(starts[-LIMIT] + WINDOW)
-    times += [_free_at(t, most, span) for t in (starts, logged) for most, span in ((HOURLY, HOUR), (DAILY, DAY))]
+    times += [_free_at(t, most, span) for t in (starts, logged) for most, span in ((an_hour(step), HOUR), (a_day(step), DAY))]
     return max(times)
 
 
@@ -294,7 +369,7 @@ def _brake(data_dir, now):
     if until - now > MAX_WAIT:
         return f"MetaTFT asked us to wait until {time.strftime('%d %b %H:%M', time.gmtime(until))} UTC"
     try:
-        full = _wait(data_dir, now, DAILY, DAY)
+        full = _wait(data_dir, now, a_day(speed(data_dir)["step"]), DAY)
     except OSError as exc:
         return f"the last requests can't be read ({type(exc).__name__})"
     if full > MAX_WAIT:
@@ -316,6 +391,11 @@ def closed(data_dir, now, job):
         stop = _read(stop_file(data_dir))
         if stop is None or stop["at"] >= go["at"]:
             return "MetaTFT stopped the last download; waiting for a new go"
+    try:
+        if speed(data_dir)["halted"] is not None:
+            return "too many requests even at one request a minute; somebody must decide how to go on"
+    except OSError as exc:
+        return f"the speed file can't be read ({type(exc).__name__})"
     return _brake(data_dir, now)
 
 
@@ -363,6 +443,8 @@ class Gate:
         try:
             answer = urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                self._too_fast()
             self._log(url, exc.code, exc.headers)
             if exc.code in REFUSED or exc.code == 429:
                 stop(self.data_dir, f"answer {exc.code} to {self.job}", self.now())
@@ -381,10 +463,11 @@ class Gate:
                 with _locked(self.data_dir):
                     now = self.now()
                     pace = _pace(self.data_dir, now)
-                    wait = _next(pace, _logged(self.data_dir, now)) - now
+                    step = speed(self.data_dir)["step"]
+                    wait = _next(pace, _logged(self.data_dir, now), step) - now
                     if wait <= 0:
                         pace["starts"].append(now)
-                        self.sent = now
+                        self.sent, self.step = now, step
                     _keep(self.data_dir, pace, now)     # also before a wait: a damaged file or a time set back is put right once
                     if wait <= 0:
                         return
@@ -407,6 +490,20 @@ class Gate:
             if shut := closed(self.data_dir, self.now(), self.job):
                 raise Closed(f"MetaTFT is not asked: {shut}")
 
+    def _too_fast(self):
+        """Down to the step below the one this request was sent at, and that one is blocked. Below the first there is none."""
+        try:
+            with _locked(self.data_dir):
+                now, s = self.now(), speed(self.data_dir)
+                why = f"too many requests at step {self.step}, job {self.job}"
+                if self.step == STEPS[0]:
+                    _new_step(self.data_dir, s, self.step, "gate", why, now, halted=now)
+                else:
+                    _new_step(self.data_dir, s, min(s["step"], self.step - 1), "gate", why, now,
+                              blocked=sorted({*s["blocked"], self.step}))
+        except OSError:                          # this door stays closed for the job, and the stop closes it for the others
+            self.uncounted = True
+
     def _answered(self, code, headers):
         """What this answer says about the speed, for every job."""
         with _locked(self.data_dir):
@@ -416,7 +513,7 @@ class Gate:
             if code == 429:
                 told = told_to_wait(headers, now)
                 pace["until"] = max(pace["until"], now + (RETRY_WAIT if told is None else told))
-                pace["gap"], pace["slowed"] = min(MAX_GAP, 2 * max(GAP, pace["gap"])), now
+                pace["gap"], pace["slowed"] = min(MAX_GAP, 2 * max(gap(self.step), pace["gap"])), now
             _keep(self.data_dir, pace, now)
 
     def _can_log(self):

@@ -137,7 +137,7 @@ class Daily(unittest.TestCase):
             self.assertFalse(gate.go_file(self.d, other).exists())
             gate.go_file(self.d, job).unlink()
         say_ = say("status")
-        for x in ("challenger go: nobody has written", "ranks go: nobody has written", "0 of 250", "0 of 2000"):
+        for x in ("challenger go: nobody has written", "ranks go: nobody has written", "step 1 of 4", "0 of 60", "0 of 2000"):
             self.assertIn(x, say_)
 
     def test_daily_vbs_lets_it_run_for_hours(self):

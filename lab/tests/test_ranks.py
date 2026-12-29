@@ -266,13 +266,13 @@ class Slow(Base):
         self.assertEqual(gate.hour_wait(self.d, now, 2), 1600)
 
     def test_it_leaves_room_until_the_statistics_of_the_day_are_here(self):
-        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.AN_HOUR // 2)
+        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.an_hour(1) // 2)
         self.sent(self.t - 1200, job="global")
-        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.AN_HOUR // 2)
+        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.an_hour(1) // 2)
         self.sent(self.t - 500, job="collect")
-        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.AN_HOUR // 2, "it may still be at work")
+        self.assertEqual(ranks.most_an_hour(self.d, self.t), gate.an_hour(1) // 2, "it may still be at work")
         self.assertEqual(ranks.most_an_hour(self.d, self.t + 300), gate.HOURLY)
-        self.assertEqual(ranks.most_an_hour(self.d, self.t + DAY), gate.AN_HOUR // 2, "each day again")
+        self.assertEqual(ranks.most_an_hour(self.d, self.t + DAY), gate.an_hour(1) // 2, "each day again")
 
     def test_the_run_waits_and_then_goes_on(self):
         self.sent(*[self.t - 1800] * gate.HOURLY)
@@ -331,7 +331,7 @@ class Slow(Base):
                     sent += [now] * max(0, min(10, ranks.room(self.d, now)))
         sent.sort()
         self.assertLessEqual(max(sum(x - DAY < y <= x for y in sent) for x in sent[::7]), gate.DAILY)
-        self.assertEqual(len(sent), 3 * 23 * gate.AN_HOUR, "the ranks get every minute until 23:00 UTC")
+        self.assertEqual(len(sent), 3 * 23 * gate.an_hour(1), "the ranks get every minute until 23:00 UTC")
 
     def test_a_day_without_room_starts_nothing_and_ends_the_run_without_a_failure(self):
         full = gate.DAILY - (self.AHEAD - 150) - ranks.STATISTICS
@@ -1082,7 +1082,7 @@ class Again(Base):
             self.assertEqual(ranks.left(self.d, utc(2027, 1, 7, 12)), 300 + 2 * (23 * 60 - ranks.CHALLENGER))
             self.assertEqual(ranks.left(self.d, utc(2027, 1, 9, 22)), 0, "the statistics still need that hour")
             with mock.patch.object(ranks, "_statistics", lambda *a: 0):
-                self.assertEqual(ranks.left(self.d, utc(2027, 1, 9, 22)), gate.AN_HOUR)
+                self.assertEqual(ranks.left(self.d, utc(2027, 1, 9, 22)), gate.an_hour(1))
         late = lambda d, t: 900 if t > utc(2027, 1, 7, 22) else 0    # full now, but yesterday's requests leave the 24 hours until the evening
         with mock.patch.object(ranks, "room", late):
             self.assertEqual(ranks.left(self.d, utc(2027, 1, 7, 12)), 660 - 130 + 2 * (23 * 60 - ranks.CHALLENGER))

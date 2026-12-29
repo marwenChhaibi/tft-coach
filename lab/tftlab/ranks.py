@@ -193,13 +193,15 @@ def room(data_dir, now):
     """How many requests the ranks may send now: what is left of the last 24 hours once today's statistics, the next list, its
     recordings and its statistics have their place. Those may come as fast as the gate lets them, and the list needs room for all
     of itself when it starts. A request of now still counts at any moment of the next 24 hours."""
-    first, out = day.next_list(now), gate.DAILY
+    step = gate.speed(data_dir)["step"]
+    first, most = day.next_list(now), gate.a_day(step)
+    out = most
     for times in gate.counts(data_dir, now):
-        out = min(out, gate.DAILY - len(times))
+        out = min(out, most - len(times))
         for k in range(0, CHALLENGER, START):
-            at = first + k / gate.AN_HOUR * gate.HOUR
+            at = first + k / gate.an_hour(step) * gate.HOUR
             if at - gate.DAY < now:
-                out = min(out, gate.DAILY - max(LISTING, k + START) - sum(t > at - gate.DAY for t in times))
+                out = min(out, most - max(LISTING, k + START) - sum(t > at - gate.DAY for t in times))
     return out - _statistics(data_dir, now)
 
 
@@ -343,8 +345,10 @@ def left(data_dir, now):
     For today it looks at 23:00 UTC: until then yesterday's requests leave the 24 hours, and everything sent from now on stays in."""
     hours, evening = max(LAST_HOUR - now % 86400, 0) / gate.HOUR, now - now % 86400 + LAST_HOUR - 1
     days = max(int(gate.END // 86400) - 1 - int(now // 86400), 0)
-    a_day = min(gate.DAILY, int(LAST_HOUR / gate.HOUR * gate.AN_HOUR)) - CHALLENGER    # nothing is asked after 23:00 UTC
-    return int(max(min(room(data_dir, evening), hours * gate.AN_HOUR - _statistics(data_dir, now)), 0) + days * a_day)
+    step = gate.speed(data_dir)["step"]
+    an_hour = gate.an_hour(step)
+    a_day = min(gate.a_day(step), int(LAST_HOUR / gate.HOUR * an_hour)) - CHALLENGER    # nothing is asked after 23:00 UTC
+    return int(max(min(room(data_dir, evening), hours * an_hour - _statistics(data_dir, now)), 0) + days * a_day)
 
 
 def playing(data_dir, now, sleep=time.sleep):
@@ -369,7 +373,7 @@ def most_an_hour(data_dir, now):
     """How many requests the last hour may hold before this job waits. The gate stops every job at gate.HOURLY; this one leaves
     half of what an hour really holds to the statistics (tftcoach.collect, backend/jobs/global_stats.py) until both have ended
     today."""
-    return gate.AN_HOUR // 2 if _statistics(data_dir, now) else gate.HOURLY
+    return gate.an_hour(gate.speed(data_dir)["step"]) // 2 if _statistics(data_dir, now) else gate.HOURLY
 
 
 def _statistics(data_dir, now):

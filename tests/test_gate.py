@@ -129,9 +129,14 @@ class GateTest(unittest.TestCase):
         return json.loads(gate.pace_file(self.d).read_text())
 
     def again(self):
-        """Somebody writes a new go."""
+        """Somebody writes a new go, and decides that one request a minute stays (tests/test_speed.py has the other cases)."""
         self.now += .001
         go(self.d, self.now)
+        self.decide()
+
+    def decide(self):
+        if gate.speed(self.d)["halted"] is not None:
+            gate.set_speed(self.d, 1, "x", "y", None, self.now)
 
     def starts(self, n, job="games", took=0.0, answer=None):
         """n requests in a row by one job; when each of them was sent."""
@@ -159,7 +164,7 @@ class GateTest(unittest.TestCase):
     def test_never_more_than_100_in_any_minute_also_around_midnight(self):
         go(self.d)
         self.now = (NOW // 86400 + 1) * 86400 - 30          # half a minute before midnight UTC
-        with mock.patch.object(gate, "GAP", 0.0):
+        with mock.patch.object(gate, "GAP", 1e-9):
             sent = self.starts(250, took=0.01)
         self.assertEqual((len(sent), len(self.lines())), (250, 250), "a full minute waits, it does not end the run")
         self.assertEqual(self.most(sent), 100)
@@ -179,7 +184,7 @@ class GateTest(unittest.TestCase):
 
     def test_the_limits_of_29_december(self):
         self.assertEqual((gate.DAILY, gate.DAY, gate.HOURLY, gate.HOUR, gate.GAP), (2000, 86400, 250, 3600, 60))
-        self.assertEqual((gate.AN_HOUR, gate.A_DAY), (60, 1440), "what one request a minute really comes to")
+        self.assertEqual((gate.an_hour(1), int(gate.DAY / gate.gap(1))), (60, 1440), "what one request a minute really comes to")
 
     def test_one_request_a_minute_for_all_jobs_together(self):
         go(self.d)
@@ -203,6 +208,7 @@ class GateTest(unittest.TestCase):
                 self.assertGreaterEqual(self.pace()["gap"], before)
                 self.now += 1
                 go(self.d, self.now)
+                self.decide()
                 self.ask(FILE)
                 a, b = self.pace()["starts"][-2:]
                 self.assertGreater(b - a, 60)
@@ -280,7 +286,7 @@ class GateTest(unittest.TestCase):
 
     def test_the_day_counts_places_taken_when_the_log_is_gone(self):
         go(self.d)
-        with mock.patch.multiple(gate, DAILY=300, GAP=0.0, HOURLY=10 ** 6):
+        with mock.patch.multiple(gate, DAILY=300, GAP=1e-9, HOURLY=10 ** 6):
             self.starts(300, job="ranks")
             for f in (self.d / "requests").glob("*.jsonl"):
                 f.unlink()
@@ -293,7 +299,7 @@ class GateTest(unittest.TestCase):
         gate.pace_file(self.d).write_text(json.dumps({**self.pace(), "starts": [self.now - 90000 + i for i in range(3000)]}))
         self.now += 100
         self.starts(1)
-        self.assertEqual(len(self.pace()["starts"]), gate.DAILY)
+        self.assertGreaterEqual(len(self.pace()["starts"]), gate.DAILY)
 
     def test_each_go_opens_only_its_own_door(self):
         jobs = ("games", "fights", "collect", "global", "ranks")
@@ -327,6 +333,7 @@ class GateTest(unittest.TestCase):
             self.assertIn("waiting for a new go", shut(self.d, self.now + 60, job))
         self.now += 60
         go(self.d, self.now, ("games",))
+        self.decide()
         self.assertEqual(shut(self.d, self.now, "fights"), "")
         self.assertIn("waiting for a new go", shut(self.d, self.now, "ranks"))
 
@@ -432,7 +439,7 @@ class GateTest(unittest.TestCase):
         code = f"""
 import io, json, sys, time, urllib.request
 from tftcoach import gate
-gate.HOURLY, gate.HOUR, gate.GAP, gate.NEW_YEAR, gate.END = 8, 4.0, 0.0, 9e9, 9e9
+gate.HOURLY, gate.HOUR, gate.GAP, gate.NEW_YEAR, gate.END = 8, 4.0, 1e-9, 9e9, 9e9
 def site(*a, **k):
     print(time.time(), flush=True)
     return io.BytesIO(b"{{}}")
@@ -471,7 +478,7 @@ for _ in range(int(sys.argv[3])):
         code = f"""
 import io, json, sys, time, urllib.request
 from tftcoach import gate
-gate.LIMIT, gate.WINDOW, gate.GAP, gate.NEW_YEAR, gate.END = 5, 2.0, 0.0, 9e9, 9e9
+gate.LIMIT, gate.WINDOW, gate.GAP, gate.NEW_YEAR, gate.END = 5, 2.0, 1e-9, 9e9, 9e9
 def site(*a, **k):
     print(time.time(), flush=True)
     return io.BytesIO(b"{{}}")

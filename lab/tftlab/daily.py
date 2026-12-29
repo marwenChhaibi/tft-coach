@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import time
 import urllib.error
 from pathlib import Path
@@ -147,12 +148,45 @@ def run(data_dir, stop=lambda: "", now=time.time, get=None, sleep=time.sleep, lo
     return new
 
 
+PROOF = 300                     # answered requests that one finished run at the present speed needs before the next step
+
+
+def unproven(data_dir, since, now):
+    """What the present speed, which began at `since`, still lacks for the next step, or ""."""
+    answers = []
+    for d in range(int(since // DAY), int(now // DAY) + 1):
+        try:
+            lines = gate.log_file(data_dir, d * DAY).read_text(encoding="utf-8", errors="replace").splitlines()
+        except FileNotFoundError:
+            continue
+        for x in lines:
+            if (m := re.match(r'\{"t": ([\d.]+), "job": "(\w+)".*"code": (\d+)', x)) and since <= float(m[1]) <= now:
+                answers.append((float(m[1]), m[2], int(m[3])))
+    if any(code == 429 or code in gate.REFUSED for _, _, code in answers):
+        return "MetaTFT has refused a request since this step began"
+    for job, events in (("fights", [e for e in challengers.read_record(data_dir) if e["job"] == "fights"]),
+                        ("ranks", ranks.record(data_dir))):
+        start = None
+        for e in events:
+            if e["what"] == "start":
+                start = e["t"]
+            elif e["what"] == "finish" and start is not None:
+                if start >= since and sum(j == job and start <= t <= e["t"] for t, j, _ in answers) >= PROOF:
+                    return ""
+                start = None
+    return f"no finished run of at least {PROOF} answered requests since this step began"
+
+
 def status(data_dir, now):
     """The two switches, how full the last hour and the last 24 hours are, and what the site last asked for."""
     out = [f"{gate.whose(job)} go: {gate.closed(data_dir, now, job) or 'open'}" for job in ("fights", "ranks")]
+    s = gate.speed(data_dir)
+    out.append(f"speed: step {s['step']} of {len(gate.STEPS)} (requests a minute) since {time.strftime('%d %b %H:%M', time.gmtime(s['since']))} UTC"
+               + (f"; blocked: {', '.join(map(str, s['blocked']))}" if s["blocked"] else "")
+               + ("; stopped, somebody must decide" if s["halted"] is not None else ""))
     both = gate.counts(data_dir, now)
     hour, whole = (max(sum(t > now - span for t in times) for times in both) for span in (gate.HOUR, gate.DAY))
-    out.append(f"requests: {hour} of {gate.HOURLY} in the last hour, {whole} of {gate.DAILY} in the last 24 hours")
+    out.append(f"requests: {hour} of {gate.an_hour(s['step'])} in the last hour, {whole} of {gate.a_day(s['step'])} in the last 24 hours")
     if told := gate.last_told(data_dir, now):
         out.append(time.strftime("too many requests on %d %b %H:%M UTC; ", time.gmtime(told[0]))
                    + (f"the site asked for {told[1]:.0f} seconds of silence" if told[1] is not None else "no waiting time is written down"))
@@ -169,17 +203,25 @@ def give_go(data_dir, job, who, terms, at=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=("go", "run", "status"))
+    ap.add_argument("what", choices=("go", "run", "status", "speed"))
     ap.add_argument("--data", default="/data")
     ap.add_argument("--alive")
     ap.add_argument("--for", dest="for_", choices=("challenger", "ranks"))
     ap.add_argument("--who", default="")
     ap.add_argument("--terms", default="")
+    ap.add_argument("--step", type=int)
+    ap.add_argument("--why", default="")
     a = ap.parse_args()
     if a.what == "go":
         if not a.for_ or not a.who.strip() or not a.terms.strip():
             ap.error("go needs --for, --who and --terms")
         give_go(a.data, a.for_, a.who, a.terms)
+    elif a.what == "speed":
+        now = time.time()
+        try:
+            gate.set_speed(a.data, a.step, a.who, a.why, lambda since: unproven(a.data, since, now), now)
+        except ValueError as exc:
+            ap.error(str(exc))
     elif a.what == "run":
         run(a.data, Alive(a.alive) if a.alive else lambda: "")
         return

@@ -2,8 +2,7 @@
 
     ... tftlab.ranks plan  [--data /data]               (who is on the list and how many requests are still needed; no network)
     ... tftlab.ranks list                               (network: the ladder lists, once)
-    ... tftlab.ranks run   [--first 20] [--most N]      (network: recordings until every pair has its players)
-    ... tftlab.ranks again [--most N]                   (network: the second asking, once, begun on 5 January)
+    ... tftlab.ranks run   [--first 20] [--most N]      (network: whatever is next: first asking, second asking, new players)
     ... tftlab.ranks count                              (counts only)
     ... tftlab.ranks files                              (the same games without names, as the judging script reads them)
 
@@ -13,17 +12,20 @@ What it takes and why is on the page "TFT ranks, what they do differently" (repo
   - The order inside a rank and server is random. The seed is written down before the first request.
   - Each pair of ranks gets the same number of players from the same servers, at least three, none above half of the pair.
     Grandmaster and Master players serve both their pairs wherever the servers allow it.
-  - For each player TAKE recordings, the 5 newest usable ones count. One recording per lobby, over all ranks.
+  - Five usable recordings per player. One recording per lobby, over all ranks: who falls under five by that gets the next one.
+  - All three pairs are brought to their floor plus EXTRA players first, and only then on towards the goals.
   - A game whose file names another rank is left out and counted.
 Only counts are shown here. The games are open to nobody yet: lock.games does not know this store.
 
 Every day the Challenger list and its games come first (closed). It stops when a game starts, and goes on later from what it
 has: no page and no recording is asked for twice. scripts/refresh.vbs starts `run` every 5 minutes: only one runs at a time
-(alone), and none is started again once the first asking has ended (over).
+(alone), and none is started again once it is over (over).
 
-The one exception is the second asking (section 9 of the page). If a pair is still short when the list is used up, every player
+The second asking (sections 9 and 13 of the page): if a pair is still under its goal on 5 January after 13:00 UTC, every player
 asked before who had a recording but has fewer than USED games that count is asked once more: all ranks in one random order,
-to the end. After it nobody new is asked.
+to the end, over several days if need be, and nobody new meanwhile. When it is done, a check by counts alone: if the requests
+left until 9 January cannot bring every pair to its floor, the download ends there. If they can, new players are asked, once
+each, until the goals, the end of the list or the end of 9 January.
 
 Files: ranks/seed.json, ranks/again.json (who is asked again, in which order), ranks/list.json (names, like the Challenger list), ranks/record.jsonl (no names),
 raw/ranks/<id>.json.gz (as served, with names), lab/ranks.jsonl.gz (hashed names, also those of the lobby), and from `files`, all without names, ranks/players.json,
@@ -56,7 +58,7 @@ OTHERS = ("EMERALD", "PLATINUM", "GOLD", "SILVER", "BRONZE", "IRON")
 C, G, M, D = TIERS
 PAIRS = ((C, G, 175, 88), (G, M, 280, 140), (M, D, 340, 170))    # players per rank: wanted, and the floor to open it
 USED = 5                       # games per player that count
-TAKE = 7                       # recordings per player that we fetch: some fall out
+EXTRA = 3                      # players over the floor that every pair gets before any pair goes on to its goal
 TRIES = 12                     # recordings per player that we ask for at most
 PERIOD = "19.2b"
 FROM, UNTIL = utc(2026, 12, 20), challengers.LAST_COUNT          # its games that ended in this time
@@ -72,6 +74,7 @@ CHALLENGER = 900               # of a whole Challenger day: the list, its record
 START = 50                     # requests that must have room before a run starts
 EARLY = 100                    # players asked: from here on the list is not read again
 LAST_HOUR = 82800              # from 23:00 UTC on: the next hours belong to the Challenger list and its games
+TIMES = 3                      # tries of a page that fails in the second asking
 AGAIN_DAY = UNTIL // 86400     # the day on which the second asking may begin, after UNTIL
 REST = 3600                    # seconds without a new start after a run that ended with failures
 FRESH = 30                     # seconds that a look for a running game counts
@@ -194,13 +197,30 @@ def alone(data_dir):
 
 
 def over(data_dir, now):
-    """Why the first asking is not started again, or "": it has ended, or its last run ended with failures less than an hour ago."""
+    """Why no run is started, or "": the download has ended, or its last run ended with failures less than an hour ago.
+    With the list used up it waits for the second asking on 5 January."""
     ends = [e for e in record(data_dir) if e["what"] == "finish"]
-    if any(e["why"] == "complete" or e["why"].startswith("nobody left") for e in ends):
-        return "the first asking is over"
-    if ends and now - ends[-1]["t"] < REST and re.search(r"failures in a row|err(or|no)|^\w+$", ends[-1]["why"], re.I):
+    if any(e["why"] == "complete" or e["why"].startswith(OUT) or e["why"].startswith("nobody left") and (now < UNTIL or e["run"] >= UNTIL)
+           for e in ends):
+        return "the first asking is over" if now < UNTIL else "the download is over"
+    if now // 86400 > AGAIN_DAY and not _file(data_dir, "again.json").exists():
+        return MISSED
+    if ends and now - ends[-1]["t"] < REST and re.search(r"failures in a row|a page failed|err(or|no)|^\w+$", ends[-1]["why"], re.I):
         return f"the last run ended with failures ({ends[-1]['why'][:80]}): an hour of rest"
     return ""
+
+
+OUT = "the floors are out of reach"
+MISSED = "the second asking did not begin on 5 January, and without it nobody is asked"
+AGAIN_DONE = "the second asking is done"
+
+
+def left(data_dir, now):
+    """How many requests the ranks can still send until the end of 9 January, with whole Challenger days before them.
+    For today it looks at 23:00 UTC: until then yesterday's requests leave the 24 hours, and everything sent from now on stays in."""
+    hours, evening = max(LAST_HOUR - now % 86400, 0) / gate.HOUR, now - now % 86400 + LAST_HOUR - 1
+    days = max(int(gate.END // 86400) - 1 - int(now // 86400), 0)
+    return int(max(min(room(data_dir, evening), hours * gate.HOURLY), 0) + days * (gate.DAILY - CHALLENGER))
 
 
 def playing(data_dir, now, sleep=time.sleep):
@@ -485,6 +505,7 @@ def _full(games):
     return collections.Counter((v[0]["server"], v[0]["tier"]) for v in games.values() if len(v) >= USED)
 
 
+STORED = "in the Challenger store"
 LOST = ("no longer on the list", "too few recordings", "another rank", "other")       # why an asked player does not count
 
 
@@ -493,7 +514,8 @@ def count(data_dir):
     games, left = _usable(rows, taken)
     events = record(data_dir)
     again = _again(events)
-    asked = [{**e, "games": max(e["games"], again[e["id"]]["games"])} if e["id"] in again else e for e in _asked(data_dir, events)]
+    asked = [{**e, "games": max(e["games"], x["games"]), **{k: x[k] for k in ("shown", "back") if k in x}}
+             if (x := again.get(e["id"])) else e for e in _asked(data_dir, events)]
     full = _full(games)
     n = quotas(full, dict.fromkeys(full, 1), full)
     pairs = [{"ranks": [a, b], "wanted": want, "floor": floor, "players": sum(k for (q, _), k in n.items() if q == p),
@@ -506,6 +528,9 @@ def count(data_dir):
                     "players": sum(k for (_, x), k in full.items() if x == t),
                     "games": sum(len(v) for v in games.values() if v[0]["tier"] == t and len(v) >= USED),
                     "servers": {s: k for (s, x), k in sorted(full.items()) if x == t}}
+        noted = [e for e in mine if e.get("shown")]
+        ranks[t]["pages"] = {"noted": len(noted), "not back to 20 December": sum(e["back"] is None or e["back"] >= FROM for e in noted),
+                             "longest": max((e["shown"] for e in noted), default=0), "not noted": sum("shown" not in e for e in mine)}
         if again:                                # nobody of them counted before it
             twice = [e["id"] for e in mine if e["id"] in again]
             ranks[t]["second asking"] = {"asked": len(twice), "players": sum(len(games.get(i, ())) >= USED for i in twice)}
@@ -534,6 +559,10 @@ def say(c):
     for t, r in c["ranks"].items():
         out.append(f"{t.title()}: asked {r['asked']}, any recording {r['recorded']}, {USED} or more {r['enough recordings']}, "
                    f"players that count {r['players']} with {r['games']} games")
+    for t, r in c["ranks"].items():
+        x = r["pages"]
+        out.append(f"{t.title()}: {x['not back to 20 December']} of {x['noted']} pages do not go back to 20 December (longest list {x['longest']})"
+                   + (f"; not noted for {x['not noted']} asked earlier" if x["not noted"] else ""))
     for t, r in c["ranks"].items():
         if x := r.get("second asking"):
             out.append(f"{t.title()}: {x['players']} of the {r['players']} players that count came in through the second asking "
@@ -566,24 +595,70 @@ class _State:
             if p["id"] not in self.asked:
                 self.queue[p["server"], p["tier"]].append(p)
         self.seen = {e["id"] for e in self.events if e["what"] in ("got", "useless", "failed")}
+        self.stored = {e["id"] for e in self.events if e["what"] == "useless" and e["why"] == STORED}
+        here = {g["id"] for g in self.rows}
+        for e in self.events:                    # a run that broke off had kept files it had no line for yet
+            if e["what"] == "got" and e["id"] not in here and e["who"] in self.players:
+                with gzip.open(raw_path(data_dir, e["id"]), "rt", encoding="utf-8") as f:
+                    self.rows.append(_row(json.load(f), e["id"], self.players[e["who"]], self.who))
         self.recount()
 
     def recount(self):
-        self.found = _full(_usable(self.rows, self.taken)[0])
+        kept = _usable(self.rows, self.taken, max(len(self.rows), 1))[0]
+        self.found, ids = _full(kept), {g["id"] for v in kept.values() for g in v}
+        self.twice = {g["id"] for g in self.rows if g["id"] not in ids and not _why_not(g, self.taken)}   # their lobby is here already
         asked = collections.Counter((e["server"], e["tier"]) for e in self.asked.values())
         self.share, avail = {}, {}
         for c in {*self.queue, *asked}:
             self.share[c] = (self.found[c] + PRIOR * self.guess(*c)) / (asked[c] + PRIOR)
             avail[c] = self.found[c] + math.ceil(len(self.queue[c]) * self.share[c])
-        here = quotas(self.found, self.share, self.found)            # enough already? then nothing more is asked for
-        done = all(sum(k for (q, _), k in here.items() if q == p) >= x[2] for p, x in enumerate(PAIRS))
-        self.quota = here if done else quotas(avail, self.share, self.found)
-        self.missing = {c: k - self.found[c] for c, k in need(self.quota).items() if k > self.found[c] and self.queue[c]}
+
+        def level(pairs):
+            q = quotas(self.found, self.share, self.found, pairs)    # enough already? then nothing more is asked for
+            if any(k < x[2] for k, x in zip(_players(q, pairs), pairs)):
+                q = quotas(avail, self.share, self.found, pairs)
+            return q, {c: k - self.found[c] for c, k in need(q, pairs).items() if k > self.found[c] and self.queue[c]}
+        _, self.floors = level([(a, b, min(floor + EXTRA, want), floor) for a, b, want, floor in PAIRS])
+        self.quota, self.goals = level(PAIRS)
+        self.missing = dict(self.floors or self.goals)               # the floors of all pairs before any goal
+
+    def counted(self):
+        """(server, tier) -> share of the asked players who count, by what was counted here alone. A small count leans on its rank."""
+        asked = collections.Counter((e["server"], e["tier"]) for e in self.asked.values())
+        own = {t: sum(k for (_, x), k in self.found.items() if x == t) / max(sum(k for (_, x), k in asked.items() if x == t), 1) for t in TIERS}
+        return {c: (self.found[c] + PRIOR * own[c[1]]) / (asked[c] + PRIOR) for c in {*self.queue, *asked}}
+
+    def check(self, now):
+        """Can the requests left still bring every pair to its floor? By counts alone."""
+        share, pairs = self.counted(), [(a, b, floor, floor) for a, b, _, floor in PAIRS]
+        avail = {c: self.found[c] + math.ceil(len(self.queue[c]) * x) for c, x in share.items()}
+        q = quotas(avail, share, self.found, pairs)
+        more = {c: k - self.found[c] for c, k in need(q, pairs).items() if k > self.found[c]}
+        players, requests, room_ = _players(q, pairs), sum(math.ceil(k / share[c]) + k * USED for c, k in more.items()), left(self.d, now)
+        return {"enough": all(k >= x[3] for k, x in zip(players, pairs)) and requests <= room_, "players": players,
+                "requests": requests, "left": room_}
+
+    def rest(self, p, files):
+        """(good games here, files not asked for yet) of a player: newest first, none older than a game of an older rank."""
+        mine = [g for g in self.rows if g["who"] == p["id"]]
+        older, files = {g["id"] for g in mine if _older_too(g, p)}, files[:TRIES]
+        files = files[:next((i for i, (uid, _) in enumerate(files) if uid in older), len(files))]
+        return sum(g["id"] not in self.twice and not _why_not(g, self.taken) for g in mine), [x for x in files if x[0] not in self.seen]
+
+    def fallen(self, waiting=()):
+        """[(player, files)] who fell under USED games because a lobby is here twice, and can still reach it. Not who is asked again anyway."""
+        out = []
+        for i in sorted({g["who"] for g in self.rows if g["id"] in self.twice} - set(waiting)):
+            files = (self.again.get(i) or self.asked.get(i) or {"files": []})["files"]
+            if i in self.players and not any(uid in self.stored for uid, _ in files):
+                n, more = self.rest(self.players[i], files)
+                if n < USED <= n + len(more):
+                    out.append((self.players[i], files))
+        return out
 
     def short(self):
         """The pairs that are under their goal with the players here."""
-        n = quotas(self.found, self.share, self.found)
-        return [f"{a.title()}-{b.title()}" for i, (a, b, want, _) in enumerate(PAIRS) if sum(k for (q, _), k in n.items() if q == i) < want]
+        return _under(quotas(self.found, self.share, self.found))
 
     def qualify(self):
         """Who belongs to the second asking, in its random order: asked, with a recording then, and still too few games that count."""
@@ -610,38 +685,56 @@ class _State:
         return self.queue[rng.choices(list(cells), list(cells.values()))[0]].pop(0)
 
 
+def _players(quota, pairs):
+    """Players per rank of each pair."""
+    return [sum(k for (q, _), k in quota.items() if q == p) for p in range(len(pairs))]
+
+
+def _under(quota):
+    """The pairs that are under their goal."""
+    return [f"{a.title()}-{b.title()}" for (a, b, want, _), k in zip(PAIRS, _players(quota, PAIRS)) if k < want]
+
+
 def plan(data_dir):
-    """What a run would still ask for, without asking: {"requests", "pairs", "cells"}."""
+    """What a run would still ask for, without asking: {"requests" to the goals, "floors": to the floors, "pairs", "cells"}."""
     s = _State(data_dir)
-    cells = {c: [k, math.ceil(k / s.share[c])] for c, k in sorted(s.missing.items())}
+    cells = {c: [k, math.ceil(k / s.share[c])] for c, k in sorted(s.goals.items())}
     again, here = s.qualify(), collections.Counter(g["who"] for g in s.rows if not _why_not(g, s.taken))
     tiers = collections.Counter(s.players[i]["tier"] for i in again)
-    return {"requests": sum(ask + k * TAKE for k, ask in cells.values()),
-            "pages": sum(ask for _, ask in cells.values()), "recordings": sum(k * TAKE for k, _ in cells.values()),
+    return {"requests": sum(ask + k * USED for k, ask in cells.values()),
+            "floors": sum(math.ceil(k / s.share[c]) + k * USED for c, k in s.floors.items()),
+            "pages": sum(ask for _, ask in cells.values()), "recordings": sum(k * USED for k, _ in cells.values()),
             "pairs": [{"ranks": [a, b], "wanted": want, "floor": floor, "players": sum(k for (q, _), k in s.quota.items() if q == p),
                        "servers": {x: k for (q, x), k in sorted(s.quota.items()) if q == p}}
                       for p, (a, b, want, floor) in enumerate(PAIRS)],
             "cells": {f"{a} {b}": v for (a, b), v in cells.items()},
-            "second asking": {"players": {t: tiers[t] for t in TIERS}, "requests": sum(1 + max(TAKE - here[i], 0) for i in again)}}
+            "second asking": {"players": {t: tiers[t] for t in TIERS}, "requests": sum(1 + max(USED - here[i], 0) for i in again)}}
 
 
-def _draw(data_dir, s, now):
-    """(who is asked again, "") in the order written down once, before the first request, or (None, why it may not begin)."""
+FIRST, SECOND, AFTER = "first asking", "second asking", "new players after it"
+
+
+def _phase(data_dir, s, now):
+    """(what this run does, who is asked again in the order written down once before the first request, why it may not begin)."""
     p = _file(data_dir, "again.json")
+    if now < UNTIL:
+        return FIRST, [], ""
+    if s is None:
+        return FIRST, [], "nobody was asked before 5 January"
     if not p.exists():
-        if now < UNTIL or now // 86400 != AGAIN_DAY:
-            return None, "the second asking begins on 5 January after 13:00 UTC or not at all"
-        if s.missing:
-            return None, "the first asking is not over"
+        if now // 86400 != AGAIN_DAY:
+            return SECOND, [], MISSED
         if not (short := s.short()):
-            return None, "every pair has its players"
+            return FIRST, [], ""                 # nothing is missing: the run ends as complete
         _save(p, {"seed": s.seed, "at": now, "short": short, "order": s.qualify()})
-    return _load(p)["order"], ""
+    if any(e["what"] == "finish" and e["why"] == AGAIN_DONE for e in s.events):
+        return AFTER, [], ""
+    return SECOND, _load(p)["order"], ""
 
 
-def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=None, most=None, stop=lambda: "", again=False):
+def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=None, most=None, stop=lambda: ""):
     """Ask until every pair has its players, or until `first` players of each rank were asked, or `most` requests were sent.
-    With `again` it is the second asking instead: everybody who qualifies once more, to the end.
+    From 5 January, 13:00 UTC, on it is the second asking, and in the runs after its end new players again (_phase).
     Returns the number of new recordings, or None when it did not start."""
     if why := closed(data_dir, now()) or stop() or (FULL if room(data_dir, now()) < START else ""):
         log(f"ranks: not now, {why}")
@@ -650,15 +743,13 @@ def run(data_dir, get=None, now=time.time, sleep=time.sleep, log=print, first=No
         if not free:
             log("ranks: not now, another rank download is running")
             return None
-        return _run(data_dir, get, now, sleep, log, first, most, stop, again)
+        return _run(data_dir, get, now, sleep, log, first, most, stop)
 
 
-def _run(data_dir, get, now, sleep, log, first, most, stop, again):
-    order, why = None, ""
-    if again:
-        order, why = _draw(data_dir, _State(data_dir), now()) if read_list(data_dir) else (None, "nobody was asked yet")
-    elif _file(data_dir, "again.json").exists():
-        why = "the second asking has begun: nobody new is asked after it"
+def _run(data_dir, get, now, sleep, log, first, most, stop):
+    s = _State(data_dir) if read_list(data_dir) else None
+    phase, order, why = _phase(data_dir, s, now())
+    again = phase == SECOND
     if why:
         log(f"ranks: not now, {why}")
         return None
@@ -700,24 +791,16 @@ def _run(data_dir, get, now, sleep, log, first, most, stop, again):
             raise fights.Halted(why)
 
     def take(p, files):
-        """The recordings of one player, newest first, until TAKE are good, USED can't be reached any more or the rank is an older one."""
+        """The recordings of one player, newest first, until USED are good, can't be reached any more or the rank is an older one."""
         nonlocal new, fails
-        good = [g for g in s.rows if g["who"] == p["id"] and not _why_not(g, s.taken)]
-        n, files = len(good), files[:TRIES]
-        if again:                                # some are here already; games newer than one of an older rank may still count
-            n = sum(g["id"] not in twice for g in good)
-            older = {g["id"] for g in s.rows if g["who"] == p["id"] and _older_too(g, p)}
-            files = files[:next((i for i, (uid, _) in enumerate(files) if uid in older), len(files))]
-            files = [x for x in files if x[0] not in s.seen]
-        old = not again and any(g["who"] == p["id"] and _older_too(g, p) for g in s.rows)
+        (n, files), old = s.rest(p, files), False
         for i, (uid, url) in enumerate(files):
-            if n >= TAKE or n + len(files) - i < USED or old:
+            if n >= USED or n + len(files) - i < USED or old:
                 break
-            if uid in s.seen:
-                continue
             if fights.raw_path(data_dir, uid).exists():              # the Challenger store has this very recording
-                note("useless", id=uid, why="in the Challenger store")
+                note("useless", id=uid, why=STORED)
                 s.seen.add(uid)
+                s.stored.add(uid)
                 break
             try:
                 raw = ask(url)
@@ -742,6 +825,15 @@ def _run(data_dir, get, now, sleep, log, first, most, stop, again):
         note("done again" if again else "done", id=p["id"], good=n)
         return n >= USED
 
+    def recount(waiting=()):
+        """The full count. Who falls under USED by it gets the next recording, until nobody does."""
+        s.recount()
+        while fallen := s.fallen(waiting):
+            for p, files in fallen:
+                may()
+                take(p, files)
+            s.recount()
+
     def page(p):
         """Ask for the player's page: the recordings in our time, newest first."""
         nonlocal fails
@@ -755,45 +847,48 @@ def _run(data_dir, get, now, sleep, log, first, most, stop, again):
                 raise
             prof = None                          # renamed or gone: an answer, with no recordings
         prof = prof if isinstance(prof, dict) else {}
+        shown = [m.get("created_timestamp") for m in prof.get("app_matches") or []]
         files = sorted(((m["created_timestamp"], m["uuid"], m["match_data_url"]) for m in prof.get("app_matches") or []
                         if m.get("match_data_url") and FROM * 1000 <= (m.get("created_timestamp") or 0) < UNTIL * 1000
                         and re.fullmatch(r"[\w-]+", str(m.get("uuid")))), reverse=True)
         e = {"id": p["id"], "server": p["server"], "tier": p["tier"], "games": len(files), "listed": p["read"],
              "page": _tier((prof.get("ranked") or {}).get("rating_text")),
+             "shown": len(shown), "back": min((t // 1000 for t in shown if t), default=None),
              "files": [[uid, url] for _, uid, url in files[:TRIES]] if len(files) >= USED or again else []}
         note("again" if again else "asked", **e)
         (s.again if again else s.asked)[p["id"]] = e
         return e["files"]
 
-    why, s = "complete", None
-    note("start", first=first)
+    why = "complete"
+    note("start", first=first, phase=phase)
     try:
-        if not read_list(data_dir):
+        if not s:
             got = make_list(data_dir, ask, now, sleep)
             log(f"ranks: {len(got['players'])} players on the list, left out: {got['left_out']}")
-        s = _State(data_dir)
-        here = {g["id"] for g in s.rows}
-        for e in s.events:                       # a run that broke off had kept files it had no line for yet
-            if e["what"] == "got" and e["id"] not in here and e["who"] in s.players:
-                with gzip.open(raw_path(data_dir, e["id"]), "rt", encoding="utf-8") as f:
-                    s.rows.append(_row(json.load(f), e["id"], s.players[e["who"]], s.who))
-        if again:                                # recordings whose lobby is here from another player as well
-            kept = {g["id"] for v in _usable(s.rows, s.taken, len(s.rows))[0].values() for g in v}
-            twice = {g["id"] for g in s.rows if not _why_not(g, s.taken)} - kept
+            s = _State(data_dir)
+        if phase == AFTER and not any(e["what"] == "check" for e in s.events):
+            x = s.check(now())
+            note("check", **x)
+            log(f"ranks: check of the floors: {x['players']} players per pair within reach, about {x['requests']} requests, {x['left']} left")
+            if not x["enough"]:
+                raise fights.Halted(f"{OUT}: {x['players']} players per pair within reach, about {x['requests']} requests, {x['left']} left")
         done = {e["id"] for e in s.events if e["what"] == ("done again" if again else "done")}
-        for e in list((s.again if again else s.asked).values()):         # and a player it was in the middle of
-            if e["files"] and e["id"] not in done and e["id"] in s.players:
+        for e in list((s.again if again else s.asked).values()):         # a player the last run was in the middle of
+            if e["files"] and e["id"] not in done and e["id"] in s.players and (again or e["id"] not in s.again):
                 may()
                 take(s.players[e["id"]], e["files"])
-        s.recount()
+        tries = collections.Counter(e["id"] for e in s.events if e["what"] == "page failed" and e["t"] >= UNTIL)
+        queue = [i for i in order if i not in s.again and i in s.players and tries[i] < TIMES]
+        recount(queue)
         since = 0
-        left = [s.players[i] for i in order or () if i not in s.again]
         while True:
-            p = (left.pop(0) if left else None) if again else s.next(first)
+            p = (s.players[queue.pop(0)] if queue else None) if again else s.next(first)
             if p is None:
-                if not since or first or again:
+                if not since:
                     break
-                s.recount()                      # by the full count: is it really enough?
+                recount()                        # by the full count: is it really enough?
+                if first or again:
+                    break
                 since = 0
                 continue
             may()
@@ -804,6 +899,7 @@ def _run(data_dir, get, now, sleep, log, first, most, stop, again):
             except Exception as exc:
                 if _ends(exc):
                     raise
+                tries[p["id"]] += 1
                 failed(exc, p["id"], "page failed")
                 continue
             if files and take(p, files) and cell in s.missing:
@@ -812,13 +908,12 @@ def _run(data_dir, get, now, sleep, log, first, most, stop, again):
                     del s.missing[cell]
             if since >= AGAIN:
                 fights.write(data_dir, "ranks", s.rows)
-                s.recount()
+                recount(queue)
                 since = 0
                 log(f"ranks: {len(s.again if again else s.asked)} players asked{' again' * again}, {sum(s.found.values())} count, {len(s.rows)} recordings, {sent[0]} requests")
-        short = [f"{a.title()}-{b.title()}" for i, (a, b, want, _) in enumerate(PAIRS)
-                 if sum(k for (q, _), k in s.quota.items() if q == i) < want]
+        short = _under(s.quota)
         if again:
-            why = "the second asking is done" if len(s.again) == len(order) else "a page failed, once more for the rest"
+            why = "a page failed, once more for the rest" if any(i not in s.again and 0 < tries[i] < TIMES for i in order) else AGAIN_DONE
         elif short and not first:
             why = "nobody left to ask for " + ", ".join(short)
         elif first:
@@ -920,7 +1015,7 @@ def files(data_dir):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=("list", "plan", "run", "again", "count", "files"))
+    ap.add_argument("what", choices=("list", "plan", "run", "count", "files"))
     ap.add_argument("--data", default="/data")
     ap.add_argument("--first", type=int)
     ap.add_argument("--most", type=int)
@@ -930,8 +1025,8 @@ def main():
         return playing(a.data, time.time())
     if a.what == "run" and (why := over(a.data, time.time())):
         print(f"ranks: not now, {why}")
-    elif a.what in ("run", "again"):
-        run(a.data, first=a.first, most=a.most, stop=stop, again=a.what == "again")
+    elif a.what == "run":
+        run(a.data, first=a.first, most=a.most, stop=stop)
     elif a.what == "list":
         if why := closed(a.data, time.time()) or stop():
             print(f"ranks: not now, {why}")
@@ -953,7 +1048,7 @@ def main():
                   ", ".join(f"{s} {k}" for s, k in x["servers"].items()))
         for c, (k, ask) in p["cells"].items():
             print(f"  {c}: {k} players, about {ask} to ask")
-        print(f"requests still needed: about {p['requests']} ({p['pages']} player pages, {p['recordings']} recordings)")
+        print(f"requests still needed: about {p['floors']} until every pair has its floor and {EXTRA} players more, about {p['requests']} until the goals (this many without the floors first: {p['pages']} player pages, {p['recordings']} recordings)")
         x = p["second asking"]
         print(f"a second asking now: {sum(x['players'].values())} players ("
               + ", ".join(f"{t.title()} {k}" for t, k in x["players"].items()) + f"), at most about {x['requests']} requests")

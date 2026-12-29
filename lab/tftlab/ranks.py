@@ -36,6 +36,7 @@ nothing else. In particular the lasting record of the Challenger store never hea
 from __future__ import annotations
 
 import argparse
+import calendar
 import collections
 import contextlib
 import fcntl
@@ -288,6 +289,18 @@ def reserve_yes(data_dir, who, why, now):
     _save(_file(data_dir, "reserve-yes.json"), {"at": now, "who": who, "why": why})
 
 
+def _ticks(data_dir):
+    """[(when, "game" or "free")]: the lines of refresh.vbs from 5 January, 13:00 to 23:00 UTC. It quits when a game is open, so
+    this program does not see most games."""
+    try:
+        text = _file(data_dir, TICKS).read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return []
+    out = [(calendar.timegm(time.strptime(at, "%Y%m%d%H%M%S")) - int(off) * 60, word)
+           for at, off, word in re.findall(r"^(\d{14})\.\d+([+-]\d+) (game|free)$", text, re.M)]
+    return [x for x in out if UNTIL <= x[0] < AGAIN_BY]
+
+
 def _not_the_machine(data_dir):
     """What speaks against "the machine was the reason" on 5 January from 13:00 to 23:00 UTC, or ""."""
     events = [e for e in challengers.read_record(data_dir) if UNTIL <= e["t"] < AGAIN_BY]
@@ -297,11 +310,17 @@ def _not_the_machine(data_dir):
     looks = _lines(_file(data_dir, "reserve.jsonl"))
     if odd := [x["why"] for x in looks if not x["why"].startswith(MACHINE + WAITING)]:
         return f"one try ended with \"{odd[-1]}\""
+    ticks = _ticks(data_dir)
+    unseen = [t for t, word in ticks if word == "free" and t + OFF <= AGAIN_BY and not any(t <= x["t"] < t + OFF for x in looks)]
+    if len(unseen) > 1 or unseen and not looks:      # just one: the PC may have gone off in the middle of a tick
+        return "the PC was on and free while this program was silent"
     others = [e["t"] for e in events] + [e["t"] for e in _lines(gate.log_file(data_dir, UNTIL)) if UNTIL <= e["t"] < AGAIN_BY]
-    if others and not looks:
+    if others and not looks and not ticks:
         return "the log does not show why: other jobs worked, this one was silent"
-    times = sorted([UNTIL, AGAIN_BY, *others, *(x["t"] for x in looks)])
-    if any(x["why"].startswith(MACHINE) for x in looks) or max(b - a for a, b in zip(times, times[1:])) >= OFF:
+    if any(x["why"].startswith(MACHINE) for x in looks) or any(word == "game" for _, word in ticks):
+        return ""
+    times = sorted([UNTIL, AGAIN_BY, *others, *(x["t"] for x in looks), *(t for t, _ in ticks)])
+    if (ticks or not looks) and max(b - a for a, b in zip(times, times[1:])) >= OFF:
         return ""
     return "the log does not show why"
 
@@ -309,6 +328,7 @@ def _not_the_machine(data_dir):
 AGAIN_BY = AGAIN_DAY * 86400 + LAST_HOUR     # the last moment of 5 January at which it may begin
 OFF = 3600                     # seconds without a sign of any job: the PC or Docker was off (a look comes every 5 minutes)
 OPEN = "the door was open"
+TICKS = "ticks-5-january.txt"
 MACHINE = ("game open", FULL, "the last 24 hours are full")
 WAITING = ("today's Challenger list comes first", "the Challenger games of today's list come first", "the daily download is at work",
            "the Challenger list job is running", "no fresh look for a running game")

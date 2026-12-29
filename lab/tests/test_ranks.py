@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -638,9 +639,15 @@ class Again(Base):
     def looks(self, *whys, t=utc(2027, 1, 5, 13), every=300):
         """5 January as this program saw it: from 13:00 to 23:00 UTC, one look every five minutes."""
         ranks._file(self.d, "reserve.jsonl").unlink(missing_ok=True)
-        n = (ranks.AGAIN_BY - t) // every
-        for k in range(int(n)):
-            ranks.look(self.d, t + k * every, whys[int(k * len(whys) // n)])
+        n = int((ranks.AGAIN_BY - t) // every)
+        self.ticks([(t + k * every, "free") for k in range(n)])
+        for k in range(n):
+            ranks.look(self.d, t + k * every + 60, whys[k * len(whys) // n])
+
+    def ticks(self, lines):
+        """What refresh.vbs writes on 5 January: the PC's own time (here three hours before UTC's) and the offset in minutes."""
+        ranks._file(self.d, ranks.TICKS).write_text("".join(
+            time.strftime("%Y%m%d%H%M%S", time.gmtime(t + 3 * 3600)) + f".000000+180 {word}\r\n" for t, word in lines), encoding="utf-8")
 
     def test_on_6_january_when_the_5th_was_missed(self):
         self.run_(first=12)
@@ -717,9 +724,57 @@ class Again(Base):
             with self.subTest(whys):
                 self.looks(*whys)
                 self.assertEqual(ranks.over(self.d, self.t) == "", yes)
+        self.looks(first)
+        lines = ranks._lines(ranks._file(self.d, "reserve.jsonl"))
+        ranks._file(self.d, "reserve.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines[:12]), encoding="utf-8")
+        self.ticks([(x["t"] - 60, "free") for x in lines[:13]])
+        self.assertEqual(ranks.over(self.d, self.t), "", "off from 14:00 on, in the middle of a tick")
+        ranks._file(self.d, ranks.TICKS).unlink()
+        self.assertIn("does not show", ranks.over(self.d, self.t), "tries, but no line of refresh.vbs: its silence says nothing")
+
+    def missed(self):
+        self.run_(first=12)
+        self.later(utc(2027, 1, 6, 12))
+        gate.write_go(self.d, "ranks", "a", "b", utc(2027, 1, 5, 9))
+
+    def test_an_evening_of_games_counts_as_a_game_open(self):
+        """refresh.vbs quits in a game, so no try of this program sees one: 40 minutes each, 10 minutes between them."""
+        self.missed()
+        t = utc(2027, 1, 5, 13)
+        self.ticks([(t + m * 60, "free" if m % 50 < 10 else "game") for m in range(0, 600, 5)])
+        for m in range(0, 600, 50):
+            ranks.look(self.d, t + m * 60 + 60, "today's Challenger list comes first")
+            ranks.look(self.d, t + m * 60 + 360, "today's Challenger list comes first")
+        self.assertEqual(ranks.over(self.d, self.t), "")
         ranks._file(self.d, "reserve.jsonl").unlink()
-        ranks.look(self.d, utc(2027, 1, 5, 13) + 300, first)
-        self.assertEqual(ranks.over(self.d, self.t), "", "off from 13:05 on")
+        self.ticks([(t + m * 60, "game") for m in range(0, 600, 5)])
+        self.assertEqual(ranks.over(self.d, self.t), "", "one long game")
+
+    def test_silent_with_the_pc_on_is_our_fault(self):
+        """The program dies at 14:00, Challenger is done at 16:00, the PC stays on."""
+        self.missed()
+        t = utc(2027, 1, 5, 13)
+        self.day_done(t + 3 * 3600)
+        for m in range(0, 60, 5):
+            ranks.look(self.d, t + m * 60 + 60, "today's Challenger list comes first")
+        self.ticks([(t + m * 60, "free") for m in range(0, 600, 5)])
+        self.assertIn("silent", ranks.over(self.d, self.t))
+        self.ticks([(t + m * 60, "game" if m < 10 else "free") for m in range(0, 600, 5)])
+        self.assertIn("silent", ranks.over(self.d, self.t), "a short game is no excuse for the rest of the day")
+        ranks._file(self.d, "reserve.jsonl").unlink()
+        self.ticks([(t, "free")])
+        self.assertIn("silent", ranks.over(self.d, self.t), "no try at all")
+
+    def test_the_time_of_a_line(self):
+        self.ticks([(utc(2027, 1, 5, 22), "game")])
+        with open(ranks._file(self.d, ranks.TICKS), "a", encoding="utf-8") as f:
+            f.write("20270105")
+        self.assertEqual(ranks._ticks(self.d), [(utc(2027, 1, 5, 22), "game")], "a line cut short is left out")
+
+    def test_refresh_writes_its_line_before_it_quits_for_a_game(self):
+        text = (Path(__file__).parents[2] / "scripts" / "refresh.vbs").read_text(encoding="utf-8")
+        self.assertIn(ranks.TICKS, text)
+        self.assertLess(text.index(ranks.TICKS), text.index("If procs.Count > 0 Then WScript.Quit 0"))
 
     def test_silent_while_another_job_worked_is_not_off(self):
         self.run_(first=12)

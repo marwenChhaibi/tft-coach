@@ -19,6 +19,17 @@ Set procs = GetObject("winmgmts:\\.\root\cimv2").ExecQuery( _
 If WScript.Arguments.Named.Exists("look") Then WScript.Quit Abs(procs.Count > 0)   ' only looks: exit code 1 in a game, else 0
 repo = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
 sh.Run "wscript.exe //B //Nologo """ & repo & "\scripts\game-look.vbs""", 0, False   ' tells the web app every 10 seconds if a game is open; one at a time
+Dim utc                                          ' 5 January: one line per tick, local time with its offset and "game" or "free";
+If Now >= DateSerial(2027, 1, 5) And Now < DateSerial(2027, 1, 7) Then   ' ranks.py reads on the 6th whether the PC was off, in a game or free
+    On Error Resume Next
+    Set utc = CreateObject("WbemScripting.SWbemDateTime")
+    utc.SetVarDate Now, True
+    With fso.OpenTextFile(repo & "\data\ranks\ticks-5-january.txt", 8, True)
+        If procs.Count > 0 Then .WriteLine utc.Value & " game" Else .WriteLine utc.Value & " free"
+        .Close
+    End With
+    On Error GoTo 0
+End If
 If procs.Count > 0 Then                          ' the web app asks nothing while this sign is fresh (backend/app/after_game.py)
     On Error Resume Next
     fso.CreateTextFile(repo & "\data\in-game", True).Close

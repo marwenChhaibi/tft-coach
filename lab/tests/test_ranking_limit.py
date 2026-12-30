@@ -73,6 +73,32 @@ class Limit(unittest.TestCase):
         log = [{"r": "4-2", "units": 1, "won": 1}, {"r": "4-3", "units": 2, "won": 0}, {"r": "4-5", "units": 3}]
         self.assertEqual(steps.boards([types.SimpleNamespace(log=log)]), [("4-2", 1)])
 
+    def test_the_far_end_of_a_range_gives_the_third_answer(self):
+        far = {"early": (.1, .3), "middle": (-.03, .11), "late": (-.15, .02)}
+        b = {"3-2": [3], "4-2": [4], "5-1": [5]}
+        def ask(early=0, middle=0, late=0):
+            return steps.answer({"3-2": [3 + early], "4-2": [4 + middle], "5-1": [5 + late]}, b, LEFT, far)
+        self.assertEqual(ask()[1], "ranking allowed")
+        self.assertEqual(ask(early=.1)[1], "ranking allowed")         # far end .75 points
+        self.assertEqual(ask(early=.15)[1], steps.HANGS)              # middle value .75, far end 1.12
+        self.assertEqual(ask(early=-.15)[1], steps.HANGS)
+        self.assertEqual(ask(late=.4)[1], steps.HANGS)                # the far end is the low one here
+        self.assertEqual(ask(early=.3)[1], "no ranking")
+        self.assertEqual(ask(early=.3, late=.4)[1], "no ranking")     # the harder answer wins
+        self.assertEqual(steps.answer({"3-2": [3]}, b, LEFT, far)[1], "no ranking")
+
+    def test_the_third_answer_is_printed(self):
+        b = {"3-2": [3], "4-2": [4], "5-1": [5]}
+        out = steps.ranking_lines("new", {**b, "3-2": [3.15]}, "old", b, "quick")
+        self.assertEqual(out[-1], "order hangs on the trait error of the fight model")
+        self.assertIn("far end", out[1])
+
+    def test_every_range_holds_its_middle_value(self):
+        for model, left in steps.LEFTOVER.items():
+            for stage, x in left.items():
+                low, high = steps.RANGE[model][stage]
+                self.assertTrue(low < x < high)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -43,6 +43,9 @@ def below(bots, tested):
 # the numbers of the untouched fights once they are judged. "mix": 20 battles with version 2; "quick": version 2 alone, traits by names.
 LEFTOVER = {"mix": {"early": .213, "middle": .040, "late": -.084}, "quick": {"early": .243, "middle": .076, "late": -.029}}
 MOST = 1.0      # points of win chance, in any one stage
+RANGE = {"mix": {"early": (.1220, .308), "middle": (-.030, .113), "late": (-.146, -.019)},     # 95%, whole lobbies redrawn
+         "quick": {"early": (.158, .332), "middle": (.011, .146), "late": (-.093, .039)}}
+HANGS = "order hangs on the trait error of the fight model"
 
 
 def points(left, difference):
@@ -62,14 +65,25 @@ def limit(a, b, left):
     return rows, all(r["ok"] for r in rows)
 
 
+def answer(a, b, left, ends):
+    """`limit` with a third answer. ends: {stage: (low, high)}, the 95% range of each leftover. -> (the rows with `far`, the points at the
+    worse end of the range; the answer)."""
+    rows, ok = limit(a, b, left)
+    for r in rows:
+        r["far"] = None if r["difference"] is None else max((points(e, r["difference"]) for e in ends[r["stage"]]), key=abs)
+    return rows, "no ranking" if not ok else HANGS if any(abs(r["far"]) > MOST for r in rows) else "ranking allowed"
+
+
 def ranking_lines(name_a, a, name_b, b, model):
-    """The lines that stand under every whole-game comparison. model: the fight model the games ran with, a key of LEFTOVER."""
-    rows, ok = limit(a, b, LEFTOVER[model])
+    """The lines that stand under every whole-game comparison, the answer last: "no ranking", HANGS (may be shown with that sentence, can't
+    alone choose a bot) or "ranking allowed". model: the fight model the games ran with, a key of LEFTOVER."""
+    rows, said = answer(a, b, LEFTOVER[model], RANGE[model])
     out = [f"trait steps, {name_a} less {name_b}, and what the fight model ({model}) gets wrong by them:"]
     for r in rows:
         out.append(f"   {r['stage']:6s} " + ("no round to compare" if r["difference"] is None else
-                   f"{r['difference']:+.2f} steps, {r['points']:+.2f} points of win chance{'' if r['ok'] else ', over the limit'}"))
-    return out + ["ranking allowed" if ok else "no ranking"]
+                   f"{r['difference']:+.2f} steps, {r['points']:+.2f} points of win chance{'' if r['ok'] else ', over the limit'}"
+                   f" (far end of the range {r['far']:+.2f})"))
+    return out + [said]
 
 
 def keeping(player):

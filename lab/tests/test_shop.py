@@ -112,6 +112,108 @@ class Rolldown(unittest.TestCase):
         self.assertRaises(ValueError, shop.rolldown, 8, [], 50)
 
 
+class Unlocked(unittest.TestCase):
+    """Units that must be unlocked first. Riot's 19.1 notes give the rules; what they give without a number stays a range."""
+    def by_hand(self, level, cost, need, gold, own, weight, room, fresh=False):
+        def go(g, have, first):
+            if have == need:
+                return 1.0
+            if g < shop.ROLL + cost:
+                return 0.0
+            gift = first and fresh
+            out = 0.0
+            for slots in itertools.product((0, 1), repeat=shop.SLOTS - gift):
+                p, k = 1.0, int(gift)
+                for s in slots:
+                    q = shop.unlocked_slot(level, cost, own + have + k, weight(own + have), room)
+                    p *= q if s else 1 - q
+                    k += s
+                b = min(k, need - have, (g - shop.ROLL) // cost)
+                out += p * go(g - shop.ROLL - b * cost, have + b, False)
+            return out
+        return go(gold, 0, True)
+
+    def test_one_slot_with_and_without_room_taken(self):
+        c, full = 3, shop.REGULAR[3] * (1 - shop.TAKEN[3])
+        self.assertAlmostEqual(shop.unlocked_slot(8, 4, room=False), shop.ODDS[8][c] / full)
+        self.assertAlmostEqual(shop.unlocked_slot(8, 4, room=True), shop.ODDS[8][c] / (full + 1))
+        self.assertAlmostEqual(shop.unlocked_slot(8, 4, 5, room=False), shop.ODDS[8][c] / full / 2)
+        self.assertEqual(shop.unlocked_slot(8, 4, 10), 0)
+        self.assertEqual(shop.unlocked_slot(8, 4, weight=0), 0)
+
+    def test_both_ends_by_hand(self):
+        r = shop.unlocked(8, 4, 2, 16, players=1)
+        self.assertAlmostEqual(r["low"], self.by_hand(8, 4, 2, 16, 0, lambda h: 1 if h else .2, True), 12)
+        self.assertAlmostEqual(r["high"], self.by_hand(8, 4, 2, 16, 0, lambda h: 1, False), 12)
+
+    def test_once_owned_only_the_room_question_is_left(self):
+        r = shop.unlocked(8, 4, 2, 16, own=1)
+        self.assertAlmostEqual(r["low"], self.by_hand(8, 4, 2, 16, 1, lambda h: 1, True), 12)
+        self.assertAlmostEqual(r["high"], self.by_hand(8, 4, 2, 16, 1, lambda h: 1, False), 12)
+        self.assertNotIn("fades", r["open"])
+        self.assertIn("fades", shop.unlocked(8, 4, 2, 16)["open"])
+
+    def test_the_sure_copy(self):
+        r = shop.unlocked(3, 4, 1, 6, fresh=True)                     # level 3 has no 4-costs, but the promised copy comes
+        self.assertEqual((r["low"], r["high"]), (1, 1))
+        self.assertEqual(shop.unlocked(8, 4, 1, 5, fresh=True)["high"], 0)      # a roll and the unit cost 6
+        r = shop.unlocked(8, 4, 2, 16, fresh=True)
+        self.assertAlmostEqual(r["low"], self.by_hand(8, 4, 2, 16, 0, lambda h: 1 if h else .2, True, True), 12)
+        self.assertEqual(shop.unlocked(8, 4, 1, 50, others=10, players=2, fresh=True)["high"], 0)       # no copy left
+        self.assertRaises(ValueError, shop.unlocked, 8, 4, 1, 50, own=1, fresh=True)
+
+    def test_few_players_past_three_copies_has_no_low_end(self):
+        r = shop.unlocked(8, 4, 3, 50, own=3, players=1)
+        self.assertIsNone(r["low"])
+        self.assertIsNotNone(r["high"])
+        self.assertIn("rarer", r["open"])
+        r = shop.unlocked(8, 4, 4, 50, own=1, players=3)
+        self.assertIsNone(r["low"])
+        self.assertEqual(r["third"], tuple(shop.unlocked(8, 4, 2, 50, own=1, players=3)[k] for k in ("low", "high")))
+        for known in (shop.unlocked(8, 4, 3, 50, own=3, players=4), shop.unlocked(7, 3, 3, 50, own=3, players=1),
+                      shop.unlocked(8, 4, 2, 50, own=1, players=1)):
+            self.assertIsNotNone(known["low"])
+            self.assertIsNone(known["third"])
+
+    def test_copies_are_shared_by_those_who_unlocked(self):
+        self.assertLess(shop.unlocked(8, 4, 1, 30, others=4, players=2)["high"], shop.unlocked(8, 4, 1, 30, players=2)["high"])
+        self.assertRaises(ValueError, shop.unlocked, 8, 4, 1, 30, others=1, players=1)
+        for players in (0, 9):
+            self.assertRaises(ValueError, shop.unlocked, 8, 4, 1, 30, players=players)
+
+    def test_above_five_gold(self):
+        self.assertEqual(shop.unlocked_slot(9, 7, 9), 0)                                   # nine copies
+        self.assertAlmostEqual(shop.unlocked_slot(9, 7), shop.unlocked_slot(9, 5))
+        self.assertEqual(shop.unlocked(9, 7, 1, 8)["high"], 0)                             # it costs 7 and the roll 2
+        self.assertIn("odds", shop.unlocked(9, 7, 1, 20)["open"])
+        self.assertRaises(ValueError, shop.unlocked_slot, 9, 6)
+
+    def test_low_is_never_above_high(self):
+        for own, need, players in itertools.product((0, 1, 2), (1, 2), (1, 4)):
+            if own + need <= 3:
+                r = shop.unlocked(8, 5, need, 40, own=own, players=players)
+                self.assertLessEqual(r["low"], r["high"])
+
+    def test_plans_say_the_range_and_what_is_not_known(self):
+        w = [{"cost": 4, "need": 2, "players": 2, "others": 1}]
+        rows = shop.plans(8, 0, 40, w)
+        r = shop.unlocked(8, 4, 2, 40, others=1, players=2)
+        self.assertEqual(rows[0]["each"], [(r["low"], r["high"])])
+        text = shop.say(rows, w)
+        self.assertIn(f"{100 * r['low']:.0f} to {100 * r['high']:.0f}%", text)
+        for x in ("how fast it fades", "room", "not known"):
+            self.assertIn(x, text)
+        self.assertNotIn("Regular units only", text)
+        w = [{"cost": 4, "need": 3, "own": 2, "players": 1}]
+        text = shop.say(shop.plans(8, 0, 40, w), w)
+        self.assertIn("at most", text)
+        self.assertIn("how much rarer", text)
+        w = [{"cost": 4, "need": 1, "players": 1, "fresh": True}]
+        self.assertEqual({r["wait"] for r in shop.plans(8, 0, 40, w)}, {0})                # the sure copy is in the next shop
+        self.assertRaises(ValueError, shop.plans, 8, 0, 40, [w[0], {"cost": 3, "need": 1}])
+        self.assertIn("Regular units only", shop.say(shop.plans(8, 0, 40, [{"cost": 4, "need": 1}]), [{"cost": 4, "need": 1}]))
+
+
 class Gold(unittest.TestCase):
     def test_income(self):
         self.assertEqual([shop.income(g) for g in (0, 9, 10, 49, 50, 90)], [5, 5, 6, 9, 10, 10])

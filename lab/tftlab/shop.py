@@ -1,10 +1,14 @@
 """The shop and the gold, exactly: how likely is it to find the copies you want with the gold you have?
 
     python -m tftlab.shop --level 7 --xp 4 --gold 50 --cost 4 --need 3 [--own 0] [--others 0] [--keep 0]
+    python -m tftlab.shop ... --players 2 [--fresh]        a unit you unlocked, as 2 players did (you included)
 
 Prints the chance for each plan: roll now, level first, or save a few rounds. It knows shops, copies, gold and
 experience. It knows NOTHING about fights: a plan that finds the unit more often can still lose more health on the way.
 So it never says which plan is better, only what each one finds.
+
+For an unlocked unit it prints a range. Riot's notes give the rules but not every number, and what they leave out is not
+guessed: `unlocked` says which of these things are open.
 
 The numbers are Set 19's. `shop_check.py` compares them with recorded challenger games; run it again after a patch.
 """
@@ -34,6 +38,15 @@ REGULAR = (14, 13, 14, 13, 8)                  # units of each cost that are alw
 LOCKED = (.004, .048, .016, .063, .107)        # fraction of the slots of a cost that show an unlocked unit instead
 TAKEN = (0, .013, .021, .02, 0)                  # how much rarer a unit is than with a full pool, on average, once
                                                # the other units of its cost are taken too
+
+# Units you must unlock, from Riot's 19.1 notes (read 2026-12-30; 19.2 changes them only for Double Up).
+FADED = .2                                     # unlocked but not owned: less and less often, down to this. How fast: not said
+RARER = 3                                      # cost 4 and up, few unlocked it: rarer once you hold this many. How much: not said
+MANY = 4                                       # with this many players it is back to normal
+OPEN = {"fades": "how fast it fades while you own none (between 20% and all of its normal chance)",
+        "room": "whether it takes room from the other units of its cost, or comes on top",
+        "rarer": "how much rarer it gets once you hold 3, as fewer than four players unlocked it",
+        "odds": "whether a unit above 5 gold follows the odds of a 5-cost (it has their 9 copies; used here)"}
 
 
 def stale(patch):
@@ -80,8 +93,12 @@ def hit(level, cost, need, gold, own=0, others=0, keep=0):
     """
     if min(need, gold, own, others, keep) < 0:
         raise ValueError("no negative numbers")
-    level_, price = level, _cost(cost) + 1
     slot(level, cost)
+    return _roll(lambda have, first: shown(level, cost, own + others + have), _cost(cost) + 1, need, gold, keep)
+
+
+def _roll(shows, price, need, gold, keep):
+    """The rolling of `hit`. shows(bought so far, is it the first roll) -> chance of 0, 1, ... copies in that shop."""
     state = {(gold - keep, 0): 1.0}
     bought, left, rolls = [0.0] * (need + 1), 0.0, 0.0
     for g in range(max(gold - keep, 0), -1, -1):               # gold only goes down, so one pass is enough
@@ -95,7 +112,7 @@ def hit(level, cost, need, gold, own=0, others=0, keep=0):
                 continue
             rolls += p
             can = min(need - have, (g - ROLL) // price)
-            for k, q in enumerate(shown(level_, cost, own + others + have)):
+            for k, q in enumerate(shows(have, g == gold - keep)):
                 if q:
                     b = min(k, can)
                     key = (g - ROLL - b * price, have + b)
@@ -104,6 +121,57 @@ def hit(level, cost, need, gold, own=0, others=0, keep=0):
         bought[have] += p
         left += p * (g + keep)
     return {"chance": bought[need], "bought": bought, "gold": left, "rolls": rolls}
+
+
+def unlocked_slot(level, cost, held=0, weight=1.0, room=True):
+    """Chance that one slot shows a unit you unlocked when `held` copies are out of the pool. weight: how often it comes,
+    1 = as a regular unit. room: it takes its places from the others of its cost (True) or comes on top of them (False)."""
+    c = 4 if cost == 7 else _cost(cost)                        # above 5 gold: the pool of the 5-costs
+    if level not in ODDS:
+        raise ValueError(f"no odds for level {level}")
+    x, rest = weight * max(0, COPIES[c] - held) / COPIES[c], REGULAR[c] * (1 - TAKEN[c])
+    return ODDS[level][c] * x / (rest + x * room)
+
+
+def unlocked(level, cost, need, gold, own=0, others=0, players=1, keep=0, fresh=False):
+    """`hit` for a unit you unlocked. players: how many unlocked it, you included; others: copies the rest of them hold.
+    fresh: just unlocked, so the next roll shows it in the far right slot for certain.
+
+    -> {"low", "high": the chance lies between them, "third": (low, high) for reaching 3 copies, "open": what is not known}
+    `low` is None when it needs a copy after your third and fewer than four players unlocked it: Riot does not say how rare
+    it is then. `third` is only given in that case, and None when you hold 3 already.
+    """
+    if min(need, gold, own, others, keep) < 0:
+        raise ValueError("no negative numbers")
+    if not 1 <= players <= 8:
+        raise ValueError("1 to 8 players unlocked it, you included")
+    if others and players == 1:
+        raise ValueError("only players who unlocked it can hold copies")
+    if fresh and own:
+        raise ValueError("a freshly unlocked unit is one you do not own")
+    unlocked_slot(level, cost)
+    c = 4 if cost == 7 else cost - 1
+    rare = cost >= 4 and players < MANY and need and own + need > RARER
+
+    def chance(need, room, faded):
+        def shows(have, first):
+            held, gift = own + others + have, first and fresh and own + others < COPIES[c]
+            weight = faded if not own + have else 1.0
+            out = [1.0]
+            for _ in range(SLOTS - gift):
+                new = [0.0] * (len(out) + 1)
+                for k, p in enumerate(out):
+                    q = unlocked_slot(level, cost, held + gift + k, weight, room)
+                    new[k] += p * (1 - q)
+                    new[k + 1] += p * q
+                out = new
+            return [0.0] + out if gift else out
+        return _roll(shows, cost, need, gold, keep)["chance"]
+
+    names = (["fades"] if not own else []) + ["room"] + (["rarer"] if rare else []) + (["odds"] if cost > 5 else [])
+    first = RARER - own
+    return {"low": None if rare else chance(need, True, FADED), "high": chance(need, False, 1.0),
+            "third": (chance(first, True, FADED), chance(first, False, 1.0)) if rare and first > 0 else None, "open": names}
 
 
 def rolldown(level, wants, gold, keep=0, n=20000, seed=19):
@@ -185,8 +253,14 @@ def plans(level, xp, gold, wants, keep=0, rounds=2, extra=0, n=20000):
 
     -> [{"wait", "level", "up": gold spent on experience, "gold": when the rolling starts, "each", "all", "left"}]
     `up` is None when the level cannot be paid; such a plan has no chances.
+    A want with "players" is a unit you unlocked (see `unlocked`; "fresh" too): its chance is a pair, low and high, and it is
+    asked alone. A fresh one is only asked for now: after a saved round its sure copy has already been in a shop.
     """
-    out = []
+    out, own_ = [], any("players" in w for w in wants)
+    if own_ and len(wants) > 1:
+        raise ValueError("one unlocked unit at a time")
+    if own_ and wants[0].get("fresh"):
+        rounds = 0
     for r in range(rounds + 1):
         l, x, g = wait(level, xp, gold, r, extra)
         for to in (l, l + 1):
@@ -197,7 +271,13 @@ def plans(level, xp, gold, wants, keep=0, rounds=2, extra=0, n=20000):
             if g - up < keep:
                 out.append(dict(row, up=None, gold=g, each=None, all=None, left=None))
                 continue
-            if len(wants) == 1:
+            if own_:
+                w = wants[0]
+                h = unlocked(to, w["cost"], w["need"], g - up, w.get("own", 0), w.get("others", 0), w["players"], keep,
+                             w.get("fresh", False))
+                got = {"each": [(h["low"], h["high"])], "all": (h["low"], h["high"]), "left": None, "third": h["third"],
+                       "open": h["open"]}
+            elif len(wants) == 1:
                 w = wants[0]
                 h = hit(to, w["cost"], w["need"], g - up, w.get("own", 0), w.get("others", 0), keep)
                 got = {"each": [h["chance"]], "all": h["chance"], "left": h["gold"]}
@@ -217,11 +297,24 @@ def say(rows, wants):
         if r["all"] is None:
             out.append(f"  {what}: not enough gold for the level ({r['gold']})")
             continue
+        if "open" in r:
+            show = lambda x: f"{100 * x:.0f}%"
+            span = lambda x: f"at most {100 * x[1]:.0f}%" if x[0] is None else show(x[1]) if show(x[0]) == show(x[1]) else f"{100 * x[0]:.0f} to {show(x[1])}"
+            third = f", your third copy {span(r['third'])}" if r["third"] else ""
+            out.append(f"  {what}: {span(r['all'])}{third}  ({r['up']} gold on experience, {r['gold']} to roll with)")
+            continue
         pc = [f"{100 * x:.0f}%" for x in (r["each"] if len(wants) == 1 else (*r["each"], r["all"]))]
         out.append(f"  {what}: {', '.join(pc)}  ({r['up']} gold on experience, {r['gold']} to roll with, "
                    f"{r['left']:.0f} left on average)")
     out.append("Shops and gold only. Fights are not in it: saving or levelling can cost health that this does not count.")
-    out.append(f"Set {SOURCE['set']}, patch {SOURCE['patch']}. Regular units only, not those you must unlock.")
+    open_ = next((r["open"] for r in rows if "open" in r), None)
+    if open_:
+        c = min(wants[0]["cost"], 5) - 1
+        out.append("An unlocked unit. A range, because Riot does not say, so not known: " + "; ".join(OPEN[k] for k in open_) + ".")
+        out.append(f"If it takes room, each other unit of its cost comes up to {100 / (REGULAR[c] + 1):.0f}% less often; if not, "
+                   "as often as before. Other units you unlocked at this cost are not counted.")
+    out.append(f"Set {SOURCE['set']}, patch {SOURCE['patch']}." + (
+        "" if "players" in wants[0] else " Regular units only, not those you must unlock."))
     return "\n".join(out)
 
 
@@ -230,8 +323,13 @@ def main():
     for k, d in (("level", None), ("xp", 0), ("gold", None), ("cost", None), ("need", None), ("own", 0), ("others", 0),
                  ("keep", 0), ("rounds", 2), ("extra", 0)):
         a.add_argument("--" + k, type=int, default=d, required=d is None)
+    a.add_argument("--players", type=int, help="a unit you unlocked: how many players did, you included")
+    a.add_argument("--fresh", action="store_true", help="just unlocked: its sure copy is still to come")
     a = a.parse_args()
-    wants = [{"cost": a.cost, "need": a.need, "own": a.own, "others": a.others}]
+    if a.fresh and a.players is None:
+        raise SystemExit("--fresh is for an unlocked unit: say --players too")
+    wants = [{"cost": a.cost, "need": a.need, "own": a.own, "others": a.others,
+              **({} if a.players is None else {"players": a.players, "fresh": a.fresh})}]
     print(say(plans(a.level, a.xp, a.gold, wants, a.keep, a.rounds, a.extra), wants))
 
 

@@ -15,7 +15,7 @@ version 5 to the last digit. Switched on, 216 games from real starts ran through
 places, no roll beyond the rules. Nothing about how those games went was looked at. On made-up
 cases units take the gold of a level less often than today (393 against 490 of 2,467 shops with little gold to keep).
 
-**Limits:** with more than 50,000 possible boards in one shop it tries exchanges of one or two units instead of looking at every board. It
+**Limits:** with more than fifty thousand possible boards in one shop it tries exchanges of one or two units instead of looking at every board. It
 refuses a trait that has points in the fight model but no known steps. It can't be used together with the units to unlock.
 
 **Not in it:** positions, augments, encounters. Not yet compared with real players; whether the bot plays better is not known. Simulator,

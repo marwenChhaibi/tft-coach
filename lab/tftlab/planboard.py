@@ -23,7 +23,7 @@ ALL = 50_000        # with more boards than this it exchanges one or two units w
 
 @functools.lru_cache(maxsize=48)
 def boards(n, k):
-    """Every way to take k of n units, one row each."""
+    """Every choice of k out of n units, one row each."""
     at = np.array(list(itertools.combinations(range(n), k)), int).reshape(-1, k)
     out = np.zeros((len(at), n), np.float32)
     np.put_along_axis(out, at, 1, 1)
@@ -65,7 +65,7 @@ class Plan:
 
 class World(repairs.World):
     def __init__(self, *args, plan=None, by_star=(), **more):
-        """`plan`: {trait: units needed for each step} of the traits units share, needs `Bot`. Without it nothing changes."""
+        """`plan`: {trait: units needed for each step} of the traits that several units have, needs `Bot`. Without it nothing changes."""
         super().__init__(*args, **more)
         if plan and self.keys:
             raise ValueError("the plan board is not built for units to unlock")
@@ -247,8 +247,8 @@ class Bot(repairs.Bot):
         return out
 
     def again(self, do):
-        """Never more rolls than the copied player, and those really made: they share with the units the gold it may go below the
-        copied one. Two exceptions stay: a unit on its way to three stars above 50 gold, and nearly out in stage 4."""
+        """Never more rolls than the copied player, and those really made: units and rolls together use the gold it may go below the
+        copied one. Two exceptions stay: a unit close to three stars above 50 gold, and nearly out in stage 4."""
         if not self.w.plan:
             return super().again(do)
         keep = max(0, do["keep"]) if self.teach.set.get("debt") is False else do["keep"]

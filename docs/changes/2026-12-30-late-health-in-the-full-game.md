@@ -1,6 +1,6 @@
 # A stage without a health table of its own pays the right fixed part
 
-**What.** New `lab/tftlab/repairs.py`: repairs of the full game, each behind a switch that is off by default. First one, `late`.
+**What.** Added `lab/tftlab/repairs.py`: repairs of the full game, each behind a switch that is off by default. First one, `late`.
 
 **Why.** In games where fights decide the health lost, a defeat costs what recorded players lost in similar defeats of that stage. A group of
 recorded games with fewer than 60 usable stage 6 defeats has no table for it and paid stage 5 losses: about 2 health too little each time.

@@ -106,3 +106,140 @@ class Gloves(unittest.TestCase):
 UP, UQ = "DA_U1a19", "DA_U1b19"          # the two units behind a condition in these tests
 
 
+class Toy:
+    """A made-up condition: UP opens after a round fought with UQ or at level 9, UQ after two rolls."""
+    units = {UP, UQ}
+
+    def begin(self, start):
+        return {"rolls": 0, "seen": []}
+
+    def fought(self, state, r, rnd):
+        state["seen"].append(r)
+        return [UP] if r["lvl"] >= 9 or any(u[0] == UQ for u in r["me"]) else []
+
+    def rolled(self, state, label, rnd):
+        state["rolls"] += 1
+        return [UQ] if state["rolls"] == 2 else []
+
+
+class Keys(unittest.TestCase):
+    def make(self, me=((sorted(PRICE)[3], 1, []),), seed=1, room=True, faded=.2, on=True, **more):
+        games = [game(i) for i in range(12)]
+        switches = {"keys": Toy(), "room": room, "faded": faded} if on else {}
+        w = repairs.World(games, PRICE, season.Eye(model(), {}), **switches)
+        return repairs.Bot(w, start([list(u) for u in me], **more), {"teacher": teacher(games)}, seed)
+
+    def shops(self, b, n=300, gone=None):
+        """n shops in which nothing is bought"""
+        b.wanted, out = lambda u, on: False, []
+        for _ in range(n):
+            b.one_shop(0, gone or collections.Counter())
+            out.append(b.shop)
+        return out
+
+    def test_a_locked_unit_is_never_always_in_the_shop(self):
+        b = self.make()
+        self.assertFalse(Toy.units & {u for c in b.w.regular.values() for u in c})
+        self.assertFalse(Toy.units & {u for s in self.shops(b) for u in s})
+
+    def test_an_ordinary_unit_takes_the_place_it_left(self):
+        with mock.patch.object(shop, "REGULAR", (3, 3, 3, 3, 3)):
+            old = season.World([game(i, items=()) for i in range(12)], PRICE, season.Eye(model(), {})).regular
+            keys = Toy()
+            keys.units = {old[1][0], old[4][1]}
+            new = repairs.World([game(i) for i in range(12)], PRICE, season.Eye(model(), {}), keys=keys).regular
+        self.assertEqual((new[1][:2], new[4][:2]), (old[1][1:], [old[4][0], old[4][2]]))
+        self.assertEqual((len(new[1]), len(new[4])), (3, 3))
+        self.assertFalse({new[1][2], new[4][2]} & {*old[1], *old[4]})
+        self.assertEqual([new[c] for c in (2, 3, 5)], [old[c] for c in (2, 3, 5)])
+
+    def test_wanting_it_does_not_open_it(self):
+        b = self.make()
+        b.teach = SimpleNamespace(set=b.teach.set, climbs=None, wants=lambda *a: {UP: (1, 0), UQ: (1, 0)})
+        b.coming = "2-6"
+        b.look()
+        self.assertEqual(b.unlocked[1], [])
+
+    def test_held_at_the_start_is_open(self):
+        self.assertEqual(self.make([(UP, 1, [])]).unlocked[1], [UP])
+
+    def test_the_first_copy_comes_far_right_in_the_next_shop_and_once(self):
+        for seed in range(20):
+            b = self.make(seed=seed)
+            b.open([UP])
+            self.assertEqual(self.shops(b, 1)[0][-1], UP)
+            self.assertEqual(b.fresh, [])
+
+    def test_two_fill_the_two_far_right_places(self):
+        b = self.make()
+        b.open([UP, UQ])
+        self.assertEqual(set(self.shops(b, 1)[0][-2:]), {UP, UQ})
+
+    def test_opening_twice_is_opening_once(self):
+        b = self.make()
+        b.open([UP])
+        self.shops(b, 1)
+        b.open([UP])
+        self.assertEqual((b.fresh, b.unlocked[1]), ([], [UP]))
+
+    def test_a_first_copy_waits_until_one_is_left(self):
+        b = self.make()
+        b.open([UP])
+        self.assertNotIn(UP, self.shops(b, 1, collections.Counter({UP: 30}))[0])
+        self.assertEqual(self.shops(b, 1)[0][-1], UP)
+
+    def rate(self, **more):
+        b = self.make(lvl=3, **more)
+        b.open([UP])
+        b.fresh = []
+        s = self.shops(b, 6000)
+        return sum(x.count(UP) for x in s) / sum(PRICE[u] == 1 for x in s for u in x), b, s
+
+    def test_not_owned_it_fades_and_a_copy_brings_it_back(self):
+        faded, full = self.rate()[0], self.rate(faded=1)[0]
+        self.assertAlmostEqual(faded, 6 / (6 * 30 + 6 - 1), delta=.006)     # one ordinary copy is held
+        self.assertAlmostEqual(full, 30 / (7 * 30 - 1), delta=.012)
+        b = self.make(lvl=3)
+        b.open([UP])
+        b.fresh, b.own[UP] = [], 1
+        s = self.shops(b, 6000)
+        self.assertAlmostEqual(sum(x.count(UP) for x in s) / sum(PRICE[u] == 1 for x in s for u in x), 29 / (6 * 30 + 29), delta=.012)
+
+    def test_on_top_it_takes_from_all_costs_alike(self):
+        _, b, s = self.rate(faded=1, room=False)
+        n, odds = 5 * len(s), shop.ODDS[3]
+        p = odds[0] * 30 / (6 * 30 - 1) if max(odds) <= 1 else odds[0] / sum(odds) * 30 / (6 * 30 - 1)
+        self.assertAlmostEqual(sum(x.count(UP) for x in s) / n, p, delta=.012)
+        two = sum(PRICE[u] == 2 for x in s for u in x) / n
+        self.assertAlmostEqual(two, odds[1] / sum(odds) * (1 - p), delta=.012)
+
+    def test_it_is_checked_on_the_board_that_fought(self):
+        b = self.make()
+        b.board_ = [[UQ, 1, []]]
+        b.note()
+        b.log[-1]["won"] = 1
+        b.shop_phase("2-6")
+        r = b.state["seen"][-1]
+        self.assertEqual((r["r"], r["won"], r["me"]), ("2-5", 1, [[UQ, 1, []]]))
+        self.assertIn(UP, b.unlocked[1])
+        self.assertEqual([x[:2] for x in b.firsts], [(UP, "2-6")])
+
+    def test_only_paid_rolls_count_and_the_roll_that_does_it_shows_it(self):
+        b = self.make(gold=50)
+        b.again = lambda do: b.rolls < 2
+        b.note()
+        b.shop_phase("2-6")
+        self.assertEqual((b.state["rolls"], b.firsts), (2, [(UQ, "2-6", True)]))
+
+    def test_off_is_the_old_game(self):
+        games = [game(i) for i in range(12)]
+        old = copybot.CopyBot(season.World(games, PRICE, season.Eye(model(), {})), start([[UP, 1, []]]), {"teacher": teacher(games)}, 1)
+        new = self.make([(UP, 1, [])], on=False)
+        for b in (old, new):
+            b.note()
+            b.shop_phase("2-6")
+        self.assertEqual((old.own, old.gold, old.board_, old.rnd.getstate()), (new.own, new.gold, new.board_, new.rnd.getstate()))
+
+    def test_a_player_with_a_plan_does_not_know_it(self):
+        with self.assertRaises(ValueError):
+            repairs.Season(self.make().w, start([[UP, 1, []]]), {"want": {}, "level": {}, "rolls": {}}, 1)

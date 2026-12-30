@@ -10,7 +10,7 @@ opened and checked. A file that is being written, does not open or is not found 
 **Also fixed:** `game-look.vbs` empties its file for a moment before it writes the answer. The script took the empty file for "can't tell"
 and stopped, so the first copy went forward in pieces. It now looks again for up to three seconds. Only a real "no" lets it go on.
 
-**Checked:** 14 tests on made-up files, then the real copy: 4,808 recordings and 202 statistics files, all prints the same on both sides,
+**Checked:** 14 tests on made-up files, then the real copy: 4,808 recordings and all statistics files, the prints the same on both sides,
 also with a separate tool. A second run added nothing. One recording and the collected database were restored into an empty folder and our
 own readers opened them.
 

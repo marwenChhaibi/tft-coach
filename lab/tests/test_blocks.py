@@ -89,7 +89,8 @@ class Script(unittest.TestCase):
     def test_containers(self):
         for flag in ("'--rm'", "'--network', 'none'", "'--pull', 'never'", "'--memory'", "'--cpus'"):
             self.assertIn(flag, self.text)
-        self.assertEqual(re.findall(r'-ArgumentList "(\w+)', self.text), ["kill"])      # one docker command besides run
+        self.assertEqual(re.findall(r'-ArgumentList "([^"]+)"', self.text), ["update --cpus $cap $id", "kill $id"])   # besides run, and
+        self.assertEqual(self.text.count("if (Test-Path $job.cid) {"), 2)                 # only on the container it started itself
         self.assertNotRegex(self.text, r"docker (stop|rm|compose|system)|taskkill|Stop-Process")
 
     def test_plain_text(self):

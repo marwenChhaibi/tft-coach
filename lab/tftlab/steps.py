@@ -6,10 +6,13 @@ Version 2 (`strength.features`) gives points for each extra unit of a trait. Her
 trait it has reached, and one for the number of steps, so that a step seldom seen borrows from the others. All other terms are
 version 2's, and it learns as version 2 does. Positions, fight augments and encounters are not in it. Simulator, not proven.
 """
+import math
+
 import numpy as np
 from scipy import sparse
 from sklearn.linear_model import LogisticRegression
 
+from .fightmix import phase
 from .strength import GROUPS, GROUP_SCALE, Strength, features
 
 
@@ -32,6 +35,55 @@ def below(bots, tested):
     low, usual = min(tested), sorted(tested)[int(.05 * len(tested))]
     return {"boards": len(bots), "fewer steps than any tested": sum(n < low for n in bots),
             "fewer steps than 95% of the tested": sum(n < usual for n in bots)}
+
+
+# ---------- when may a fight model rank two bots? ----------
+
+# What each model gets wrong for one trait step more, in log-odds, on 4,204 opened real fights (30 December 2026). To be replaced by
+# the numbers of the untouched fights once they are judged. "mix": 20 battles with version 2; "quick": version 2 alone, traits by names.
+LEFTOVER = {"mix": {"early": .213, "middle": .040, "late": -.084}, "quick": {"early": .243, "middle": .076, "late": -.029}}
+MOST = 1.0      # points of win chance, in any one stage
+
+
+def points(left, difference):
+    """An error in log-odds as points of win chance in an even fight, where it weighs most."""
+    return 100 * (1 / (1 + math.exp(-left * difference)) - .5)
+
+
+def limit(a, b, left):
+    """a, b: {round: steps of each board}. Compared round for round, so that living longer is no difference in steps.
+    -> (a row for each stage, may they be ranked). A stage without a common round can't be checked, so nothing is ranked."""
+    rows = []
+    for stage in ("early", "middle", "late"):
+        both = [(min(len(a[r]), len(b[r])), np.mean(a[r]) - np.mean(b[r])) for r in sorted(a) if phase(r) == stage and a[r] and b.get(r)]
+        d = float(sum(n * x for n, x in both) / sum(n for n, _ in both)) if both else None
+        p = None if d is None else points(left[stage], d)
+        rows.append({"stage": stage, "difference": d, "points": p, "ok": p is not None and abs(p) <= MOST})
+    return rows, all(r["ok"] for r in rows)
+
+
+def ranking_lines(name_a, a, name_b, b, model):
+    """The lines that stand under every whole-game comparison. model: the fight model the games ran with, a key of LEFTOVER."""
+    rows, ok = limit(a, b, LEFTOVER[model])
+    out = [f"trait steps, {name_a} less {name_b}, and what the fight model ({model}) gets wrong by them:"]
+    for r in rows:
+        out.append(f"   {r['stage']:6s} " + ("no round to compare" if r["difference"] is None else
+                   f"{r['difference']:+.2f} steps, {r['points']:+.2f} points of win chance{'' if r['ok'] else ', over the limit'}"))
+    return out + ["ranking allowed" if ok else "no ranking"]
+
+
+def keeping(player):
+    """The same player, its board of each round kept in its log."""
+    class Keeping(player):
+        def note(self):
+            super().note()
+            self.log[-1]["units"] = [[u[0], u[1], list(u[2] or [])] for u in self.board_]
+    return Keeping
+
+
+def boards(seats):
+    """(round, board) of every fight, the last one of each game left out."""
+    return [(r["r"], r["units"]) for s in seats for r in [r for r in s.log if "won" in r][:-1]]
 
 
 class StepStrength(Strength):

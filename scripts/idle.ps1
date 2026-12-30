@@ -13,6 +13,7 @@
 # Jobs: data\lab\idle\jobs\NAME.json, done in the order of their names:
 #   {"image": "tft-lab", "command": ["python", ...], "mounts": [["C:/folder", "/inside"]], "memory_gb": 4}
 # With "gb_each": 0.6 a job gets fewer processes when memory is short, so that each has that many GB.
+# With "gb_least": 5 a job waits until it can have 5 GB. Killed twice in a row without one more finished piece, it has failed.
 # Every mount is read-only. The job writes in /out = data\lab\idle\NAME. Exit code 0: done, 3: stopped, go on later,
 # anything else: failed, not tried again until NAME\failed.txt is removed. This script ends when no job is left.
 param([switch]$Check, [switch]$Look, [string]$Folder = '', [int]$QuietSeconds = 600, [int]$Threads = 0,
@@ -26,6 +27,7 @@ $KEEP_THREADS = 2
 $MOST = 11               # processors for work while the PC is free
 $MOST_WORKING = 6        # the same while somebody may be using it
 $MOST_TIMES = 60         # so often work that Docker ended is started again, a minute apart
+$MOST_STUCK = 2          # killed so often in a row without one more finished piece, work is not started again
 
 # Games by the name of their program. 'League of Legends' is the game itself; the client and the launchers are not here.
 $GAMES = 'League of Legends', 'TFTClient', 'Wow', 'WowT', 'WowB', 'WowClassic', 'hoi4'
@@ -70,10 +72,26 @@ function Get-Processes($threads, $gb, $each) {
     return [int][Math]::max(1, [Math]::Min($threads, [Math]::Floor($gb / $each)))
 }
 
+# The memory a job gets: what it asks for, but the PC keeps its own. $free: GB free on the PC.
+function Get-Gb($asked, $free) { return [Math]::Floor([Math]::Min([double]$asked, $free - $KEEP_GB)) }
+
+# With "gb_least" in a job: with less it waits, for it would be killed again and again. -> why it waits, or ''.
+function Get-Room($gb, $least) {
+    if ($least -and $gb -lt $least) { return "this job needs $least GB, $gb GB are there" }
+    return ''
+}
+
+# How often in a row work was killed without one more finished piece. $had, $has: finished pieces at its start and its end.
+function Get-Stuck($code, $stuck, $had, $has) {
+    if ($has -gt $had -or $code -in 0, 3) { return 0 }
+    if ($code -eq 137) { return $stuck + 1 }
+    return $stuck
+}
+
 # Did Docker or the PC end the work, and not a mistake in it? Then it goes on later. $code: exit code, $said: what docker wrote,
-# $times: how often this happened already, a minute apart.
-function Test-Again($code, $said, $times) {
-    if ($times -ge $MOST_TIMES) { return $false }
+# $times: how often this happened already, a minute apart. $stuck: from Get-Stuck.
+function Test-Again($code, $said, $times, $stuck = 0) {
+    if ($times -ge $MOST_TIMES -or $stuck -ge $MOST_STUCK) { return $false }
     return ($code -in 125, 137, 143 -or "$said" -match 'error during connect|Cannot connect to the Docker|error waiting for container')
 }
 
@@ -123,6 +141,18 @@ if ($Check) {
     Assert-Same "told to end" (Test-Again 143 "" 5) $true
     Assert-Same "a mistake in the work" (Test-Again 1 "ValueError: seven" 0) $false
     Assert-Same "killed for an hour" (Test-Again 137 "" 60) $false
+    Assert-Same 'memory for a job' (Get-Gb 10 9.7) 5
+    Assert-Same 'memory for a job, plenty' (Get-Gb 10 20) 10
+    Assert-Same 'the job has room' (Get-Room 5 5) ''
+    Assert-Same 'too little for this job' (Get-Room 3 5) 'this job needs 5 GB, 3 GB are there'
+    Assert-Same 'the job names no least' (Get-Room 2 $null) ''
+    Assert-Same 'killed once, nothing finished' (Get-Stuck 137 0 4 4) 1
+    Assert-Same 'killed again, nothing finished' (Get-Stuck 137 1 4 4) 2
+    Assert-Same 'killed after a finished piece' (Get-Stuck 137 1 4 5) 0
+    Assert-Same 'docker went away, not memory' (Get-Stuck 125 1 4 4) 1
+    Assert-Same 'told to stop, not killed' (Get-Stuck 3 1 4 4) 0
+    Assert-Same 'killed twice for nothing' (Test-Again 137 '' 1 2) $false
+    Assert-Same 'killed once for nothing' (Test-Again 137 '' 0 1) $true
     Assert-Same "in use, somebody there" (Test-InUse $true 5 600) $true
     Assert-Same "in use, nobody there" (Test-InUse $true 600 600) $false
     Assert-Same "only the free pc" (Test-InUse $false 5 600) $false
@@ -199,13 +229,14 @@ function Get-Job {
         if (-not (Test-Path "$to\done.txt") -and -not (Test-Path "$to\failed.txt")) { return $f }
     }
 }
+function Get-Finished($to) { return @(Get-ChildItem $to -Filter block-*.json -Recurse -ErrorAction SilentlyContinue).Count }
 function Start-Job1($file, $free, $cap, $most) {
     $job = Get-Content $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
     $to = "$Folder\$($file.BaseName)"
     new-item -ItemType Directory -Force $to | Out-Null
     $cid = "$to\container.txt"
     if (Test-Path $cid) { Remove-Item $cid }
-    $gb = [Math]::Floor([Math]::Min([double]$job.memory_gb, $free - $KEEP_GB))
+    $gb = Get-Gb $job.memory_gb $free
     $many = Get-Processes $most $gb $job.gb_each      # enough for the most it may get later
     $list = 'run', '--rm', '--pull', 'never', '--network', 'none', '--cidfile', $cid, '--cpus', $cap, '--cpu-shares', 64,
             '--memory', "${gb}g", '--memory-swap', "${gb}g", '-e', "PROCESSES=$many", '-e', 'OPENBLAS_NUM_THREADS=1', '-e', 'OMP_NUM_THREADS=1',
@@ -217,7 +248,7 @@ function Start-Job1($file, $free, $cap, $most) {
     $p = Start-Process $docker -ArgumentList (($list | ForEach-Object { Format-Arg $_ }) -join ' ') -NoNewWindow -PassThru `
         -RedirectStandardOutput "$to\last.log" -RedirectStandardError "$to\last-errors.log"
     $null = $p.Handle                              # without this the exit code is lost
-    @{ name = $file.BaseName; to = $to; cid = $cid; p = $p; gb = $gb; many = $many; cap = $cap }
+    @{ name = $file.BaseName; to = $to; cid = $cid; p = $p; gb = $gb; many = $many; cap = $cap; had = Get-Finished $to }
 }
 # Other processors for the running container, without ending it: nothing is lost when somebody sits down or leaves. -> did it work?
 function Set-Cap($job, $cap) {
@@ -245,7 +276,7 @@ function Stop-Job1($job) {
 
 $last = Get-Now                                    # a game may have ended just before: wait the quiet time first
 $began = Get-Now
-$job = $null; $said = ''; $n = 0; $times = 0; $later = 0
+$job = $null; $said = ''; $n = 0; $times = 0; $later = 0; $stuck = 0
 Write-Log "started: quiet time $QuietSeconds s"
 try {
     while ($true) {
@@ -263,11 +294,16 @@ try {
         if (-not $why -and $Minutes -and ($now - $began) -gt 60 * $Minutes) { $why = 'time is up' }
         if ($job -and $job.p.HasExited) {
             $code = $job.p.ExitCode
+            $has = Get-Finished $job.to
+            $stuck = Get-Stuck $code $stuck $job.had $has
             if ($code -eq 0) { [IO.File]::WriteAllText("$($job.to)\done.txt", (Get-Date -Format s)) }
             elseif ($code -ne 3) {
                 $said2 = "$(Get-Content "$($job.to)\last-errors.log" -Raw -ErrorAction SilentlyContinue)"
-                if (Test-Again $code $said2 $times) { $times++; $later = $now + 60 }
-                else { [IO.File]::WriteAllText("$($job.to)\failed.txt", "exit code $code") }
+                if (Test-Again $code $said2 $times $stuck) { $times++; $later = $now + 60 }
+                else {
+                    $end = "exit code $code$(if ($stuck -ge $MOST_STUCK) { ", killed $stuck times without one more finished piece, with $($job.gb) GB: not started again" })"
+                    [IO.File]::WriteAllText("$($job.to)\failed.txt", $end); Write-Log "$($job.name): failed, $end"; $stuck = 0
+                }
             } else { $times = 0 }
             Write-Log "$($job.name): ended with exit code $code$(if ($later -gt $now) { ", by Docker, again in a minute" })"
             $job = $null; continue
@@ -284,8 +320,12 @@ try {
             if (-not $next) { Write-Log 'no job left'; break }
             if ($why -eq 'time is up') { break }
             if (-not $why -and $now -lt $later) { $why = "Docker ended the last one a moment ago" }
+            if (-not $why) {
+                $wants = Get-Content $next.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+                $why = Get-Room (Get-Gb $wants.memory_gb $free) $wants.gb_least
+            }
             if (-not $why) { $job = Start-Job1 $next $free $cap (Get-Threads ([Environment]::ProcessorCount) $Threads $false); Write-Log "$($job.name): started, $($job.gb) GB, $($job.cap) processors, $($job.many) processes"; $said = '' }
-            elseif ($why -ne $said) { Write-Log "waiting: $why"; $said = $why }
+            if ($why -and $why -ne $said) { Write-Log "waiting: $why"; $said = $why }
         }
         Start-Sleep -Seconds $EVERY
     }

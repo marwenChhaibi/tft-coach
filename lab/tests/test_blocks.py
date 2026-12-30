@@ -100,6 +100,12 @@ class Script(unittest.TestCase):
         self.assertLessEqual(int(re.search(r"\$EVERY = (\d+)", self.text)[1]), 5)
         self.assertIn("$QuietSeconds = 600", self.text)
 
+    def test_a_job_without_enough_memory_waits_and_one_killed_twice_stops(self):
+        self.assertEqual(re.search(r"\$MOST_STUCK = (\d+)", self.text)[1], "2")
+        for part in ("Get-Room (Get-Gb $wants.memory_gb $free) $wants.gb_least", "Get-Stuck $code $stuck $job.had $has",
+                     "Test-Again $code $said2 $times $stuck", "without one more finished piece"):
+            self.assertIn(part, self.text)
+
 
 if __name__ == "__main__":
     unittest.main()
